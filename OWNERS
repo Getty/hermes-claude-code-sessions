@@ -1,0 +1,14 @@
+# write ownership: one <path><TAB><owner> per line; longest match wins
+# The plugin package folder gets its row once card k1 names it.
+.claude/	main
+CLAUDE.md	main
+OWNERS	main
+.ack.md	main
+.gitignore	main
+.worktreeinclude	main
+docs/	main
+README.md	hccs-worker
+Makefile	hccs-worker
+pyproject.toml	hccs-worker
+tests/	hccs-test-writer
+Changes	hccs-release-manager
