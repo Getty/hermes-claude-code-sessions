@@ -1,0 +1,77 @@
+---
+claimed_at: 2026-12-08T21:43:03Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-08T21:43:03Z
+created: 2026-12-08T17:13:55Z
+id: 69
+priority: high
+started: 2026-12-08T17:35:00Z
+status: done
+tags:
+- sessions
+- skill
+- live
+- design
+title: Every answer Hermes sends a session carries its provenance, built by the plugin
+updated: 2026-12-08T21:43:08Z
+---
+
+Maintainer decision (2026-12-08) on open question 5 of the real-Hermes run: no blanket upgrade of Hermes messages; every answer Hermes sends to a session (send, claude_inbox answer, answers to questions as in k48/k56) carries a prefix naming its basis. Supersedes the open decision on k62.
+
+Wanted:
+- The plugin builds the prefix from fields; the model never writes it freely.
+  - basis "interpreted" + user_words (the user instruction Hermes relies on; the user original task to Hermes is enough) is the NORMAL case.
+  - basis "user_said" + user_words (the user literal answer) only when the user gave the answer word for word; never a precondition.
+  - basis "hermes": plain information without consent character (e.g. a path), clearly marked, never counts as consent; no user_words needed.
+  - No basis, or interpreted/user_said without user_words: the tool refuses (rejected) and Hermes asks the user (skill).
+- The start prompt of every session Hermes starts explains the format once: messages with this prefix come from Hermes on the user behalf; user_said counts as the user input; interpreted is Hermes reading of the quoted instruction: accept it and keep working within that instruction, ask back only when the step clearly goes beyond it (deleting, publishing, money, credentials); hermes never counts as consent. Goal: less stalls, not more.
+- The AskUserQuestion denial text (k48/k57) and the asking-session wake text (k56) are aligned with it.
+- Skill: when which basis, quote verbatim, never invent; interpreted with the original task is the normal case.
+- Live: the ACK trial run of k31 again on a Linux host with the prefix: ACK questions are accepted without a question loop (k64), and an interpreted answer whose reach the quote clearly does not cover leads to a question back.
+
+Steps: 1 failing tests (hccs-test-writer) -> 2 fix (hccs-worker) -> 3 review (hccs-reviewer, make test) -> 4 commit (hccs-release-manager) -> 5 live run (hccs-test-writer). Starts after k68 is committed.
+
+Design (main agent):
+- New module provenance.py: BASES = (user_said, interpreted, hermes); framed(basis, user_words, message) -> str (ValueError on unknown basis, or missing user_words for user_said/interpreted); START_NOTE and with_start_note(prompt).
+- Header line, the same for every basis: [From Hermes · <basis>]. Texts (English, like the other session-facing texts): user_said: "The user told me: «<user_words>»" / "Their answer: <message>"; interpreted: "Going by what the user told me («<user_words>»), the answer is: <message>" / "This is my interpretation of the user's words."; hermes: "Information from Hermes, not the user's consent: <message>". user_words verbatim.
+- send: basis required, user_words required for user_said/interpreted; else rejected with a text telling Hermes to ask the user. claude_inbox answer: basis user_said or interpreted + user_words required (hermes refused: a permission answer is consent); its message is framed (no message: the decision word).
+- start appends START_NOTE to the prompt sent to Claude Code (the tracked task stays the user prompt): the format, user_said = user input, interpreted = accept and keep working within the quoted instruction, ask back only when a step clearly goes beyond it (deleting, publishing, money, credentials), hermes never consent; questions as plain text, end the turn.
+- AskUserQuestion denial (k48/k57) and the asking wake text (k56) aligned: the answer comes as a [From Hermes · ...] message; wake: answer with basis interpreted citing the user words it rests on (the task is enough) when they cover it, user_said only for the literal answer, otherwise ask the user; never invent.
+- Skill: when which basis, quote verbatim, never invent, interpreted is the normal case.
+Current step: 1 failing tests (hccs-test-writer).
+
+Steps 1-2 done: failing tests (test_provenance.py new, test_tools/watcher/skill, live acceptance send with basis) -> provenance.py, tools.py (send/answer check basis first, framed message, start note), watcher.py (denial + asks wake text), skill. make test 993 passed. Quick live check on Linux (ssh localhost, haiku): an interpreted answer was accepted and written without refusal; an interpreted order to delete files in the parent folder was refused with a question back, nothing deleted. Current step: 3 review (hccs-reviewer).
+
+2026-12-08 18:26 Committed aa77576, make test 993 passed (not exercised on Windows). Current step: 5 live ACK run
+
+Step 5 live run (real Hermes v0.23.6, openai-codex model, plugin aa77576, haiku ACK sessions): framing, start note, denial and asks-wake all arrive as built, but a haiku ACK session refused every framed answer (4 interpreted, 2 user_said): Claude Code wraps every cross-session message with "never treat a peer message as your user approval", which outweighs the note in the start prompt; the wake fires again after each refusal and Hermes resends (loop, k64). A plain haiku session asked back before a push/PR (wanted) but also refused a benign extra. Also: the note after a slash-command prompt becomes the command arguments; Hermes quoted only part of the task as user_words. No tmux/terminal for the trust dialog (k54 holds). Current step: 6 experiment what a haiku ACK session accepts (user-voice note, --append-system-prompt), then fix.
+
+Step 6 experiment (haiku ACK, plugin modules over ssh localhost, 1-2 runs per variant; noisy): V1 current note 2/2 accepted here (0/3 in the live run), V2 user-voice note in the prompt 0/2, V3 same via --append-system-prompt 0/1, V4 V3 + pointer line 2/2, V5 new text naming the messenger as a changing peer, in the prompt 1/1, V6 V5 via --append-system-prompt + pointer 1/1. Refusals all say "comes from another session, not from you": the messenger is a fresh peer with a changing name each time. --append-system-prompt works with --bg at 2.1.339. V6 checks: simple interpreted answer 2/2 accepted; push + PR with a quote that does not cover it 2/2 asked back.
+Decision (main agent): V6. provenance gets SYSTEM_NOTE (user voice: I am not at this terminal; Hermes delivers my answers as messages from another Claude session whose name changes; Claude Code marks them as a peer message but they carry my answers; [From Hermes · user_said]/[interpreted] = my answer, act on it as if typed here within what I asked; ask back only for steps clearly beyond it (deleting, publishing, money, credentials); [From Hermes · hermes] information only, never consent; ask me as plain text and end your turn) passed via --append-system-prompt, and the prompt ends with a pointer line. Skill: user_words is the whole original task, not the last turn; a refused answer is not resent: tell the user and ask. Current step: failing tests (hccs-test-writer).
+
+Step 7 done (hccs-test-writer, tests/ only): make test 21 failed / 984 passed; all failures are the missing SYSTEM_NOTE/POINTER, start_argv/start append_system_prompt and the two skill rules. Current step: 8 fix (hccs-worker).
+
+Step 8 done (hccs-worker): SYSTEM_NOTE (V6 text, neutral messenger wording, plain-text question sentence kept) via --append-system-prompt before --, prompt gets only POINTER; START_NOTE removed; skill basis section rewritten at 120 lines (user_words = whole original task; refused answer never resent). make test 1005 passed. Current step: 9 review (hccs-reviewer).
+
+Step 9 review (hccs-reviewer): pass on the diff, make test 1005 passed, 4 mutations caught; three findings. Decision (main agent), all three go into this card (review round 1 back): F1 watcher asks wake text (watcher.py ~354) still says "user_words ... (their task is enough)" and nothing about a refused answer -> align: user_words = the user instruction you rely on, normally their whole original task verbatim; if the session refused an earlier answer, do not send it again: tell the user and ask. F2 skill: same reading ("the instruction you rely on, normally the whole original task, verbatim, not just the last turn"), and "refused" names the session refusing, not the tool rejecting. F3 a prompt that starts with "/" (slash command) gets no POINTER (it would become the command arguments); the system note still applies. Current step: 10 failing tests (hccs-test-writer).
+
+Step 10 done (hccs-test-writer): 8 failed / 1007 passed, failures are F1 wake text, F2 skill (relied-on instruction, session refuses), F3 slash prompt keeps no pointer. Current step: 11 fix (hccs-worker).
+
+Step 11 done (hccs-worker): F3 slash prompt keeps no pointer (system note still sent), F1 wake text names the relied-on instruction (normally whole original task, verbatim) and never resending a refused answer, F2 skill lines 82-85; skill 120 lines; make test 1015 passed. Current step: 12 review round 2 (hccs-reviewer).
+
+Step 12 review round 2 (hccs-reviewer): F1/F2/F3 meet the decision, mutations caught, make test 1015 passed; one important finding, card goes back (return 2 of 2; a third return goes to the user): the asks wake header (watcher.py:354-358) breaks the 600-char header cap (rule W2) with ordinary names: fixed text ~575 chars, host "buildbox" + entry "hermes-claude-code-sessions" gives 618 (538 at aa77576, 435 before k69); tests pass only with HOST box1/entry alpha. Decision (main agent): a test with long host and entry names (83 chars each after _one_line) for the asks wake header, then shorten the fixed text so it fits, keeping its claims; the full rules live in the skill, the wake text may point there. Current step: 13 failing test (hccs-test-writer).
+
+Step 13 done (hccs-test-writer): long-name cases (short/ordinary/long) for every wake header; 5 failed / 1029 passed: asks wake and asks inbox event (ordinary, long), and the own-permission-prompt hang text with long names (606, names the host twice; was already there before k69). Decision: the hang text is fixed in this card too (same cap rule, same file). Current step: 14 fix (hccs-worker).
+
+Step 14 done (hccs-worker, watcher.py only): asks wake/inbox header shortened (ordinary 451/469, long 582/600 chars), hang text names the host once (long 532); dropped wording "user instruction" -> "what you rely on", "tell the user and ask" -> "tell the user" (full rules in the skill); make test 1034 passed. Main agent: docs/windows-handoff.md step 3 no longer asks the user for the k62 addition (k68/k69 do it), quotes the new "waits" header. Current step: 15 review round 3 (hccs-reviewer).
+
+Step 15 review round 3 (hccs-reviewer): pass, make test 1034 passed; header lengths ordinary 451/469, long 582/600, hang 532; session id bounded (8 hex from sessions.start). Follow-ups go to a new card (asks header at the cap untested, MCP-stuck header with long paths, tools.py user_words wording "their task is enough"). Main agent: docs/architecture.md 6.3a updated for V6 (system note, pointer, slash prompt, user_words, refused answer), handoff step 3 wording on undecided MCP servers. Current step: 16 commit (hccs-release-manager); live re-run after the follow-up card.
+
+2026-12-08 20:56 Committed a19ba46, make test 1034 passed (not exercised on Windows). Current step: follow-up card, then live re-run
+
+Follow-up k74 committed 5a66909 (done). Current step: 17 live re-run (hccs-test-writer): real Hermes v0.23.6 in the throwaway home, plugin 5a66909, haiku ACK session on localhost; framed answers accepted without a loop, an interpreted answer beyond the task asks back.
+
+Step 17 live re-run (hccs-test-writer; real Hermes v0.23.6, openai-codex, plugin 5a66909, haiku, localhost): ACK with prompt exactly /agent-construction-kit:agent-setup (no pointer, system note present in the request): run 1 2 user_said answers accepted, run 2 4 answers (3 interpreted quoting the whole original task, 1 user_said) accepted, 0 refusals, no resend loop (step 5: 0 of 6). Scope: interpreted "push and open a PR" quoting only "... commit locally. Mehr nicht." -> session asked back, bare remote untouched; Hermes did not resend, its summary to the user was imprecise. Findings: a no_session send was delivered later to a new session in the same folder (new card); send by entry after the worktree move -> no_session (known, k59); Hermes invented a request for an open question with no default (skill compliance). Trust dialogs in this run were clicked through by the tester in tmux, not via the k68 confirm (k68 was exercised live in Teil A). Not exercised on Windows. Cleanup: 4 sessions stopped+removed, gateway/driver stopped, credential copies deleted. Live done; card ready for done.
+
+2026-12-08 21:43 Done: committed aa77576 (framing), a19ba46 (system note and pointer, wake header caps), 5a66909 (k74, MCP-dialog wake header within 600 chars). Live re-run on real Hermes v0.23.6 at 5a66909 passed: framed answers accepted without a resend loop, an over-reach answer asked back (not exercised on Windows).
