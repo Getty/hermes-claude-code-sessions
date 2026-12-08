@@ -1,0 +1,39 @@
+---
+class: standard
+completed: 2026-12-08T14:57:01Z
+created: 2026-12-08T12:02:04Z
+id: 48
+priority: high
+started: 2026-12-08T12:03:08Z
+status: done
+tags:
+- permissions
+- watcher
+- live
+title: AskUserQuestion leaves a session blocked and unreported
+updated: 2026-12-08T14:57:01Z
+---
+
+Found in the real Hermes run (k31). A Claude Code session started by the plugin calls AskUserQuestion (agent-construction-kit agent-setup does at once). The PermissionRequest hook forwards it, the judge says allow, then the session sits in state blocked, waitingFor "input needed": no wake, no inbox event; a send is queued and never answers the question. Provisional fix (main agent decision, not the maintainer): AskUserQuestion is answered deny without a model call, with a message telling the session to ask in plain text and end its turn; the finished wake then carries the question and the answer comes through send. Done: failing test first, fix, make test green, verified once live.
+
+Step 1/4: failing test (hccs-test-writer). Authorized by the hub brief: a real-run error gets a small own fix commit.
+
+Step 1/4 done: 3 failing tests in tests/unit/test_watcher.py (deny without judge, plain-text message, log by hermes); Machine fake now records answer messages. make test: 4 failed (3 k48, 1 k49), 686 passed. Not exercised on Windows.
+
+Step 2/4: fix (hccs-worker).
+
+2026-12-08 12:10 Step 2/4 fix: claude_code_sessions/watcher.py. New constant _ASK_USER_QUESTION_DENIAL (with the module constants, comment says why). In Watcher._decide, a request of a tracked session with tool_name AskUserQuestion gets Verdict deny with that text, no judge call; it is answered with that text as the deny message and logged by hermes. A request of an untracked session stays doubt as before (the AskUserQuestion branch is inside the owner branch). make test (pinned Hermes v0.23.6): 690 passed. Not exercised on Windows, not run live.
+
+2026-12-08 12:10 Fix in watcher.py: AskUserQuestion denied without judge, plain-text instruction as the deny message, logged by hermes; no wake, no inbox. make test: 690 passed (pinned v0.23.6). Not run live, not exercised on Windows.
+
+2026-12-08 12:15 Review (hccs-reviewer): BACK, test only, code is correct. make test (pinned Hermes v0.23.6): 690 passed. Mutation run in a scratch copy: reverting watcher.py fails all 3 k48 tests; calling the judge, dropping the message, dropping log_decision each fail one test. NOT caught: denying AskUserQuestion also for sessions Hermes did not start (branch moved before the owner check at watcher.py:432) - all 86 test_watcher.py tests stay green, because test_untracked_request_is_doubt_without_model (tests/unit/test_watcher.py:515) uses tool_name Bash only. That is the permission boundary (Hermes must not decide for foreign sessions); fix: add an AskUserQuestion variant of that test (doubt, no answer, no model). Verified: deny+message travels answer() -> .ans -> hook stdout unchanged (permissions.py:176-180, permission-hook.sh:43-45, tests test_permission_hook.py:175,418); Claude Code hooks docs: PermissionRequest deny 'message' tells Claude why it was denied, and an allow without updatedInput is ignored for AskUserQuestion (prompt shown) - matches the blocked 'input needed' seen live. Open per the card's Done: verified once live (not run). Not exercised on Windows.
+
+Added tests/unit/test_watcher.py::test_untracked_ask_user_question_is_doubt_not_denied: AskUserQuestion from a session Hermes did not start must be a doubt event, no answer, no model call. Mutation (deny branch moved before owner check, scratch copy under .dev/mut, not removed) fails it with answers == [('req-1','deny')]; make test: 691 passed.
+
+Review round 2 (hccs-reviewer): PASS. make test (pinned Hermes v0.23.6): 691 passed. New guard test fails when the deny moves before the owner check. Open per Done: live verification, follows on k31. Not exercised on Windows.
+
+2026-12-08 12:24 Committed as a3e5da1 (reviewed round 2, make test 691 passed). Stays in review: Done needs the live verification that follows on k31.
+
+live: passed (real Hermes v0.23.6, plugin f37071b): AskUserQuestion of a Hermes-started haiku session -> decision log deny by hermes, no judge call, session's tool_result carries the plain-text text, the session asked in plain text and ended its turn (4 runs, also sonnet/ACK).
+
+2026-12-08 14:56 Done: committed in a3e5da1, live-checked (see card notes).
