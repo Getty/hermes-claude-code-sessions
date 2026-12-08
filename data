@@ -1,0 +1,31 @@
+---
+claimed_at: 2026-12-08T11:43:20Z
+claimed_by: hccs-release-manager
+class: standard
+completed: 2026-12-08T11:43:20Z
+created: 2026-12-08T11:23:56Z
+id: 35
+priority: high
+started: 2026-12-08T11:43:20Z
+status: done
+tags:
+- bug
+- windows
+- remote
+title: 'Windows: every ssh call opens a console window'
+updated: 2026-12-08T11:43:20Z
+---
+
+Review finding S6. remote.run and remote.spawn start ssh without creationflags=subprocess.CREATE_NO_WINDOW; under Hermes Desktop on Windows each call flashes a console. Done: CREATE_NO_WINDOW on Windows for every ssh call (0 elsewhere), test independent of the OS, make test green.
+
+Step 1/4: failing test (hccs-test-writer). Review by main.
+
+Step 1 (failing test): tests/unit/test_remote.py, 4 tests. Red: test_run_hides_the_console_window_on_windows, test_spawn_hides_the_console_window_on_windows (no creationflags passed). Green guards: test_run/spawn_passes_no_creationflags_elsewhere. make test: 2 failed, 693 passed. Hook: sys.platform == 'win32' and subprocess.CREATE_NO_WINDOW, both read at call time (not import time); os.name not patched. Not exercised on Windows.
+
+Step 2/4: fix (hccs-worker) against the 2 red tests of step 1.
+
+Step 2 (fix, hccs-worker): claude_code_sessions/remote.py: new helper _no_window() (lines 175-177) returns getattr(subprocess, 'CREATE_NO_WINDOW', 0), read per call; run() (line 195) and spawn() (line 218) pass creationflags=_no_window(). Off Windows that is 0, which POSIX Popen accepts. Decided by the flag's presence, not sys.platform: the flag only exists on Windows, so one check suffices. make test: 695 passed (2 red tests of step 1 green, guards green). Not exercised on Windows.
+
+Step 3/4 review (main): PASS. remote._no_window() = getattr(subprocess, 'CREATE_NO_WINDOW', 0), read per call, passed to subprocess.run and Popen; these are the plugin's only process starts. make test 695 passed in 113 s, exit 0. Not exercised on Windows. Step 4/4: commit (hccs-release-manager).
+
+Committed as 917c955. make test 695 passed. Not exercised on Windows.
