@@ -36,7 +36,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from . import judge as _judge
-from . import permissions, sessions
+from . import permissions, sessions, transcript
 from .registry import Entry
 from .remote import Remote
 
@@ -61,9 +61,10 @@ _FINISHED_STATES = ("done", "failed")
 
 # AskUserQuestion through the permission hook leaves the session blocked at "input needed", unreported
 # (found in the real Hermes run, k48): it is denied without the judge, with this message to the session.
-_ASK_USER_QUESTION_DENIAL = ("Nobody can answer interactive questions in this session. Ask your question(s) "
-                             "as plain text in your reply and end your turn; the answer will arrive as the "
-                             "next message.")
+_ASK_USER_QUESTION_DENIAL = ("Nobody can answer interactive questions in this session; Hermes answers on the "
+                             "user's behalf and may ask the user. Ask your question(s) as plain text in your reply "
+                             "and end your turn: the answer will arrive as the next message, a message from "
+                             "Hermes, which comes from another session.")
 
 _lock = threading.RLock()   # every read-modify-write of the state, and the two tables below
 _watchers: dict[tuple, tuple["Watcher", concurrent.futures.Future]] = {}
@@ -74,6 +75,12 @@ def _finished(info: sessions.SessionInfo) -> bool:
     if info.state is None:
         return info.status == "idle"
     return info.state in _FINISHED_STATES
+
+
+# A session that asked in plain text and ended its turn shows blocked + idle without waitingFor, for
+# minutes and never done, unreported until it is told apart (found in the real Hermes run, k56).
+def _asks(info: sessions.SessionInfo) -> bool:
+    return info.state == "blocked" and info.status == "idle" and info.waiting_for is None
 
 
 def _now() -> str:
@@ -102,11 +109,14 @@ def _one_line(text, limit: int = MAX_NAME) -> str:
     return flat if len(flat) <= limit else flat[:limit] + "..."
 
 
-def _quote(text) -> str:
-    """Session text as `> ` lines: control characters removed, at most MAX_QUOTE characters."""
+def _quote(text, tail: bool = False) -> str:
+    """Session text as `> ` lines: control characters removed, at most MAX_QUOTE characters (the
+    last ones with `tail`, where a question sits at the end, k56)."""
     clean = str(text).replace("\r\n", "\n").replace("\r", "\n").replace("\t", " ")
     clean = _CONTROL.sub("", clean).strip("\n")
-    if len(clean) > MAX_QUOTE:
+    if len(clean) > MAX_QUOTE and tail:
+        clean = "[cut, %d characters in all] " % len(clean) + clean[-MAX_QUOTE:]
+    elif len(clean) > MAX_QUOTE:
         clean = clean[:MAX_QUOTE] + " [cut, %d characters in all]" % len(clean)
     return "\n".join("> " + line for line in clean.split("\n")) if clean else ""
 
@@ -235,6 +245,7 @@ class Watcher:
         self._listed_at = float("-inf")    # when the last listing attempt started
         self._verdicts: dict[str, _judge.Verdict] = {}  # judged, answer not yet delivered
         self._logs_read_at: dict[str, float] = {}  # short id -> when its `claude logs` were last read
+        self._pending: set[str] | None = None  # session UUIDs with a pending request, None before a read
 
     async def run(self) -> None:
         try:
@@ -306,7 +317,46 @@ class Watcher:
                            % (short_id, _one_line(self.host), _one_line(_entry(record).name),
                               _one_line(_entry(record).path, 300)))
             await self._deliver("stuck", record.get("origin", ""), short_id, text)
+        for short_id, record, info in self._asking(listing):
+            try:
+                replies = await asyncio.to_thread(transcript.read_result, self.remote, info)
+            except Exception:
+                log.warning("claude_code_sessions: reading the last reply of %s on %s failed", short_id,
+                            self.host, exc_info=True)
+                replies = []
+            text = _marked("Session %s on %s (entry %s) waits for an answer to a question; %s Answer it with "
+                           "claude_sessions send only where the user's own instructions already cover it, "
+                           "otherwise put the question to the user and send the user's answer."
+                           % (short_id, _one_line(self.host), _one_line(_entry(record).name),
+                              "its last reply follows." if replies else "its last reply is not at hand."),
+                           _quote(replies[-1], tail=True) if replies else "")
+            await self._deliver("asks", record.get("origin", ""), short_id, text)
         return True
+
+    def _asking(self, listing: list[sessions.SessionInfo]) -> list[tuple[str, dict, Any]]:
+        """The working tracked sessions that ended their turn with a question (`_asks`) and have no
+        pending request of their own, each once: the mark clears when the session leaves that form."""
+        by_id = {info.id: info for info in listing}
+        asking = []
+        with _lock:
+            records = _tracked(self.hermes.state, self.host)
+            changed = False
+            for short_id, record in records.items():
+                info = by_id.get(short_id)
+                if info is None or not _asks(info):
+                    if record.get("asked"):
+                        records[short_id] = {k: v for k, v in record.items() if k != "asked"}
+                        changed = True
+                    continue
+                if (record.get("asked") or not record.get("working") or self._pending is None
+                        or record.get("session_id") in self._pending):
+                    continue
+                records[short_id] = {**record, "asked": True}
+                changed = True
+                asking.append((short_id, records[short_id], info))
+            if changed:
+                _set_tracked(self.hermes.state, self.host, records)
+        return asking
 
     async def _stuck(self, listing: list[sessions.SessionInfo]) -> list[tuple[str, dict]]:
         """The working tracked sessions whose logs show the new-MCP-servers dialog (architecture 6.1).
@@ -381,6 +431,7 @@ class Watcher:
         except Exception:
             log.warning("claude_code_sessions: reading the requests on %s failed", self.host, exc_info=True)
             return
+        self._pending = {r.session_id for r in requests}
         judged = self._judged(requests)
         new = [r for r in requests if r.id not in judged]
         if not new:

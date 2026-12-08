@@ -472,6 +472,20 @@ def test_ask_user_question_is_denied_with_plain_text_instruction(machine):
     assert hermes.woken == [] and hermes.doubts == [] and events(hermes) == []
 
 
+def test_ask_user_question_denial_names_hermes_as_the_relay_of_the_answer(machine):
+    """k57: the session got the user's answer as a cross-session message and refused it as not
+    from the user. The denial, which reaches it from its own permission hook, says Hermes answers
+    on the user's behalf (it may ask the user) and that the answer arrives as a message from
+    Hermes (another session). Stable phrases, the test writer's choice: "on the user's behalf",
+    "message from Hermes", "another session"."""
+    _hermes, host = _ask_user_question(machine)
+    message = host.messages["req-1"]
+    assert "Hermes" in message, message
+    assert "message from Hermes" in message, message
+    assert "another session" in message, message
+    assert "on the user's behalf" in message, message
+
+
 def test_ask_user_question_does_not_call_the_judge_model(machine):
     hermes, _ = _ask_user_question(machine)
     assert hermes.prompts == []
@@ -1508,3 +1522,167 @@ def test_logs_are_read_again_after_sessions_s(machine):
     reads = len(logs_of(host))
     assert reads >= 2, "never read again after sessions_s"
     assert reads <= host.list_calls / 2, "%d reads for %d listings" % (reads, host.list_calls)
+
+
+# --- k56: a session that ends its turn with a question ------------------------------------------
+# Recorded live (Claude Code 2.1.339, haiku, a background session told to ask for one of three
+# colours in plain text and stop): after the turn `claude agents --json` keeps the item at
+# `status: idle`, `state: blocked`, WITHOUT `waitingFor`, for minutes (never `done`). The item is
+# fixtures/agents-asks.json (ids neutralised), next to a `done` item recorded in the same run.
+# Discriminators (the main agent's decision, mine to test): it is "asking" when the state is
+# blocked, the status is idle, `waitingFor` is absent and the spool holds no request of the
+# session. A session at a permission prompt shows `waitingFor: permission prompt` (A_BLOCKED, the
+# fixture's form); the new-MCP-servers dialog shows blocked with NO status (STUCK, k26). Which
+# kind the inbox event gets is the worker's choice: the tests tell the report by its text,
+# which names `claude_sessions send` as the way to answer (header line, W2).
+
+ASKS = {s.id: s for s in parse_agents((FIXTURES / "agents-asks.json").read_text(encoding="utf-8"))}
+A_ASKING = shaped(A_WORK, ASKS["8a3c5e17"])    # blocked, idle, no waitingFor: the recorded form
+A_ASK_DONE = shaped(A_WORK, ASKS["e41b7d92"])  # done, idle
+QUESTION = "Which colour do you want: red, green or blue?"
+
+
+@pytest.fixture
+def last_reply(monkeypatch):
+    """The transcript read (`transcript.read_result`) of every session: the question, no ssh."""
+    from claude_code_sessions import transcript
+    calls = []
+
+    def read_result(remote, session, n=3):
+        calls.append(session.id)
+        return ["Let me think.", QUESTION]
+
+    monkeypatch.setattr(transcript, "read_result", read_result)
+    return calls
+
+
+def asking_texts(hermes):
+    return [text for _key, text in hermes.woken if "claude_sessions send" in text]
+
+
+def finished_texts(hermes):
+    return [text for _key, text in hermes.woken if "has finished" in text]
+
+
+def test_asks_fixture_carries_the_recorded_forms():
+    assert (A_ASKING.state, A_ASKING.status, A_ASKING.waiting_for) == ("blocked", "idle", None)
+    assert (A_ASK_DONE.state, A_ASK_DONE.status, A_ASK_DONE.waiting_for) == ("done", "idle", None)
+
+
+def test_asking_session_wakes_origin_once_with_the_question(machine, last_reply):
+    hermes = FakeHermes()
+    track(hermes)
+    machine([[A_WORK], [A_ASKING], [A_ASKING], [A_ASKING], [A_ASKING], [A_ASK_DONE], []])
+    run_watcher(hermes)
+    [text] = asking_texts(hermes)
+    assert [key for key, t in hermes.woken if t == text] == [ORIGIN]
+    quoted = assert_quoted(text, A_WORK.id)
+    assert QUESTION in quoted, quoted
+    head = text.splitlines()[0].lower()
+    assert "wait" in head and "claude_sessions send" in head, head
+    # the main agent's decision (provisional): Hermes answers by itself only where the user's own
+    # instructions cover the question, otherwise it puts the question to the user. Stable words
+    # (the test writer's choice): "user" and "instructions".
+    assert "user" in head and "instructions" in head, head
+    assert "has finished" not in head
+    assert last_reply and set(last_reply) == {A_WORK.id}
+
+
+def test_asking_session_without_wake_goes_to_inbox(machine, last_reply):
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    machine([[A_WORK], [A_ASKING], [A_ASKING], [A_ASK_DONE], []])
+    run_watcher(hermes)
+    [event] = [e for e in events(hermes) if "claude_sessions send" in e["text"]]
+    assert_event_shape(event)
+    assert (event["host"], event["session"]) == (HOST, A_WORK.id)
+    assert event["kind"] != "finished"
+    assert QUESTION in assert_quoted(event["text"], A_WORK.id)
+
+
+def test_asking_session_is_not_reported_twice_in_consecutive_polls(machine, last_reply):
+    hermes = FakeHermes()
+    track(hermes)
+    host = machine([[A_WORK]] + [[A_ASKING]] * 8 + [[A_ASK_DONE], []])
+    run_watcher(hermes)
+    assert host.list_calls >= 8, "the session was not listed often enough to show a second report"
+    assert len(asking_texts(hermes)) == 1
+
+
+def test_asking_session_is_reported_again_after_it_went_busy(machine, last_reply):
+    hermes = FakeHermes()
+    track(hermes)
+    machine([[A_WORK], [A_ASKING], [A_ASKING], [A_WORK], [A_WORK], [A_ASKING], [A_ASKING], [A_ASK_DONE], []])
+    run_watcher(hermes)
+    assert len(asking_texts(hermes)) == 2
+
+
+def test_asking_session_that_finishes_later_is_still_reported_finished(machine, last_reply):
+    hermes = FakeHermes()
+    track(hermes)
+    machine([[A_WORK], [A_ASKING], [A_ASKING], [A_ASK_DONE], []])
+    run_watcher(hermes)
+    assert len(asking_texts(hermes)) == 1
+    [finished] = finished_texts(hermes)
+    assert hermes.woken.index((ORIGIN, finished)) > hermes.woken.index((ORIGIN, asking_texts(hermes)[0]))
+
+
+def test_asking_session_with_a_pending_request_of_its_own_is_not_reported_as_asking(machine, last_reply):
+    """The recorded form of an asking session, but the spool holds a request of it that nobody
+    has decided (a doubt stays pending): that is the permission path, not a question."""
+    hermes = FakeHermes(answer="doubt: unklar")
+    track(hermes)
+    host = machine([[A_ASKING]] * 6 + [[A_ASK_DONE], []], requests=[request()])
+    run_watcher(hermes)
+    assert host.pending_calls > 1 and len(hermes.doubts) == 1, "the request was not seen as pending"
+    assert asking_texts(hermes) == [], "reported as asking while its permission request is pending"
+    assert len(finished_texts(hermes)) == 1
+
+
+def test_session_reported_stuck_is_not_reported_as_asking_when_its_form_changes(machine, last_reply):
+    """A tracked session already reported on the MCP dialog (k26) no longer counts as working; when
+    its listing then shows the asking form (blocked, idle, no waitingFor) it is not reported as
+    asking: `_asking` only looks at working sessions. Fails without the `working` check."""
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    track(hermes, origin=ORIGIN_B, session_id=T_WORK.id, task=TASK_B)  # beta keeps the watcher running
+    machine([[STUCK, T_WORK]] * 2 + [[A_ASKING, T_WORK]] * 4 + [[A_ASK_DONE, T_DONE], []],
+            logs={A_WORK.id: MCP_DIALOG})
+    run_watcher(hermes)
+    assert [e["kind"] for e in events(hermes) if e["kind"] != "finished"] == ["stuck"]
+    assert asking_texts(hermes) == [] and not [e for e in events(hermes) if "claude_sessions send" in e["text"]]
+
+
+@pytest.mark.parametrize("session", [A_BLOCKED, STUCK], ids=["permission_prompt", "mcp_dialog_form"])
+def test_blocked_forms_that_are_not_asking_stay_apart(machine, last_reply, session):
+    """Guards (pass before the fix as well): `waitingFor: permission prompt` (k38's case) and the
+    blocked-without-status form of the MCP dialog (k26) are not reported as a question."""
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    machine([[A_WORK], [session], [session], [session], [A_DONE], []])
+    run_watcher(hermes)
+    assert asking_texts(hermes) == []
+    assert not [e for e in events(hermes) if "claude_sessions send" in e["text"]]
+
+
+def test_asking_message_keeps_the_tail_of_a_long_last_reply(machine, monkeypatch):
+    """The question sits at the END of a long reply (a summary, then the question): the asking
+    message quotes the last 2,000 characters, cut at the front, so the question survives. Other
+    quotes keep the head (test_long_reply_is_cut_to_2000_characters stays as it is)."""
+    from claude_code_sessions import transcript
+    first = "Summary line 0000 of the long reply"
+    body = [first] + ["Summary line %04d of the long reply" % i for i in range(1, 140)]  # about 5,000 characters
+    reply = "\n".join(body + [QUESTION])
+    assert len(reply) > 4500
+    monkeypatch.setattr(transcript, "read_result", lambda remote, session, n=3: ["Earlier.", reply])
+    hermes = FakeHermes()
+    track(hermes)
+    machine([[A_WORK], [A_ASKING], [A_ASKING], [A_ASK_DONE], []])
+    run_watcher(hermes)
+    [text] = asking_texts(hermes)
+    quoted = assert_quoted(text, A_WORK.id)
+    joined = "\n".join(quoted)
+    assert QUESTION in quoted, "the question at the end of the reply was cut away: %r" % joined[-300:]
+    assert first not in joined, "the head of the reply is quoted instead of its tail"
+    assert "[cut" in joined, "the front cut is not marked"
+    assert len(joined) <= 2040, "%d characters of session text" % len(joined)

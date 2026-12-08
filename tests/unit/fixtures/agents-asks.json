@@ -1,0 +1,24 @@
+[
+  {
+    "id": "8a3c5e17",
+    "pid": 51204,
+    "cwd": "/home/user/dev/alpha",
+    "kind": "background",
+    "startedAt": 1796800000000,
+    "sessionId": "8a3c5e17-2d64-4b9a-8e05-c1f7a93b6d28",
+    "name": "k56-ask",
+    "status": "idle",
+    "state": "blocked"
+  },
+  {
+    "id": "e41b7d92",
+    "pid": 51377,
+    "cwd": "/home/user/dev/alpha",
+    "kind": "background",
+    "startedAt": 1796800100000,
+    "sessionId": "e41b7d92-6f08-4a35-b2c9-07d5e8a14f63",
+    "name": "k56-done",
+    "status": "idle",
+    "state": "done"
+  }
+]

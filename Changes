@@ -55,6 +55,11 @@ Revision history for hermes-claude-code-sessions
     <HERMES_HOME>/claude-code-sessions.yaml.
   - A question a session started by Hermes asks the user (AskUserQuestion)
     is denied without a model call, with the instruction to ask in plain
-    text and end the turn: the finished wake carries the question and the
-    answer goes through send. Sessions Hermes did not start still hand it
-    to the user as a doubt.
+    text and end the turn; the denial tells it that Hermes answers on the
+    user's behalf, so the answer arrives as a message from another
+    session. Sessions Hermes did not start still hand it to the user as a
+    doubt.
+  - A session that asked a question in plain text and ended its turn is
+    reported once as waiting for an answer, with the end of its last
+    reply. Hermes' model answers it with send only where the user's own
+    instructions cover the question, and otherwise asks the user.
