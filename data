@@ -1,0 +1,36 @@
+---
+claimed_at: 2026-12-08T10:22:17Z
+claimed_by: hccs-release-manager
+class: standard
+completed: 2026-12-08T10:22:17Z
+created: 2026-12-08T06:51:48Z
+id: 23
+priority: low
+started: 2026-12-08T09:47:05Z
+status: done
+tags:
+- tests
+- python
+title: Permission hook tests fail under Python 3.13
+updated: 2026-12-08T10:22:17Z
+---
+
+Seen by the test writer on k18: with the old .venv (Python 3.13) about 10 tests in tests/unit/test_permission_hook.py fail with "I/O operation on closed file", also without the k18 changes; under make test (.dev/venv, Python 3.14, the pinned Hermes) they pass. pyproject.toml allows >=3.11,<3.15. Open: is it the test harness or plugin code (permissions.py), and which Python the Hermes Desktop on Windows bundles. Also: CLAUDE.md/hccs-rules name .venv/bin/python -m pytest as the check, the Makefile uses .dev/venv. Done when: cause known, either fixed with a test or the supported Python range narrowed, and the rules name one check.
+
+Also seen on k14/k15 (2026-12-08): .venv lacks ruamel.yaml, so .venv/bin/python -m pytest cannot even collect the package; only make test (.dev/venv) works.
+
+Step 1: find the cause under Python 3.13, read-only (hccs-worker), scratch under .dev/scratch/. Rules and hccs-core now name make test as the one check (main).
+
+2026-12-08 10:06 Step 1 (hccs-worker, read-only, Hermes a6d60eda2aa6 = v0.23.6): cause found. It is the test harness, not plugin code. tests/unit/test_permission_hook.py:117 (start_hook) and :299 (test_installed_hook_script_runs) call proc.stdin.close() and later finish() at :141 calls proc.communicate(); CPython before 3.13.10 flushes the closed stdin in Popen._communicate and raises ValueError 'I/O operation on closed file' (3.13.10+ and 3.14 ignore it when stdin.closed). Minimal repro (Popen cat, write, stdin.close, communicate): ValueError on 3.12.14, 3.13.5, 3.13.7, 3.13.8, 3.13.9; ok on 3.13.10, 3.13.15, 3.14.7. Unit suite: 3.13.5 -> 42 failed, all in test_permission_hook.py; 3.13.15 -> 609 passed. Plugin code: no communicate() after a manual stdin.close() (remote.run uses subprocess.run(input=...), messenger.close uses close + wait), so nothing here breaks inside Hermes on 3.13. Proposed fix (verified on a scratch copy: 93 passed on 3.13.5, 3.13.15, 3.14.7): a helper close_stdin(proc) that closes stdin and sets proc.stdin = None, used at both sites. Python of Hermes: pyproject.toml:10-15 says only 3.14 is supported (>=3.11,<3.15 only lets old installs run the updater); .python-version is 3.14; every core dependency incl. ruamel.yaml (pyproject.toml:56) carries python_version >= '3.14', so on 3.13 Hermes does not install ruamel.yaml and registry.py would fail to import. Windows: pm/lock.json:680-719 pins CPython 3.14.9+20261021 (win32-x64 at :714), install.ps1:1372-1380 provisions it via uv, desktop bundle takes it from the same lock (scripts/bundles/desktop_prepare.py:66-67); docs installation.md:204-207. This repo has no pyproject.toml; the honest supported runtime is Python 3.14 (Hermes' own). Not exercised on Windows.
+
+Step 2: cause found (test harness, CPython <3.13.10 communicate() flushes a closed stdin). Fix in tests/unit/test_permission_hook.py (hccs-test-writer); repo has no pyproject.toml, Hermes a6d60eda2aa6 supports only 3.14 (its pyproject.toml:10-15, Windows pins CPython 3.14.9) - Makefile comment made honest (hccs-worker).
+
+Step 2 (hccs-test-writer): added close_stdin(proc) (close + proc.stdin = None) in tests/unit/test_permission_hook.py, used in start_hook and test_installed_hook_script_runs. 3.13.5 repro: 42 failed before, 93 passed after. make test result follows in the report. Not exercised on Windows.
+
+Step 3: review (hccs-reviewer): tests/unit/test_permission_hook.py close_stdin, Makefile comment.
+
+2026-12-08 10:19 Review (hccs-reviewer): PASS. make test: 653 passed in 103 s, exit 0 (.dev/venv, Python 3.14, Hermes a6d60eda2aa6). Repro on Python 3.13.5 (.dev/scratch/k23/venv, HERMES_HOME scratch home, -p no:cacheprovider) on tests/unit/test_permission_hook.py: 93 passed. Cause checked: the minimal Popen/stdin.close/communicate repro raises ValueError 'I/O operation on closed file' on 3.13.5 and returns ('x', None) on 3.13.15; the same with proc.stdin = None returns ok on 3.13.5. close_stdin (test_permission_hook.py:109-113) is used at both former sites (:124, :306); plugin code has no communicate() after a manual close (messenger.py:257 close + wait). Makefile:16-17 comment matches Hermes pyproject.toml:10-15 and .python-version 3.14 at the pin. Rules (hccs-rules.md:25) and hccs-core name make test as the one check. Not re-run: the 42 failed before (rebuilding the HEAD test file in scratch was refused by my permissions); rests on the test writer's run. Note: make test runs 3.14 only, so it cannot catch a revert of close_stdin; acceptable since 3.14 is the only supported runtime. Not exercised on Windows.
+
+Review passed; claim moved to hccs-release-manager for commit and done (main).
+
+2026-12-08 10:22 Committed as 6baaf21 (tests/unit/test_permission_hook.py close_stdin, Makefile comment). Main's part (rules and hccs-core name make test as the one check) is in 7604d42. No Changes line: test harness and dev comment only. Not pushed. Not exercised on Windows.
