@@ -54,3 +54,5 @@ Revision history for hermes-claude-code-sessions
     <HERMES_HOME>/claude-code-sessions.yaml.
   - On Windows the permission hook script and its spool files reach the
     remote machine with LF line ends, so bash runs them.
+  - On Windows the ssh calls start without a console window, so Hermes
+    Desktop opens none per call.

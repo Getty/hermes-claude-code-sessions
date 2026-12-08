@@ -675,3 +675,115 @@ def test_spawn_marker_line_ending_in_crlf_is_still_found(login_profile, crlf_rem
     assert rc == 0
     assert text.replace("\r", "") == "real\n"
     assert "Welcome" not in text
+
+
+# --- no console window under Hermes Desktop on Windows (k35) ---------------------------------
+
+CREATE_NO_WINDOW = 0x08000000
+
+
+class _FakeProc:
+    """Stands in for a Popen: spawn() only needs attributes it can wrap or replace."""
+
+    def __init__(self):
+        import io
+
+        self.stdin, self.stdout, self.stderr = io.StringIO(), io.StringIO(""), io.StringIO("")
+
+
+def _pretend(monkeypatch, windows):
+    """Make the remote module see Windows (sys.platform 'win32' and subprocess.CREATE_NO_WINDOW
+    present) or not (sys.platform 'linux', no CREATE_NO_WINDOW). The decision must be taken per
+    call, not at import time, or this switch cannot reach it. os.name is left alone."""
+    if windows:
+        monkeypatch.setattr(sys, "platform", "win32")
+        monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", CREATE_NO_WINDOW, raising=False)
+    else:
+        monkeypatch.setattr(sys, "platform", "linux")
+        monkeypatch.delattr(subprocess, "CREATE_NO_WINDOW", raising=False)
+
+
+def _stub_run(monkeypatch):
+    calls = []
+
+    def fake(cmd, **kwargs):
+        calls.append(kwargs)
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(remote_mod().subprocess, "run", fake)
+    return calls
+
+
+def _stub_popen(monkeypatch):
+    calls = []
+
+    def fake(cmd, **kwargs):
+        calls.append(kwargs)
+        return _FakeProc()
+
+    monkeypatch.setattr(remote_mod().subprocess, "Popen", fake)
+    return calls
+
+
+def test_run_hides_the_console_window_on_windows(monkeypatch):
+    """Contract: on Windows every ssh started by remote.run carries
+    creationflags=subprocess.CREATE_NO_WINDOW (0x08000000), so Hermes Desktop opens no console.
+
+    Hook relied on: sys.platform == "win32" and subprocess.CREATE_NO_WINDOW, both read at call time."""
+    _pretend(monkeypatch, windows=True)
+    calls = _stub_run(monkeypatch)
+
+    remote_mod().run(make_remote(), ["true"])
+
+    [kwargs] = calls
+    assert kwargs.get("creationflags") == CREATE_NO_WINDOW
+
+
+def test_spawn_hides_the_console_window_on_windows(monkeypatch):
+    """Contract: on Windows remote.spawn starts its ssh with
+    creationflags=subprocess.CREATE_NO_WINDOW (0x08000000).
+
+    Hook relied on: sys.platform == "win32" and subprocess.CREATE_NO_WINDOW, both read at call time."""
+    _pretend(monkeypatch, windows=True)
+    calls = _stub_popen(monkeypatch)
+
+    remote_mod().spawn(make_remote(), ["true"])
+
+    [kwargs] = calls
+    assert kwargs.get("creationflags") == CREATE_NO_WINDOW
+
+
+def test_run_passes_no_creationflags_elsewhere(monkeypatch):
+    """Contract: off Windows remote.run passes no non-zero creationflags (POSIX raises
+    ValueError on them), and still runs the command."""
+    _pretend(monkeypatch, windows=False)
+    calls = record_subprocess_run(monkeypatch)
+
+    done = remote_mod().run(make_remote(), ["echo", "hi"])
+
+    assert done.rc == 0 and done.out == "hi\n"
+    assert not calls[0].get("creationflags")
+
+
+def test_spawn_passes_no_creationflags_elsewhere(monkeypatch):
+    """Contract: off Windows remote.spawn passes no non-zero creationflags, and still starts."""
+    _pretend(monkeypatch, windows=False)
+    calls = []
+    real = subprocess.Popen
+
+    def spy(cmd, **kwargs):
+        calls.append(kwargs)
+        return real(cmd, **kwargs)
+
+    monkeypatch.setattr(remote_mod().subprocess, "Popen", spy)
+
+    proc = remote_mod().spawn(make_remote(), ["echo", "hi"])
+    try:
+        assert proc.stdout.readline() == "hi\n"
+    finally:
+        proc.stdin.close()
+        proc.wait(timeout=10)
+        proc.stdout.close()
+        proc.stderr.close()
+
+    assert not calls[0].get("creationflags")

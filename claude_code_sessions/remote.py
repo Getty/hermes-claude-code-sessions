@@ -172,6 +172,11 @@ def _start_failed(remote: Remote, exc: OSError) -> RemoteError:
     return RemoteError(remote.host, "unreachable", "cannot start %s: %s" % (remote.ssh[0], exc))
 
 
+def _no_window() -> int:
+    """creationflags that keep ssh from opening a console window: only Windows has the flag."""
+    return getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
 def _decode(data: bytes) -> str:
     """UTF-8 with universal newlines, as text mode would have read it."""
     return data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
@@ -187,7 +192,7 @@ def run(remote: Remote, argv: list[str], *, cwd: str | None = None,
     try:
         proc = subprocess.run(
             cmd, input=data, capture_output=True, timeout=timeout,
-            stdin=None if data is not None else subprocess.DEVNULL)
+            stdin=None if data is not None else subprocess.DEVNULL, creationflags=_no_window())
     except subprocess.TimeoutExpired:  # run() has already killed the child
         raise RemoteError(remote.host, "timeout", "no answer within %ss" % timeout) from None
     except FileNotFoundError as exc:
@@ -210,7 +215,7 @@ def spawn(remote: Remote, argv: list[str], *, cwd: str | None = None) -> subproc
     try:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True,
-                                encoding="utf-8", errors="replace")
+                                encoding="utf-8", errors="replace", creationflags=_no_window())
     except FileNotFoundError as exc:
         raise _start_failed(remote, exc) from None
     proc.stdout = _MarkedStream(proc.stdout, marker)
