@@ -1,0 +1,198 @@
+# Hermes-Schnittstellen am Pin (k4)
+
+Geprüft gegen **Hermes v0.23.6 = `a6d60eda2aa6d0bf59189a79647ca8e35600a141`** (2026-12-01).
+Alle Belege `pfad:zeile` relativ zum Hermes-Checkout; kurz `plugins_context.py` und
+`config_defaults.py` stehen für `hermes_cli/plugins_context.py` und `hermes_cli/config_defaults.py`. "gelesen" heißt: aus dem Code belegt;
+"ausgeführt" heißt: mit `.dev/venv/bin/python` unter einem Wegwerf-Home in `.dev/` aufgerufen
+(Python 3.14.7, `plugins.enabled: ["claude_code_sessions"]`). Ein echter Gateway-Lauf mit
+Desktop oder Telegram fand nicht statt. **Nicht unter Windows ausgeführt.**
+
+Das Muster-Dokument aus hermes-verksted wurde gegen ad2b705 geschrieben; keine Zeile daraus
+ist hier ungeprüft übernommen. Abweichungen sind unten vermerkt.
+
+## 1. PluginContext-Grundlagen
+
+`PluginContext` steht in `hermes_cli/plugins_context.py:38`, `hermes_cli.plugins` exportiert es.
+
+| Schnittstelle | Am Pin | Form | Grenzen | Wie |
+|---|---|---|---|---|
+| `register_tool` | ja, `plugins_context.py:282-325` | `register_tool(name, toolset, schema, handler, check_fn=None, requires_env=None, is_async=False, description="", emoji="", override=False, default_platforms=())` → `PluginRegistration` oder `None` | Ein globales Werkzeug zu überdecken wird ohne `override=True` mit Warnung abgelehnt. | gelesen |
+| Handler-Aufruf | `tools/registry.py:1014-1047`, `tools/calls.py:242-249` | `handler(args, **kwargs)`; die kwargs werden per `_kwargs_accepted_by` (`tools/registry.py:1173`) auf die Signatur des Handlers gekürzt. Übergeben werden `task_id`, `session_id`, `conversation_id`, dazu `user_task` (bzw. `turn_id`/`enabled_tools` bei execute_code), im Plugin-Fork `turn_origin`. | **Kein `session_key`-kwarg.** Async-Handler (`is_async=True`) laufen über `run_async` (`tools/registry.py:1032-1033`, `tools/context.py:411-462`), also auf einer Worker-Schleife, nicht auf der Gateway-Schleife. | gelesen, ausgeführt |
+| `register_skill` | ja, `hermes_cli/plugins_content.py:32-67`, in die Klasse gebunden bei `plugins_context.py:894` | `register_skill(name, path, description="", frontmatter=None)`; qualifizierter Name `<plugin>:<name>`, über `skill_view` aufgelöst, in `skills_list` und `<available_skills>` im Systemprompt | `ValueError` bei `:` oder Zeichen außerhalb `[a-zA-Z0-9_-]+`; `FileNotFoundError` bei fehlendem Pfad. Ein `skills/`-Ordner wird nur für portable Agent-Plugins selbst registriert (`hermes_cli/plugins_loader.py:786-801`); ein natives Plugin muss `register_skill` rufen (deckt sich mit verksted). | gelesen, ausgeführt: liefert `['claude_code_sessions:probe']` |
+| `get_config` / `set_config` | ja, `plugins_context.py:75-85` / `:87` | `get_config(key, default=None)` liest `plugins.entries.<plugin_id>.settings.<key>`, Rückfall auf den alten `config`-Zweig | Schlüssel geprüft in `hermes_cli/plugins_state.py:24-39`; reservierte Wurzeln `model`, `plugins`, `security`, `settings` → `ValueError`. | gelesen, ausgeführt (reservierter Schlüssel → `ValueError`, fehlender → Default) |
+| `state` | ja, `plugins_context.py:91-94`; `PluginState` `plugins_state.py:134-195` | nur `get(key, default)` und `set(key, value)` | **Kein Löschen.** JSON-Datei, Quote 10 MB, Dateisperre (fcntl/msvcrt), atomares Schreiben mit Modus 0o600. Pfad `<HERMES_HOME>/plugin-data/agent-plugin-<slug>-<8hex>/state.json`; `data_dir` folgt `get_hermes_home()` zur Aufrufzeit. | ausgeführt: `plugin-data/agent-plugin-claude_code_sessions-0c8b797d/state.json` |
+| `profile_name` | ja, `plugins_context.py:209-218` → `hermes_cli/profiles.py:1977-1991` | Eigenschaft; `default`, Profilname oder `custom` | – | ausgeführt: `default` |
+| Hermes-Home | `hermes_constants.py:208` `get_hermes_home()` | Kontext-Override, dann `HERMES_HOME`, dann Plattform-Default | Windows-Default `%LOCALAPPDATA%\hermes` (`hermes_constants.py:71-78`). | gelesen |
+| Entdecken/Freigabe | `hermes_cli/plugins_discovery.py:187-215`, `:116-122`, `gate_manifest` `:265` | Nutzer-Plugins in `<home>/plugins`; Opt-in über `plugins.enabled`, `plugins.disabled` gewinnt | Ladezeit-Grenze `load_timeout_seconds` 10 (`hermes_cli/config_defaults.py:1665`); `plugins.isolation` Default `in_process` (`config_defaults.py:1678`, `hermes_cli/plugin_isolation.py:34`). | gelesen |
+| `on_unload` | ja, `plugins_context.py:235-242` | Rückruf beim Entladen/Neuladen | – | gelesen |
+
+## 2. `ctx.spawn_task`
+
+| | |
+|---|---|
+| Am Pin | ja, `plugins_context.py:244-254` |
+| Form | `spawn_task(coro, *, name=None) -> asyncio.Task`; nimmt ein **Coroutine-Objekt**, alles andere → `TypeError("spawn_task expects a coroutine")` |
+| Lebensdauer | `asyncio.get_running_loop()` → `loop.create_task`; der Task wird verfolgt, Entladen oder erzwungenes Neuladen bricht ihn ab (`_track(... task.cancel())`). |
+| Prozess unter Desktop | Der Gateway-Prozess (siehe §6), genauer: **die Schleife, die beim Aufruf im aufrufenden Thread läuft.** |
+| Grenze | Ein Werkzeug-Handler hat keine dauerhafte laufende Schleife. Im Gateway läuft jeder sequentielle Werkzeugaufruf auf einem frischen `DaemonThreadPoolExecutor(max_workers=1)` (`agent/tool_executor.py:961-976`). |
+
+Ausgeführt (Probe im Prozess):
+
+- (a) Sync-Handler auf einem Worker-Thread: `RuntimeError: no running event loop`.
+- (b) Async-Handler über `tools.context.run_async`: der Task bekommt einen Tick und bleibt dann hängen ("Task was destroyed but it is pending!"), weil `run_until_complete` (`tools/context.py:460`) nur die Handler-Coroutine abwartet.
+
+Eine laufende Gateway-Schleife gibt es für Plugins nur in zwei Fällen. `async def`-Slash-Befehle werden auf der Gateway-Schleife abgewartet (`gateway/run_inbound_hooks.py:375-418`). Async-Hooks laufen über `ainvoke_hook`. Einen Gateway-Start-Hook gibt es nicht (`VALID_HOOKS`, `hermes_cli/plugins.py:114-226`).
+
+Unter `plugins.isolation: host` nutzt `spawn_task` `run_coroutine_threadsafe` auf der Host-Schleife (`hermes_cli/plugin_host_child.py:135`, `:233-236`). Das ist nicht der Default.
+
+### Alternative: async Hook auf der Gateway-Schleife
+
+Ein `async def`-Hook-Callback wird von `ainvoke_hook` auf der Schleife des Aufrufers abgewartet, im Gateway also auf der Gateway-Schleife (`hermes_cli/plugins_dispatch.py:613-622`). Ein `ctx.spawn_task` darin legt den Task dort an, und er überlebt den Hook. Zwei Gateway-Hooks kommen in Frage (`hermes_cli/plugins.py:143-146`):
+
+- `pre_gateway_dispatch` läuft einmal pro eingehender Nachricht, über `ainvoke_hook` (`gateway/run_inbound_hooks.py:127-146`, aufgerufen in `gateway/run_inbound.py:223`).
+- `post_gateway_admission` läuft einmal pro zugelassener Nachricht (`gateway/run_inbound_consumer.py:34-58`, über `gateway/run_inbound_hooks.py:98-110` und `gateway/run_inbound.py:1337`, `:1438`). Er ist durch `plugins.hook_callback_timeout` begrenzt (`hermes_cli/plugins_dispatch.py:42-47`). Ein Callback, der nur `spawn_task` ruft und zurückkehrt, bleibt darunter.
+
+**Feuern sie für lokale Desktop-Sitzungen? Nein, nach dem Code (gelesen, nicht ausgeführt).**
+
+- Beide Hooks kehren sofort zurück, solange eine zugelassene Zeile ausgeführt wird (`executing_admission`, `gateway/run_inbound_hooks.py:106-108` und `:139-141`).
+- Für `pre_gateway_dispatch` sagt der Docstring es ausdrücklich: ein lokaler CLI/TUI/Desktop-Zug "never fired it" (`gateway/run_inbound_hooks.py:136-138`). Die Doku nennt ihn einen Ingress-Hook, der vor der Zulassung läuft (`website/docs/user-guide/features/plugins.md:1249`).
+- Lokale Eingaben werden über `SessionAuthority.submit` als Zeile festgeschrieben (`gateway/session_authority.py:737-758`). Ausgeführt werden sie in der Drain mit `executing_admission=True` (`gateway/session_ingress.py:361`, `:377`).
+- Den Weg vom Desktop-Client bis `submit` habe ich nicht vollständig verfolgt. Deshalb ist "feuert nie für Desktop" aus dem Code abgeleitet, nicht ausgeführt.
+
+**Abwägung:**
+
+- Der Hook-Weg startet den Task erst mit der ersten eingehenden Messaging-Nachricht nach dem Laden, etwa auf Telegram. In einem reinen Desktop-Betrieb startet er nie.
+- Ein Werkzeug-Handler kann dem Task nicht direkt Arbeit geben. Er bräuchte eine thread-sichere Übergabe an die Gateway-Schleife, und die gibt es für Plugins nicht als API (§1, §2).
+- Der eigene Thread mit `ctx.on_unload` (`plugins_context.py:235-242`) hängt von keinem Ereignis ab. Er läuft aber außerhalb der Gateway-Schleife. `inject_message` ist dafür gebaut (§3, `gateway/run_plugin_injection.py:215`).
+
+**Befund:** vorhanden, aber aus einem Werkzeug-Handler am Pin nicht nutzbar. Es gibt zwei Ersatzwege:
+
+1. ein plugin-eigener Thread, beendet über `ctx.on_unload`;
+2. ein async Hook auf der Gateway-Schleife, der nur bei Messaging-Eingang feuert.
+
+Beide sind Entwurfsänderungen gegenüber `docs/architecture.md` und Sache des Maintainers.
+
+## 3. `ctx.inject_message` und `allow_gateway_injection`
+
+| | |
+|---|---|
+| Am Pin | ja, `plugins_context.py:413-420` |
+| Form | `inject_message(content, role="user", *, session_key=None, origin=None) -> bool`; `True` heißt nur **eingeplant**, siehe "Was `True` und `False` heißen" unten |
+| Routing | `hermes_cli/plugins_injection.py:12-70`: zuerst die CLI-REPL. Die Gateway-Erlaubnis wird in Zeile 36 geprüft, noch vor dem TUI-Injektor. Dann kommt der TUI/Desktop-Injektor (`tui_gateway/plugin_inject.py:24-66`), dann der Gateway-Injektor. |
+| Erlaubnis | `plugins.entries.<plugin_id>.allow_gateway_injection: true` in der Konfiguration des **eigenen** Profils des Plugins (`plugins_context.py:485-493`). Ausgeführt: ohne den Eintrag liefert der Aufruf `False` und loggt eine Warnung. |
+| Thread-Sicherheit | `_schedule_plugin_message_injection` plant mit `safe_schedule_threadsafe` auf die Gateway-Schleife (`gateway/run_plugin_injection.py:154-232`, `:215`). Ein Aufruf aus einem fremden Thread ist vorgesehen. |
+| Injektor installiert | Gateway beim Start (`gateway/run_startup.py:1739`); TUI-Injektor in `hermes_cli/web_server_app.py:80` und `tui_gateway/entry.py:337` |
+
+Über `session_key` (`gateway/run_plugin_injection.py:311-358`) gibt es zwei Wege:
+
+- **Lokale Sitzungen (Desktop, Platform.LOCAL)** prüft `_plugin_local_session` (`:295-309`). Die Sitzung muss als **lebende** `LiveSession` in `authority.sessions` stehen, mit `route == session_key`. Sonst wird abgelehnt: "is not a live local session".
+- **Messaging-Sitzungen (Telegram)** laufen über den Adapter bzw. `_admit_plugin_injection` (`:489-518`, `admit_automation`) und die Freigabe-Prüfung `_plugin_injection_authorized` (`:328`).
+
+Über `origin` (`:430-460`) wird abgelehnt, solange der Chat noch keine menschliche Nachricht zugelassen hat (`:443`).
+
+**Desktop-Ruhestand:** `gateway/session_retirement.py:1-61` nimmt eine geschlossene lokale Unterhaltung, die niemand ansieht, aus `authority.sessions` heraus (`_RETIRABLE = {LOCAL, API_SERVER}`, `:15`). `_plugin_local_session` stellt sie nicht wieder her. Eine geschlossene, nicht angesehene Desktop-Unterhaltung lässt sich also **nicht wecken**; die Injektion wird abgelehnt. Das ist gelesen, nicht ausgeführt. Telegram-Sitzungen gehen nicht in den Ruhestand.
+
+Die Doku bestätigt das: `website/docs/user-guide/features/plugins.md:1156-1244` (Injecting Messages). Desktop braucht den dauerhaften Schlüssel; dort stehen auch die Regeln für `False` und das YAML der Erlaubnis.
+
+### Was `True` und `False` heißen
+
+Gelesen, nicht ausgeführt:
+
+- **Sofort `False`** kommt, wenn der Gateway nicht läuft (`gateway/run_plugin_injection.py:165-166`). Mit Schlüssel ebenso, wenn `_plugin_session_key_admissible` ablehnt (`:184-186`, `:263-275`):
+  - eine bekannte lokale Sitzung, die nicht lebt, also eine ruhende Desktop-Unterhaltung (`:272-274` → `_plugin_local_session` `:295-309`);
+  - eine Messaging-Sitzung eines anderen Profils (`:277-293`).
+- **`True`** heißt nur, dass der Dispatch auf der Gateway-Schleife eingeplant wurde (`:191-219`). Ein unbekannter Schlüssel wird erst beim Dispatch entschieden (`:264-269`). Eine Ablehnung dort, etwa einer Messaging-Sitzung, oder ein Fehler wird **nur geloggt**: "was not routed" bzw. "injection failed" (`:221-232`). Der Aufrufer hat dann schon `True` bekommen.
+- Für k13 folgt: Ein `True` ist keine Zustellbestätigung. Ob der Zug lief, steht nur im Gateway-Log.
+
+### Aufruf ohne Schlüssel
+
+`inject_message(text)` ohne `session_key` und ohne `origin` geht über den Gateway-Injektor. Den TUI-Injektor fragt `inject_plugin_message` nur, wenn ein Schlüssel gegeben ist (`hermes_cli/plugins_injection.py:27-32`, `:45`, `:58-61`). Der Gateway liest dabei `bound_session_key()` im Kontext des Aufrufers und wählt das Ziel (`gateway/plugin_keyless_inject.py:1-16`, `gateway/run_plugin_injection.py:168-175`):
+
+1. Ist im aufrufenden Kontext eine lokale Sitzung gebunden (Slash-Befehl, Hook oder Werkzeug in ihrem Zug), geht die Nachricht dorthin.
+2. Ohne gebundene Sitzung, also aus einem eigenen Thread des Plugins oder einem Timer, geht sie nur an die eine klassische CLI-Sitzung (`hermes chat`) des Profils mit angehängtem Betrachter. TUI-, Desktop- und Messaging-Sitzungen werden so nie gewählt (`website/docs/user-guide/features/plugins.md:1197`).
+3. Sonst wird abgelehnt mit `False`. Aus dem Kontext eines Messaging-Chats (Telegram) ist der schlüssellose Aufruf immer abgelehnt (`gateway/plugin_keyless_inject.py:88-90`).
+
+Für das Wecken aus einem Hintergrund-Thread taugt der schlüssellose Aufruf deshalb nicht. Der Schlüssel muss im Handler gelesen und mitgegeben werden.
+
+### Wie der Handler den Schlüssel der aufrufenden Unterhaltung bekommt
+
+Nicht als kwarg (§1), sondern nur über die Kontextvariable:
+
+- `gateway.session_context.bound_session_key()` (`gateway/session_context.py:145-149`). Es gibt keinen `os.environ`-Rückfall; `""` heißt ungebunden.
+- oder `get_session_env("HERMES_SESSION_KEY")` (`gateway/session_context.py:244-249`, Rumpf ab `:245`). Diese Funktion fällt auf `os.environ` zurück (`:249`).
+
+Gebunden wird pro Zug von `GatewayRunner._set_session_env` (`gateway/run.py:3737-3769`). Das ruft `gateway/run_turn_prepare.py:798` für lokale und Messaging-Züge gleichermaßen.
+
+Der Aufbau des Schlüssels steht in `gateway/session.py:723-765` (`<ns>:<platform>:<chat_type>:…`; Doku-Beispiel `agent:main:telegram:dm:<id>`). Lokale Schlüssel erzeugt `session_store._generate_session_key(source)` (`gateway/session_local.py:404`).
+
+Ausgeführt mit simulierter Bindung:
+
+- Der Handler bekommt `session_id` als kwarg, `session_key` kommt nicht als kwarg.
+- `bound_session_key()` liefert den Schlüssel auch auf einem Worker, der mit `propagate_context_to_thread` gestartet wurde.
+
+Ein eigener Thread des Plugins muss mit `contextvars.copy_context()` gestartet werden, sonst ist der Schlüssel dort leer. Es ist besser, den Schlüssel im Handler zu lesen und mitzugeben.
+
+## 4. `ctx.llm`
+
+| | |
+|---|---|
+| Am Pin | ja, `plugins_context.py:185-193`; `agent/plugin_llm.py:467-620` |
+| Synchron | `complete(messages, *, provider, model, temperature, max_tokens, timeout, agent_id, profile, purpose, task)` und `complete_structured(*, instructions, input, json_schema, json_mode, schema_name, system_prompt, …)` |
+| Async | `acomplete`, `acomplete_structured`. Ausgeführt: `complete` ist keine Coroutine-Funktion, `acomplete` schon. |
+| Ergebnis | `PluginLlmCompleteResult` / `PluginLlmStructuredResult` |
+| Modellwahl | Default ist das aktive Hauptmodell des Nutzers über `agent.auxiliary_client.call_llm`. Ein eigener Schlüssel geht ohne Freigabe-Flag: `task=<key>`, registriert mit `ctx.register_auxiliary_task(key, *, display_name, description, defaults=None, inherit_from=None)` (`plugins_context.py:717-739`). Defaults sind Provider `auto`, Modell `""`, Timeout 60 (`hermes_cli/plugins_aux_tasks.py`); der Nutzer stellt `auxiliary.<key>` ein. |
+| Grenzen | Eigene `provider`/`model` brauchen `plugins.entries.<id>.llm.allow_provider_override` / `allow_model_override`, optional die Listen `allowed_models` / `allowed_providers` (`agent/plugin_llm.py:121-180`). |
+
+## 5. Telegram: Rückfrage und Hinweise
+
+- **`clarify` zeigt Knöpfe.** Der Adapter schickt nummerierte InlineKeyboard-Knöpfe und "Other" (`plugins/platforms/telegram/adapter.py:3881-3901`). Der Callback `cl:<id>:<idx>` wird in `:4443-4466` behandelt; wer antworten darf, regelt `gateway/approval_actor.py:180-216`. Das ist gelesen; auf Telegram wurde es nicht ausgeführt.
+- **So kommt die Wahl zurück:** als Ergebnis des `clarify`-Werkzeugs in den laufenden Zug. Das Modell muss danach selbst das Plugin-Werkzeug aufrufen; einen direkten Rückweg zum Plugin gibt es nicht.
+- **Timeout:** `agent.clarify_timeout` steht per Default auf **90 s** (`hermes_cli/config_defaults.py:219`, im `agent`-Block ab `:64`). Das weicht vom verksted-Dokument ab (dort 3600 s).
+- **Hinweis ohne Zug:** `ctx.post_message(text)` (`plugins_context.py:468-477` → `hermes_cli/plugin_messages.py:177`) postet an die per `bound_session_key()` gebundene Sitzung. Ein mit `copy_context` gestarteter Thread behält die Bindung. Auf Telegram geht das über den normalen Versand des Adapters und wird an Ort und Stelle editiert; auf Desktop erscheint ein Toast. Unter Isolation `host` steht es nicht zur Verfügung. Doku: `website/docs/user-guide/features/plugins.md:1019-1071` (Posting a live message).
+- `ctx.post_card` (`hermes_cli/plugins_capability_ctx.py:122`) ist experimentell und braucht die Fähigkeit `conversation.cards`. Auf Messaging-Plattformen zeigt der Core nichts an.
+- Einen nativen Telegram-Weg gäbe es über `register_telegram_handler` / `register_platform_handler` (`plugins_context.py:695-715`). Der Entwurf schließt einen eigenen Sendeweg zu Telegram aus.
+
+## 6. Prozessaufbau
+
+- Desktop ruft `hermes gateway ensure` (`apps/desktop/electron/local-gateway.ts:1-26`, `:220`). Das startet `python -m hermes_cli.main gateway run --quiet` (`hermes_cli/gateway_runtime_start.py:71-145`). `--quiet` unterdrückt nur stderr (`hermes_cli/subcommands/gateway.py:81`). Desktop startet ohne `idle_exit`; der Prozess ist abgelöst und überlebt die App.
+- "Genau ein Gateway pro Host bedient jedes Profil" (`gateway/host_attach.py:304`; `gateway/run_bootstrap.py:75-80`). `multiplex_profiles: True` ist Default (`config_defaults.py:2120`, Block `gateway`), `turn_isolation: False` ebenso (`config_defaults.py:987`).
+- Die Doku sagt dazu: Hooks, Werkzeuge und injizierte Züge aller Chats und aller lokalen Sitzungen (CLI, TUI, Desktop) laufen im einen Gateway-Prozess (`website/docs/user-guide/features/plugins.md:1247`).
+- **Daraus folgt:** Desktop-Werkzeuge, Telegram-Züge und `inject_message` teilen sich einen Prozess, **wenn** Telegram auf demselben Host im selben Hermes-Home bzw. Profilsatz konfiguriert ist. Ob das beim Maintainer so ist, lässt sich aus Code nicht entscheiden.
+- Desktop kann außerdem in WSL laufen (WSLg; `apps/desktop/electron/bootstrap-platform.ts`, `apps/desktop/electron/entry.ts:53-66`) oder sich mit ssh-/Remote-Backends verbinden (`apps/desktop/electron/connection-registry.ts`).
+- Werkzeug-Deadline: `_DEFAULT_CONCURRENT_TOOL_TIMEOUT_S = 420.0` (`agent/tool_executor.py:148`); sequentiell über `_resolve_sequential_tool_timeout` (`:868`).
+- Weitere Schnittstellen sind vorhanden, aber nicht weiter geprüft: `side_question`, `fork_session`, `register_idle_task` (Takt in Stunden) und `register_approval_transport` (`plugins_context.py:256`).
+
+## 7. Windows
+
+- **ssh aus dem PATH:** Hermes' eigenes SSH-Backend sucht `shutil.which("ssh")` und ruft `["ssh", …]` aus dem `PATH` (`terminal_backends/ssh.py:26-37`, `:173`). Unter Windows ist das das mitgelieferte OpenSSH, falls es installiert ist.
+- **Kein ControlMaster unter Windows** (`_SSH_MULTIPLEX = os.name != "nt"`, #73927). Jeder Aufruf öffnet eine neue Verbindung.
+- **Konsolenfenster:** Das Gateway besitzt unter Windows eine versteckte Konsole, die seine Kinder erben (`hermes_cli/gateway_windows.py:822-835`). Hermes übergibt trotzdem vielerorts `CREATE_NO_WINDOW`, zum Beispiel in `tools/code_execution_env.py:222`. Für `ssh` empfohlen.
+- **Umgebung:** Die Gateway-Umgebung erbt `os.environ` des startenden Clients (`hermes_cli/gateway_runtime_start.py:108`). `PATH` und `SSH_AUTH_SOCK` hängen also davon ab, wer das Gateway zuerst gestartet hat.
+- **Offen:** Läuft das Backend des Maintainers nativ unter Windows oder in WSL? Davon hängen der `ssh`-Binärpfad, das Hermes-Home (`%LOCALAPPDATA%\hermes` gegen `~/.hermes` in WSL) und der Agent-Socket ab. Aus Code nicht entscheidbar; den Maintainer fragen.
+
+Nichts davon wurde unter Windows ausgeführt.
+
+## 8. Antworten für Aufgaben 12/13
+
+- **Schlüssel der aufrufenden Unterhaltung:** `gateway.session_context.bound_session_key()` im Handler, nicht als kwarg (§3).
+- **`ctx.llm`:** synchron `complete`/`complete_structured`, async `acomplete`/`acomplete_structured`. Das Modell ist das Hauptmodell oder ein eigener `register_auxiliary_task`-Schlüssel (§4).
+- **`spawn_task`:** nimmt eine Coroutine, kein Callable, und braucht eine laufende Schleife. Aus einem Werkzeug-Handler ist es nicht nutzbar (§2).
+- **Skill:** `ctx.register_skill(name, path, description="", frontmatter=None)` mit `path` auf die `SKILL.md`; heißt danach `claude_code_sessions:<name>` (§1).
+
+## 9. Gate
+
+| Bedingung (Entwurf §9) | Befund | Hält? |
+|---|---|---|
+| `spawn_task` vorhanden | Vorhanden (`plugins_context.py:244`), aber aus einem Werkzeug-Handler nicht nutzbar: keine laufende Schleife bzw. verwaister Task (ausgeführt). Zwei Ersatzwege (§2): ein eigener Thread mit `on_unload`, oder ein async Hook (`pre_gateway_dispatch` / `post_gateway_admission`), der `spawn_task` auf der Gateway-Schleife ruft. Der Hook feuert nach dem Code nur bei Messaging-Eingang, nicht für lokale Desktop-Züge (gelesen, nicht ausgeführt). Beide sind Entwurfsänderungen. | hält an |
+| `inject_message` vorhanden | Vorhanden (`plugins_context.py:413`), braucht `allow_gateway_injection`. `True` heißt nur eingeplant; eine Ablehnung beim Dispatch steht nur im Log (§3). Telegram-Sitzungen lassen sich wecken (gelesen). Desktop nur, solange die Unterhaltung lebt bzw. angesehen wird; eine geschlossene wird nach Ruhestand abgelehnt (gelesen, nicht ausgeführt). | bedingt |
+| Telegram im selben Prozess wie die Werkzeuge | Ein Gateway pro Host bedient alle Profile, Desktop und Messaging (gelesen). Ob Telegram beim Maintainer auf diesem Host läuft und ob das Backend nativ unter Windows oder in WSL läuft, ist aus Code nicht entscheidbar. | nicht entscheidbar |
+
+**Gate: hält an.** `spawn_task` ist vorhanden, aber nicht so nutzbar, wie der Entwurf es annimmt. Desktop-Wecken ist eingeschränkt. Die Prozessfrage braucht die Antwort des Maintainers. Aufgaben 3–10 hängen nicht davon ab.
+
+Fragen an den Maintainer:
+
+1. **Hintergrundarbeit:** Welcher Weg ersetzt `spawn_task` aus dem Werkzeug-Handler?
+   - (a) Ein plugin-eigener Thread, beendet über `ctx.on_unload`. Er startet mit dem Plugin und läuft unabhängig vom Eingang, aber außerhalb der Gateway-Schleife.
+   - (b) Ein async Hook (`pre_gateway_dispatch` oder `post_gateway_admission`), der `ctx.spawn_task` auf der Gateway-Schleife ruft. Er startet erst mit der ersten Messaging-Nachricht und, nach dem Code, nie in einem reinen Desktop-Betrieb.
+2. **Desktop-Wecken:** Reicht es, nur lebende bzw. angesehene Desktop-Unterhaltungen zu wecken?
+3. **Prozess:** Läuft das Backend nativ unter Windows oder in WSL, und läuft Telegram auf demselben Host und Profilsatz?
