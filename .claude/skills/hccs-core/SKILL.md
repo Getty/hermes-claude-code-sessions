@@ -22,7 +22,7 @@ behaviour to carry over: skill `claude-cross-session`; Hermes side: skill
 
 ## Commands
 
-- `.venv/bin/python -m pytest` is the check until a `Makefile` exists; then `make test`.
+- `make test` is the check (pinned Hermes in `.dev/`, `make dev-env` sets it up).
   Exit 5 means "no tests collected", not a failure of the code.
 
 ## Traps

@@ -7,6 +7,7 @@ skills:
   - hccs-core
   - superpowers:verification-before-completion
   - hermes-plugin-engineering
+  - hermes-agent-docs
   - claude-cross-session
   - kanban-issues-karr-ticket
 ---

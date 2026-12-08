@@ -22,7 +22,7 @@ paths explicitly mapped to `main` in `OWNERS`; cards cover other agent work. The
 
 ## Check and commits
 
-`.venv/bin/python -m pytest` is the check (`make test` once the Makefile exists); a card is done
+`make test` (pinned Hermes in `.dev/`, set up by `make dev-env`) is the check; a card is done
 only on a passing run, because the plugin breaks only inside Hermes, where nobody sees it early.
 Before assignment and review, look up every touched or planned path in `OWNERS` (the longest
 matching path wins); unknown ownership is fixed in `OWNERS` first. `hccs-release-manager` writes
