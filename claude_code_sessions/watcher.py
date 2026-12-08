@@ -59,6 +59,12 @@ _INBOX_KEY = "inbox_events"
 # shows `status: idle`. `blocked` waits for a permission and is not finished.
 _FINISHED_STATES = ("done", "failed")
 
+# AskUserQuestion through the permission hook leaves the session blocked at "input needed", unreported
+# (found in the real Hermes run, k48): it is denied without the judge, with this message to the session.
+_ASK_USER_QUESTION_DENIAL = ("Nobody can answer interactive questions in this session. Ask your question(s) "
+                             "as plain text in your reply and end your turn; the answer will arrive as the "
+                             "next message.")
+
 _lock = threading.RLock()   # every read-modify-write of the state, and the two tables below
 _watchers: dict[tuple, tuple["Watcher", concurrent.futures.Future]] = {}
 _messengers: dict[str, list[dict]] = {}   # host -> adopted messengers (handles do not fit the state)
@@ -429,15 +435,18 @@ class Watcher:
         else:
             short_id, record = owner
             verdict = self._verdicts.get(request.id)
-            if verdict is None:
+            if verdict is None and request.tool_name == "AskUserQuestion":
+                verdict = _judge.Verdict("deny", _ASK_USER_QUESTION_DENIAL)
+            elif verdict is None:
                 verdict = await asyncio.to_thread(_judge.judge, self.hermes.ask_model, request,
                                                   record.get("task", ""), _entry(record))
-                self._verdicts[request.id] = verdict
+            self._verdicts[request.id] = verdict
         if verdict.decision == "doubt":
             await self._doubt(request, verdict, short_id, record)
             return True
         try:
-            await asyncio.to_thread(permissions.answer, self.remote, request.id, verdict.decision)
+            message = _ASK_USER_QUESTION_DENIAL if request.tool_name == "AskUserQuestion" else ""
+            await asyncio.to_thread(permissions.answer, self.remote, request.id, verdict.decision, message)
         except permissions.NotPending:  # timed out or answered meanwhile
             return True
         except Exception:

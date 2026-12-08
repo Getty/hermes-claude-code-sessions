@@ -157,8 +157,8 @@ SESSIONS = 0.03
 TIMEOUT = 3.0
 
 
-def request(id="req-1", session_id=A_WORK.session_id, tool_input=None):
-    return PermissionRequest(id=id, session_id=session_id, cwd=A_WORK.cwd, tool_name="Bash",
+def request(id="req-1", session_id=A_WORK.session_id, tool_input=None, tool_name="Bash"):
+    return PermissionRequest(id=id, session_id=session_id, cwd=A_WORK.cwd, tool_name=tool_name,
                              tool_input=tool_input if tool_input is not None else {"command": "make test"},
                              suggestions=[])
 
@@ -239,6 +239,7 @@ class Machine:
         self.pending_calls = 0
         self.calls = []  # "list" / "pending" in call order
         self.answers = []
+        self.messages = {}  # request id -> the message written with its answer
         self.lock = threading.Lock()
 
     def add_request(self, req):
@@ -283,6 +284,7 @@ class Machine:
                 raise NotPending(remote.host, id)
             self.requests.remove(found[0])
             self.answers.append((id, behavior))
+            self.messages[id] = message
 
 
 @pytest.fixture
@@ -447,6 +449,41 @@ def test_allow_answers_without_waking_conversation(machine, decision):
     assert [(d["decision"], d["by"], d["session_id"]) for d in logged] == [(decision, "hermes", A_WORK.session_id)]
 
 
+# k48: AskUserQuestion cannot be answered by anybody here. The decision of the main agent
+# (provisional, not the maintainer's): deny without the judge model, with a message that tells the
+# session to ask in plain text and end its turn. The "other tools still go to the judge" side is
+# test_allow_answers_without_waking_conversation above (Bash, judged against task and entry).
+ASK = {"questions": [{"question": "Which flavour?", "options": [{"label": "A"}, {"label": "B"}]}]}
+
+
+def _ask_user_question(machine, answer="allow: passt zum Auftrag"):
+    hermes = FakeHermes(answer=answer)
+    track(hermes)
+    host = machine([[A_WORK]] * 4 + [[]], requests=[request(tool_input=ASK, tool_name="AskUserQuestion")])
+    run_watcher(hermes)
+    return hermes, host
+
+
+def test_ask_user_question_is_denied_with_plain_text_instruction(machine):
+    hermes, host = _ask_user_question(machine)  # a judge that would say allow must not matter
+    assert host.answers == [("req-1", "deny")]
+    message = host.messages["req-1"].lower()
+    assert "plain text" in message and "end" in message and "answer" in message, message
+    assert hermes.woken == [] and hermes.doubts == [] and events(hermes) == []
+
+
+def test_ask_user_question_does_not_call_the_judge_model(machine):
+    hermes, _ = _ask_user_question(machine)
+    assert hermes.prompts == []
+
+
+def test_ask_user_question_decision_is_logged_by_hermes(machine):
+    from claude_code_sessions import judge
+    hermes, _ = _ask_user_question(machine)
+    logged = judge.decisions(hermes.state)
+    assert [(d["decision"], d["by"], d["session_id"]) for d in logged] == [("deny", "hermes", A_WORK.session_id)]
+
+
 def test_doubt_goes_to_notify_and_inbox(machine):
     hermes = FakeHermes(answer="doubt: passt nicht sicher zum Auftrag")
     track(hermes)
@@ -482,6 +519,19 @@ def test_untracked_request_is_doubt_without_model(machine):
     run_watcher(hermes)
     assert hermes.prompts == [], "a request of a session Hermes did not start went to the model"
     assert host.answers == []
+    [event] = events(hermes, "doubt")
+    assert event["request_id"] == "req-1"
+
+
+def test_untracked_ask_user_question_is_doubt_not_denied(machine):
+    hermes = FakeHermes(answer="allow: wuerde erlauben")
+    track(hermes)
+    host = machine([[A_WORK, OTHER]] * 4 + [[]],
+                   requests=[request(session_id=OTHER.session_id, tool_name="AskUserQuestion",
+                                     tool_input={"questions": []})])
+    run_watcher(hermes)
+    assert hermes.prompts == [], "a request of a session Hermes did not start went to the model"
+    assert host.answers == [], "the AskUserQuestion denial reached a session Hermes did not start"
     [event] = events(hermes, "doubt")
     assert event["request_id"] == "req-1"
 

@@ -53,3 +53,8 @@ Revision history for hermes-claude-code-sessions
     arguments, e.g. Windows OpenSSH) sets the ssh every remote call uses;
     the registry_path setting is gone, the hosts file is always
     <HERMES_HOME>/claude-code-sessions.yaml.
+  - A question a session started by Hermes asks the user (AskUserQuestion)
+    is denied without a model call, with the instruction to ask in plain
+    text and end the turn: the finished wake carries the question and the
+    answer goes through send. Sessions Hermes did not start still hand it
+    to the user as a doubt.
