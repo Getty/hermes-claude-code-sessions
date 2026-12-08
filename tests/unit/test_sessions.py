@@ -42,6 +42,8 @@ elif mode == "broken":
     sys.exit(1)
 elif mode == "garbled":
     sys.stdout.write("started something\\n")
+elif sys.argv[1:2] == ["logs"]:
+    sys.stdout.write(os.environ.get("FAKE_CLAUDE_LOGS", ""))
 elif sys.argv[1:2] == ["stop"] or sys.argv[1:2] == ["rm"]:
     pass
 else:
@@ -318,10 +320,101 @@ def test_start_rejects_unknown_permission_mode_without_ssh(fake_claude, mode):
     assert ssh_calls(fake_claude) == ""
 
 
-def test_mcp_dialog_detected():
-    s = sessions_mod()
-    stuck = "\x1b[2J\x1b[1m2 new MCP servers found in this project\x1b[0m\n  1. Use\n"
+# ---- the MCP-servers dialog: real recordings (k26) --------------------------------------------
+# fixtures/mcp-dialog-one.raw and fixtures/mcp-dialog-many.raw are `claude logs <id>` of background
+# sessions held by the dialog, recorded live with Claude Code 2.1.339 (docs/acceptance.md, Befund
+# k26), bytes as printed, escape sequences kept; only the server names of the several-server screen
+# are replaced. The words are placed with cursor moves (ESC[<n>G): there are no spaces in the bytes.
+#   one server:  "New MCP server found in this project: <name>", a notice, three choices ("Use this
+#                MCP server", "Use this and all future MCP servers in this project", "Continue
+#                without using this MCP server", NOT numbered), footer "Enter to confirm . Esc to reject"
+#   several:     "<N> new MCP servers found in this project", "Select any you wish to enable.", the
+#                notice, a checkbox list ("[x] name", at most five visible, a scroll arrow), "Enable
+#                selected", footer "Space to select . Esc to reject all"
+# What the detector may rely on: the dialog is the last screen of the logs. A dialog answered, a
+# phrase in a prompt or in prose is followed by other output.
+FIXTURES = HERE / "fixtures"
+ONE = (FIXTURES / "mcp-dialog-one.raw").read_bytes().decode("utf-8")
+MANY = (FIXTURES / "mcp-dialog-many.raw").read_bytes().decode("utf-8")
+WORK_OUTPUT = "".join("\x1b[2m\u25cf Reading file %d\x1b[0m\r\r\n  Edit(src/mod%d.py)\r\r\n" % (i, i) for i in range(40))
+SCROLLBACK = "\x1b[2J> Bring die Tests gruen\r\r\n" + WORK_OUTPUT
+CSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
-    assert s.looks_stuck_on_mcp_dialog(stuck) is True
-    assert s.looks_stuck_on_mcp_dialog("Working on the task...\n> ready\n") is False
-    assert s.looks_stuck_on_mcp_dialog("") is False
+
+def stripped(text):  # as k16 saw it: the cursor moves are gone, so are the spaces
+    return CSI.sub("", text)
+
+
+def test_the_recordings_hold_the_two_forms():
+    """Guard for the fixtures: a re-recording that changes the dialog must be noticed here."""
+    assert "NewMCPserverfoundinthisproject:" in stripped(ONE)
+    assert "Usethisandallfuture" in stripped(ONE)
+    assert "newMCPserversfoundinthisproject" in stripped(MANY)
+    assert "Selectanyyouwishtoenable." in stripped(MANY) and "Enableselected" in stripped(MANY)
+    assert " new MCP" not in MANY and "New MCP" not in ONE, "the bytes carry cursor moves, not spaces"
+
+
+@pytest.mark.parametrize("text", [
+    ONE,
+    MANY,
+    stripped(ONE),
+    stripped(MANY),
+    SCROLLBACK + ONE,
+    SCROLLBACK + MANY,
+    SCROLLBACK + stripped(MANY),
+    "> Why does 'No new MCP servers found.' appear?\r\r\n" + WORK_OUTPUT + ONE,
+], ids=["one", "many", "one_escapes_removed", "many_escapes_removed", "one_after_scrollback",
+        "many_after_scrollback", "many_escapes_removed_after_scrollback", "earlier_mention_then_dialog"])
+def test_mcp_dialog_detected_as_the_last_screen(text):
+    assert sessions_mod().looks_stuck_on_mcp_dialog(text) is True
+
+
+@pytest.mark.parametrize("text", [
+    ONE + "\x1b[2J\u25cf Hello!\r\r\n> ready\r\r\n",
+    MANY + "\x1b[2J\u25cf Hello!\r\r\n> ready\r\r\n",
+    ONE + WORK_OUTPUT,
+    MANY + WORK_OUTPUT,
+    stripped(ONE) + WORK_OUTPUT,
+    stripped(MANY) + WORK_OUTPUT,
+    "\x1b[2J> Claude, say what is up\r\r\nNo new MCP servers found.\r\r\n" + WORK_OUTPUT,
+    '\x1b[2J> a session hangs on the "7 new MCP servers found in this project" dialog\r\r\n' + WORK_OUTPUT,
+    '> a session hangs on the "New MCP server found in this project: alpha" dialog\r\r\n\u25cf Reading file 1\r\r\n',
+    '> no "7 new MCP servers found in this project" please\r\r\n\u25cf Okay.\r\r\n> ready\r\r\n',
+    "\x1b[2J> Notes on 7newMCPserversfoundinthisproject\r\r\n" + WORK_OUTPUT,
+    "\x1b[2J> Working on the new MCP tool for the server\r\r\nfound 3 files in this project\r\r\n",
+    "Es gibt neue Server; the MCP config was found\r\r\n",
+    "\x1b[1mDone.\x1b[0m\r\r\n> ready\r\r\n",
+    "",
+], ids=["one_answered", "many_answered", "one_then_output", "many_then_output", "one_stripped_then_output",
+        "many_stripped_then_output", "prose_then_output", "plural_quote_then_output",
+        "single_quote_then_output", "quote_then_reply", "spaceless_quote", "words_apart", "prose",
+        "plain", "empty"])
+def test_mcp_dialog_not_detected_unless_it_is_the_last_screen(text):
+    assert sessions_mod().looks_stuck_on_mcp_dialog(text) is False
+
+
+
+def test_read_logs_returns_claude_logs_output(fake_claude, monkeypatch):
+    logs = "\x1b7\x1b8\n\x1b[3G\x1b[1mNew\x1b[7GMCP\x1b[22m\n"  # escapes stay (no CR: the fake claude's text mode)
+    monkeypatch.setenv("FAKE_CLAUDE_LOGS", logs)
+
+    text = sessions_mod().read_logs(make_remote(), "4d925968")
+
+    assert text == logs
+    assert [c["argv"] for c in claude_calls(fake_claude)] == [["logs", "4d925968"]]
+
+
+@pytest.mark.parametrize("bad", BAD_IDS)
+def test_read_logs_rejects_malformed_id_without_ssh(fake_claude, bad):
+    with pytest.raises(ValueError):
+        sessions_mod().read_logs(make_remote(), bad)
+
+    assert ssh_calls(fake_claude) == ""
+
+
+def test_read_logs_failure_raises_session_error(fake_claude, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "broken")
+    s = sessions_mod()
+
+    with pytest.raises(s.SessionError):
+        s.read_logs(make_remote(), "4d925968")

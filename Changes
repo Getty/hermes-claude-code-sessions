@@ -42,3 +42,7 @@ Revision history for hermes-claude-code-sessions
     pending. The hook drops a leftover answer for its id before it files
     its request, and HCCS_HOOK_TIMEOUT counts only as a whole number of
     seconds from 1 to 600, anything else meaning 600.
+  - A session held by Claude Code's "new MCP servers found in this
+    project" dialog is reported instead of counted as working: start
+    returns a warning, and the watcher tells the conversation or the inbox
+    (kind stuck) for a blocked session.

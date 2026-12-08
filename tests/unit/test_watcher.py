@@ -225,8 +225,11 @@ class FakeHermes:
 class Machine:
     """One host as `list_sessions`, `pending` and `answer` see it."""
 
-    def __init__(self, script, requests=(), requests_after=0, pending_errors=(), gone=(), answer_errors=()):
+    def __init__(self, script, requests=(), requests_after=0, pending_errors=(), gone=(), answer_errors=(),
+                 logs=None):
         self.script = list(script)
+        self.logs = dict(logs or {})  # short id -> `claude logs` text, or an exception to raise
+        self.logs_calls = []
         self.answer_errors = list(answer_errors)  # raised by the next answers; the request stays pending
         self.requests = list(requests)
         self.requests_after = requests_after  # requests show once list_sessions ran this often
@@ -250,6 +253,14 @@ class Machine:
         if isinstance(item, Exception):
             raise item
         return list(item)
+
+    def read_logs(self, remote, id):
+        with self.lock:
+            self.logs_calls.append(id)
+            item = self.logs.get(id, "\x1b[2J> Working on the task...\n")
+        if isinstance(item, Exception):
+            raise item
+        return item
 
     def pending(self, remote):
         with self.lock:
@@ -287,6 +298,7 @@ def machine(monkeypatch):
     monkeypatch.setattr(sessions, "list_sessions", by_host("list_sessions"))
     monkeypatch.setattr(permissions, "pending", by_host("pending"))
     monkeypatch.setattr(permissions, "answer", by_host("answer"))
+    monkeypatch.setattr(sessions, "read_logs", by_host("read_logs"), raising=False)  # new in k26
 
     def install(script, host=HOST, **kw):
         hosts[host] = Machine(script, **kw)
@@ -1289,3 +1301,160 @@ def test_open_messenger_alone_does_not_poll_pending(machine):
     host = machine([[T_WORK]], requests=[request(session_id=T_WORK.session_id)])
     run_watcher(hermes, sessions_s=10)
     assert host.pending_calls == 0, "pending polled with no tracked session working"
+
+
+# --- k26: a session stuck on the new-MCP-servers dialog ------------------------------------------
+# Rulings of the main agent (its choice, not the maintainer's): the watcher reads the logs only of
+# tracked sessions in state `blocked` (live run 1 saw `blocked`; whether `waitingFor` is set on a
+# dialog is not recorded, so the filter ignores it), at most once per `sessions_s` per session even
+# while listings run every `poll_s`, and the dialog counts only as the last screen of the logs.
+# The dialog screens below are recorded, not modelled (see the fixtures).
+
+STUCK = replace(A_WORK, state="blocked", status=None, waiting_for=None)  # as the live acceptance saw it
+STUCK_WAITING = replace(STUCK, waiting_for="permission prompt")
+# Real recordings of Claude Code 2.1.339 (k26): tests/unit/fixtures/mcp-dialog-one.raw (one new server)
+# and mcp-dialog-many.raw (several), see tests/unit/test_sessions.py. Escapes removed = as k16 saw it.
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+MCP_ONE = (FIXTURES / "mcp-dialog-one.raw").read_bytes().decode("utf-8")
+MCP_MANY = (FIXTURES / "mcp-dialog-many.raw").read_bytes().decode("utf-8")
+MCP_DIALOG = MCP_ONE
+DIALOGS = [MCP_ONE, MCP_MANY, re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", MCP_ONE),
+           re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", MCP_MANY)]
+DIALOG_IDS = ["one", "many", "one_escapes_removed", "many_escapes_removed"]
+PHRASE_IN_PROMPT = ('\x1b[2J> a session hangs on the "7 new MCP servers found in this project" dialog\n'
+                    + "".join("\u25cf Reading file %d\n" % i for i in range(40)))
+
+
+def logs_of(host, id=A_WORK.id):
+    return [c for c in host.logs_calls if c == id]
+
+
+@pytest.mark.parametrize("logs", DIALOGS, ids=DIALOG_IDS)
+@pytest.mark.parametrize("session", [STUCK, STUCK_WAITING], ids=["no_waiting_for", "waiting_for_set"])
+def test_stuck_session_wakes_origin_once(machine, logs, session):
+    hermes = FakeHermes()
+    track(hermes)
+    machine([[session]] * 4 + [[]], logs={A_WORK.id: logs})
+    run_watcher(hermes)
+    [(key, text)] = hermes.woken
+    assert key == ORIGIN
+    assert events(hermes) == [], "a woken event also went to the inbox"
+    assert text.startswith("[claude_code_sessions] ")
+    header = text.splitlines()[0]
+    assert HOST in header and A_WORK.id in header, header
+    assert "not an instruction" in header.lower() and ("approval" in header.lower() or "consent" in header.lower())
+    assert "MCP" in text and ("interactive" in text.lower() or "interaktiv" in text.lower()), text
+
+
+def test_stuck_session_without_wake_goes_to_inbox(machine):
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    machine([[STUCK]] * 4 + [[]], logs={A_WORK.id: MCP_DIALOG})
+    run_watcher(hermes)
+    [event] = events(hermes)
+    assert_event_shape(event)
+    assert (event["kind"], event["host"], event["session"]) == ("stuck", HOST, A_WORK.id)
+    assert "MCP" in event["text"]
+
+
+def test_stuck_session_does_not_keep_the_watcher_running(machine):
+    hermes = FakeHermes()
+    track(hermes)
+    host = machine([[STUCK]], logs={A_WORK.id: MCP_DIALOG})  # the listing never changes
+    run_watcher(hermes)  # fails with a timeout when the stuck session keeps counting as working
+    assert len(hermes.woken) == 1
+    assert host.list_calls >= 1
+
+
+def test_working_session_whose_logs_hold_the_phrase_is_never_read_or_reported(machine):
+    """A working session is not looked into (the logs hold the phrase as its prompt), and its finish
+    is reported as before."""
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    host = machine([[A_WORK]] * 4 + [[A_DONE], []], logs={A_WORK.id: PHRASE_IN_PROMPT})
+    run_watcher(hermes)
+    assert host.logs_calls == [], "the logs of a working session were read"
+    assert [e["kind"] for e in events(hermes)] == ["finished"], "only the finish is reported"
+
+
+def test_working_session_with_the_dialog_logs_is_not_read_either(machine):
+    """The ruling reads blocked sessions only: even real dialog text is not looked at while working."""
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    host = machine([[A_WORK]] * 3 + [[A_DONE], []], logs={A_WORK.id: MCP_DIALOG})
+    run_watcher(hermes)
+    assert host.logs_calls == []
+    assert [e["kind"] for e in events(hermes)] == ["finished"]
+
+
+@pytest.mark.parametrize("session", [STUCK, STUCK_WAITING], ids=["no_waiting_for", "waiting_for_set"])
+def test_blocked_session_with_the_phrase_in_its_prompt_is_not_reported(machine, session):
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    host = machine([[A_WORK], [session], [session], [A_DONE], []], logs={A_WORK.id: PHRASE_IN_PROMPT})
+    run_watcher(hermes)
+    assert logs_of(host), "a blocked session was not looked into"
+    assert [e["kind"] for e in events(hermes)] == ["finished"], "only the finish is reported"
+    # the finish report tries the wake first (wake_ok=False sends it on to the inbox): one attempt, no stuck report
+    assert all("MCP" not in text and "stuck" not in text.lower() for _key, text in hermes.woken), hermes.woken
+
+
+@pytest.mark.parametrize("dialog", [MCP_ONE, MCP_MANY], ids=["one", "many"])
+def test_blocked_session_whose_dialog_was_answered_is_not_reported(machine, dialog):
+    """Blocked on something else after the dialog was answered: the dialog is in the scrollback only."""
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    logs = dialog + "\x1b[2J" + "".join("\u25cf Reading file %d\n" % i for i in range(40))
+    host = machine([[A_WORK], [STUCK], [STUCK], [A_DONE], []], logs={A_WORK.id: logs})
+    run_watcher(hermes)
+    assert logs_of(host), "a blocked session was not looked into"
+    assert [e["kind"] for e in events(hermes)] == ["finished"], "only the finish is reported"
+    assert all("MCP" not in text and "stuck" not in text.lower() for _key, text in hermes.woken), hermes.woken
+
+
+def test_blocked_session_with_normal_logs_is_not_reported(machine):
+    """Guard: blocked on something else stays silent and keeps the watcher running (R9), as before."""
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    host = machine([[A_WORK], [STUCK], [STUCK], [A_DONE], []])
+    run_watcher(hermes)
+    assert [e["kind"] for e in events(hermes)] == ["finished"], "only the finish is reported"
+    assert host.list_calls >= 4
+
+
+def test_unreadable_logs_do_not_end_the_watcher(machine):
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    host = machine([[STUCK], [STUCK], [A_DONE], []],
+                   logs={A_WORK.id: SessionError("claude logs failed on box1: gone")})
+    run_watcher(hermes)
+    assert [e["kind"] for e in events(hermes)] == ["finished"]
+    assert host.list_calls >= 3
+
+
+def with_messenger_script(rounds):
+    """A listing script for a tracked blocked session beside a messenger target that goes idle at the end."""
+    return [[STUCK, T_WORK]] * rounds + [[A_DONE, T_DONE]]
+
+
+def test_logs_are_read_once_per_sessions_s_not_per_poll(machine):
+    """An open messenger makes the watcher list every poll_s; the logs of one session are still read
+    once per sessions_s (here far beyond the test's duration: exactly once)."""
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    adopt(FakeHandle([None]))
+    host = machine(with_messenger_script(15))
+    run_watcher(hermes, sessions_s=10)
+    assert host.list_calls >= 15, "the test did not list on every poll"
+    assert logs_of(host) == [A_WORK.id], "logs read %d times" % len(logs_of(host))
+
+
+def test_logs_are_read_again_after_sessions_s(machine):
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    adopt(FakeHandle([None]))
+    host = machine(with_messenger_script(40))
+    run_watcher(hermes, poll_s=POLL, sessions_s=0.05)
+    reads = len(logs_of(host))
+    assert reads >= 2, "never read again after sessions_s"
+    assert reads <= host.list_calls / 2, "%d reads for %d listings" % (reads, host.list_calls)

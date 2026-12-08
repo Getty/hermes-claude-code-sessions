@@ -33,6 +33,7 @@ they are answered; say they still wait, not that they are new.
   user can open it with `claude attach <id>` on that host.
 - `claude_sessions` `start`: `entry` (or `host` + `path`) and `prompt`. Free when the user gave
   you a task for that place. A `command` must be on the host's allowed list, else `rejected`.
+  A `warning` (session stuck on the new-MCP-servers dialog): pass it on to the user as it says.
 - `claude_sessions` `send`: `message` to the session in that place. It never starts one.
   - `replied`: the reply is in the result.
   - `sent`: delivered, no reply yet; the tool returned after a short wait. The reply comes later

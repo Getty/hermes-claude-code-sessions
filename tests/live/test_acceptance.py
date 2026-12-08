@@ -60,9 +60,10 @@ Decisions of the test writer (not of the maintainer):
   verified here (e.g. the folder's `.claude/settings.local.json`, or the project's record in
   `~/.claude.json`). The throwaway project rejects every server of every `.mcp.json` from the
   folder upwards with `disabledMcpjsonServers` in its `.claude/settings.local.json`, which the
-  settings reference honours in any settings file. Whether the plugin itself notices a session
-  stuck on that dialog (docs/architecture.md 6.1, k26) is not part of this scenario; the failure
-  message names the dialog when it happens.
+  settings reference honours in any settings file. This stays on purpose: the scenario checks the
+  permission flow, and the dialog would block the session before any request. Whether the plugin
+  notices a session stuck on that dialog (docs/architecture.md 6.1, k26) is covered by unit tests
+  and not exercised live here; the failure message names the dialog when it happens.
 - The project folder also has a CLAUDE.md, so `add`'s scan can suggest it (it sits directly in
   .dev/, four levels below the default scan root `~/dev` when the repository is cloned there);
   whether it was suggested is recorded, not asserted. The entry is built from the folder either

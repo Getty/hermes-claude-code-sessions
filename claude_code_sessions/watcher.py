@@ -7,8 +7,10 @@ and judges each once: allow/deny are answered at once and logged, nothing reache
 conversation; a doubt goes to the conversation as one line (`notify_doubt`) and always into the
 open events. Every `sessions_s` (every `poll_s` while a messenger is open) it lists the host's
 sessions: a tracked session that turns from working to finished wakes the conversation it came
-from, a session the host no longer lists drops out. A late reply of an adopted messenger, or its
-end without one, wakes that conversation too. Whatever cannot wake its conversation goes into the
+from, a session the host no longer lists drops out, a blocked one whose `claude logs` end on the
+new-MCP-servers dialog (read at most once per `sessions_s`) is reported once as stuck and no
+longer counts as working. A late reply of an adopted messenger, or its end without one, wakes
+that conversation too. Whatever cannot wake its conversation goes into the
 open events (`inbox`, `drain`, `discard`).
 
 The watcher ends when none of its host's tracked sessions is working or blocked and no messenger
@@ -226,6 +228,7 @@ class Watcher:
         self._listing_at = float("-inf")   # when the last successful listing started
         self._listed_at = float("-inf")    # when the last listing attempt started
         self._verdicts: dict[str, _judge.Verdict] = {}  # judged, answer not yet delivered
+        self._logs_read_at: dict[str, float] = {}  # short id -> when its `claude logs` were last read
 
     async def run(self) -> None:
         try:
@@ -290,7 +293,49 @@ class Watcher:
                               _one_line(info.state or info.status or "")),
                            _quote(info.name or ""))
             await self._deliver("finished", record.get("origin", ""), short_id, text)
+        for short_id, record in await self._stuck(listing):
+            text = _marked("Session %s on %s (entry %s) is stuck on Claude Code's dialog \"new MCP servers "
+                           "found in this project\" and cannot go on. Open the folder %s once interactively "
+                           "with claude and approve the servers, then stop this session and start it again."
+                           % (short_id, _one_line(self.host), _one_line(_entry(record).name),
+                              _one_line(_entry(record).path, 300)))
+            await self._deliver("stuck", record.get("origin", ""), short_id, text)
         return True
+
+    async def _stuck(self, listing: list[sessions.SessionInfo]) -> list[tuple[str, dict]]:
+        """The working tracked sessions whose logs show the new-MCP-servers dialog (architecture 6.1).
+
+        Only sessions in state `blocked` are looked into (k16 saw the dialog as `blocked`), each at
+        most once per `sessions_s`, also while a messenger makes the listing run every `poll_s`.
+        Each is reported once: it no longer counts as working, so it does not keep the watcher
+        running. Logs that cannot be read are tried again after `sessions_s`.
+        """
+        by_id = {info.id: info for info in listing}
+        now = time.monotonic()
+        self._logs_read_at = {sid: at for sid, at in self._logs_read_at.items() if sid in by_id}
+        candidates = [sid for sid, r in _tracked(self.hermes.state, self.host).items()
+                      if r.get("working") and sid in by_id and by_id[sid].state == "blocked"
+                      and now - self._logs_read_at.get(sid, float("-inf")) >= self.sessions_s]
+        stuck = []
+        for short_id in candidates:
+            self._logs_read_at[short_id] = now
+            try:
+                logs = await asyncio.to_thread(sessions.read_logs, self.remote, short_id)
+            except Exception:
+                log.warning("claude_code_sessions: reading the logs of %s on %s failed", short_id, self.host,
+                            exc_info=True)
+                continue
+            if not sessions.looks_stuck_on_mcp_dialog(logs):
+                continue
+            with _lock:
+                records = _tracked(self.hermes.state, self.host)
+                if short_id not in records:
+                    continue
+                record = {**records[short_id], "working": False, "stuck": True}
+                records[short_id] = record
+                _set_tracked(self.hermes.state, self.host, records)
+            stuck.append((short_id, record))
+        return stuck
 
     def _observe(self, listing: list[sessions.SessionInfo]) -> list[tuple[str, dict, Any]]:
         """Update the tracked records of this host from a listing; returns the finished ones."""
@@ -313,8 +358,8 @@ class Watcher:
                     if record.get("working"):
                         record["working"] = False
                         finished.append((short_id, record, info))
-                else:
-                    record["working"] = True
+                else:  # a session reported as stuck stays out of the working ones
+                    record["working"] = not record.get("stuck")
                 if record != records[short_id]:
                     records[short_id] = record
                     changed = True

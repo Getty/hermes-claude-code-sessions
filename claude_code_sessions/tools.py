@@ -45,6 +45,11 @@ DECISIONS_SHOWN = 50
 
 DEFAULT_SEARCH_ROOTS = ["~/dev"]
 
+# `start`'s warning for a session that sits on Claude Code's new-MCP-servers dialog (k26).
+MCP_DIALOG_WARNING = ("Die Sitzung hängt am Dialog \"new MCP servers found in this project\" (MCP) und "
+                      "kommt nicht weiter. Den Ordner %s einmal interaktiv mit claude öffnen und die "
+                      "Server bestätigen, dann diese Sitzung stoppen und neu starten.")
+
 # Home directory per host alias, for entries with a `~/` path (sessions report absolute cwds).
 _homes: dict[str, str] = {}
 
@@ -352,8 +357,18 @@ def _sessions_start(args: dict, deps: Deps) -> dict:
     watcher.track(deps.hermes.state, host.alias, short_id, entry=entry, task=prompt,
                   origin=deps.hermes.current_session_key())
     watcher.ensure(deps.hermes, remote)
-    return {"status": "ok", "id": short_id, "name": name, "host": host.alias, "path": entry.path,
-            "command": command, "permission_mode": mode}
+    out = {"status": "ok", "id": short_id, "name": name, "host": host.alias, "path": entry.path,
+           "command": command, "permission_mode": mode}
+    # A dialog drawn later than this is reported by the watcher (architecture 6.1).
+    try:
+        stuck = sessions.looks_stuck_on_mcp_dialog(sessions.read_logs(remote, short_id))
+    except Exception:  # the session is started; unreadable logs do not make that an error
+        log.warning("claude_code_sessions: reading the logs of %s on %s failed", short_id, host.alias,
+                    exc_info=True)
+        stuck = False
+    if stuck:
+        out["warning"] = MCP_DIALOG_WARNING % entry.path
+    return out
 
 
 def _sessions_send(args: dict, deps: Deps) -> dict:

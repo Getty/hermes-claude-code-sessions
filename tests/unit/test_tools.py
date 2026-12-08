@@ -41,14 +41,26 @@ Decisions of the test writer (not of the maintainer); the worker takes these nam
   optional `message`; an id that matches no open doubt is `not_found`.
 - T14 (task-13-rulings.md): a `replied` result whose delivery carries an error also has `note`;
   checked as "the error's text is in `note`", so the worker may put words around it.
+
+Card k26 (the test writer's choices; the worker takes these names):
+- `sessions.read_logs(remote, id) -> str` (`claude logs <id>`; faked here as `Env.logs[id]`, default
+  clean) is what `start` reads after the session came up. A session whose logs satisfy
+  `sessions.looks_stuck_on_mcp_dialog` makes the start result carry `warning` (text): it mentions
+  "MCP" and tells the user to open the folder interactively once (the word "interactive" or
+  "interaktiv") so that the servers can be approved. `status` stays `ok` (the session is started and
+  tracked); the result has no `warning` key when the logs are clean or cannot be read (a failing
+  `read_logs` never turns a started session into an error). The test fake answers at once: any
+  waiting for the dialog to show up must be injectable or zero in tests (no sleeping).
 """
 from __future__ import annotations
 
 import importlib
 import inspect
 import json
+import re
 from concurrent.futures import Future
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 
@@ -177,6 +189,7 @@ class Env:
         self.commands = {"box1": ["claude", "claude_with_minimax"], "box2": ["claude"]}
         self.projects = {}
         self.replies = ["erste Antwort", "letzte Antwort"]
+        self.logs = {}           # short id -> what `claude logs` prints (default: normal output)
         self.delivery = None     # what the messenger handle's wait() returns
         self.handles = []
         self.events = []         # the open events behind the faked watcher.inbox
@@ -232,6 +245,10 @@ def env(tmp_path, monkeypatch):
         e.record("sessions.start", (remote, entry, prompt),
                  dict(command=command, permission_mode=permission_mode, name=name, hook_settings=hook_settings))
         return STARTED
+
+    def read_logs(remote, id):
+        e.record("sessions.read_logs", (remote, id), {})
+        return e.logs.get(id, "\x1b[2J> Working on the task...\n")
 
     def stop(remote, id):
         e.record("sessions.stop", (remote, id), {})
@@ -305,6 +322,8 @@ def env(tmp_path, monkeypatch):
         monkeypatch.setattr(module, name, fake)
     # discard is new in k14; its presence in the real module is checked by test_watcher_offers_discard
     monkeypatch.setattr(watcher, "discard", discard, raising=False)
+    # read_logs is new in k26
+    monkeypatch.setattr(sessions, "read_logs", read_logs, raising=False)
     # T10: the per-process cache of the hosts' homes starts empty in every test
     monkeypatch.setattr(tools, "_homes", {}, raising=False)
 
@@ -500,6 +519,58 @@ def test_start_tracks_and_ensures_with_origin(env):
     names = env.names()
     assert names.index("permissions.install") < names.index("sessions.start") < names.index("watcher.track") \
         < names.index("watcher.ensure"), names
+
+
+# The screens are real recordings of Claude Code 2.1.339 (k26): tests/unit/fixtures/mcp-dialog-one.raw
+# (one new server) and mcp-dialog-many.raw (several), see tests/unit/test_sessions.py.
+FIXTURES = Path(__file__).resolve().parent / "fixtures"
+MCP_ONE = (FIXTURES / "mcp-dialog-one.raw").read_bytes().decode("utf-8")
+MCP_MANY = (FIXTURES / "mcp-dialog-many.raw").read_bytes().decode("utf-8")
+CSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+
+@pytest.mark.parametrize("logs", [MCP_ONE, MCP_MANY, CSI.sub("", MCP_ONE), CSI.sub("", MCP_MANY)],
+                         ids=["one", "many", "one_escapes_removed", "many_escapes_removed"])
+def test_start_reports_a_session_stuck_on_the_mcp_dialog(env, logs):
+    env.logs[STARTED] = logs
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="Mach die Tests gruen")
+    assert out["status"] == "ok", out
+    assert out["id"] == STARTED
+    warning = out.get("warning")
+    assert isinstance(warning, str) and "MCP" in warning, "the stuck session is not reported: %s" % out
+    assert "interactive" in warning.lower() or "interaktiv" in warning.lower(), warning
+    [(args, _kw)] = env.calls("sessions.read_logs")
+    assert (args[0].host, args[1]) == ("box1", STARTED)
+    assert len(env.calls("watcher.track")) == 1, "a stuck session is still tracked"
+
+
+@pytest.mark.parametrize("logs", [
+    '\x1b[2J> a session hangs on the "7 new MCP servers found in this project" dialog\n\u25cf Reading file 1\n  Edit(a.py)\n',
+    '> a session hangs on the "New MCP server found in this project: alpha" dialog\n\u25cf Reading file 1\n',
+    MCP_ONE + "\x1b[2J\u25cf Hello!\n> ready\n",
+    MCP_MANY + "\x1b[2J\u25cf Hello!\n> ready\n",
+    "\x1b[2J> Claude, say what is up\nNo new MCP servers found.\n" + "\u25cf Reading file\n" * 40,
+], ids=["prompt_quote_then_output", "single_quote_then_output", "one_answered", "many_answered",
+    "prose_then_output"])
+def test_start_with_the_phrase_in_prompt_or_prose_has_no_warning(env, logs):
+    """k26 ruling (main's choice): the dialog counts only as the last screen of the logs."""
+    env.logs[STARTED] = logs
+    out = env.call("claude_sessions", action="start", entry="alpha",
+                   prompt='Fix the check for the "7 new MCP servers found in this project" dialog')
+    assert out["status"] == "ok" and "warning" not in out, out
+    assert len(env.calls("sessions.read_logs")) == 1
+
+
+def test_start_with_normal_logs_has_no_warning(env):
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="Mach die Tests gruen")
+    assert out["status"] == "ok" and "warning" not in out, out
+
+
+def test_start_survives_unreadable_logs(env):
+    env.raises["sessions.read_logs"] = SessionError("claude logs 4d925968 failed on box1: gone")
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="Mach die Tests gruen")
+    assert out["status"] == "ok" and out["id"] == STARTED and "warning" not in out, out
+    assert len(env.calls("watcher.track")) == 1
 
 
 @pytest.mark.parametrize("how, command, mode", [

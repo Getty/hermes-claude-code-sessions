@@ -107,9 +107,46 @@ Modell-Abfrage insgesamt.
 Im ersten Lauf (ohne `disabledMcpjsonServers`) hing die Sitzung am Dialog „7 new MCP servers
 found in this project" (Quelle: eine `.mcp.json` oberhalb des Projektordners): `state: blocked`,
 keine Abfrage im Spool. Nach 180 s war nichts gemeldet, weder als Weck-Text noch als offenes
-Ereignis. Der Entwurf (§6.1) verlangt, dass das Plugin diesen Dialog erkennt und meldet;
-`sessions.looks_stuck_on_mcp_dialog` gibt es, `start` und Watcher benutzen es nicht. Karte
-**k26**.
+Ereignis. Der Entwurf (§6.1) verlangt, dass das Plugin diesen Dialog erkennt und meldet; Karte **k26**
+baut das ein (`start` und Watcher prüfen die Logs auf den Dialog als letzten Bildschirm) und deckt es mit
+Unit-Tests ab. Live ist die Meldung des Plugins noch nicht geprüft: dieses Szenario umgeht den Dialog weiter
+mit `disabledMcpjsonServers`.
+
+### Aufnahme des echten Dialogs (k26, Claude Code 2.1.339, Linux)
+
+Zwei Hintergrund-Sitzungen in Wegwerf-Ordnern unter `.dev/scratch/k26/` (erben das Vertrauen des
+Repositorys), gestartet wie das Plugin es tut (`claude --bg -n <name> -- "<Prompt>"`), nichts im
+Dialog gedrückt, danach `claude stop` und `claude rm`; `claude agents --json` zeigte keine davon mehr.
+Die Rohbytes von `claude logs <id>` (Escape-Folgen erhalten) liegen, mit ersetzten Servernamen, als
+`tests/unit/fixtures/mcp-dialog-one.raw` und `mcp-dialog-many.raw`.
+
+- **Ein neuer Server**: Kopfzeile `New MCP server found in this project: <name>` (großes N, Name nach
+  dem Doppelpunkt), der Hinweis „MCP servers may execute code or access system resources. All tool
+  calls require approval. Learn more in the MCP documentation.", drei Auswahlzeilen **ohne Nummern**
+  (`Use this MCP server`, `Use this and all future MCP servers in this project`, `Continue without
+  using this MCP server`, vorn der Zeiger), Fuß `Enter to confirm · Esc to reject`.
+- **Mehrere Server**: Kopfzeile `<N> new MCP servers found in this project`, dann `Select any you
+  wish to enable.`, der Hinweis, eine Checkbox-Liste (`[✔] <name>`, höchstens fünf sichtbar, Pfeil
+  für „mehr"), `Enable selected`, Fuß `Space to select · Esc to reject all`.
+- Der Bildschirm beginnt mit `ESC 7 ESC 8`, einer gelben Linie aus `─`; die Wörter stehen mit
+  Cursor-Spaltenbefehlen (`ESC[<n>G`) an ihrem Platz, im Byte-Strom steht kein Leerzeichen
+  dazwischen (das ist der „ohne Leerzeichen"-Befund aus Lauf 1). Zeilenende `CR CR LF`, der
+  Bildschirm endet mit `ESC[2C ESC[3A` bzw. `ESC[8A`.
+- Eine `.mcp.json` im Home-Ordner (7 Server) gehört zum Projekt dazu: ohne weiteres zeigte der
+  Ordner mit einem eigenen Server den Mehrere-Form-Dialog mit „8 new MCP servers". Die Einzelform
+  entstand erst, als der Start mit `--settings '{"disabledMcpjsonServers":[<die 7 Namen>]}'` die
+  fremden Server abwies; so ist sie in `mcp-dialog-one.raw` aufgenommen.
+- **Zustand**: `claude agents --json` führte den Eintrag zuerst als `state: working`, nach etwa 30 bis
+  45 s als `state: blocked` (Einzelform 40 s, Mehrere-Form 45 s); der Eintrag hat keinen Schlüssel
+  `waitingFor` (und kein `status`): `{"id", "cwd", "kind": "background", "startedAt",
+  "sessionId", "name", "state": "blocked"}`.
+- **Zeitpunkt**: `claude logs <id>` zeigte den Dialog schon unmittelbar nach der Rückkehr von `--bg`
+  (weniger als eine Sekunde nach dem Start; die Ausgabe war dieselbe wie 40 s später, Byte für Byte),
+  während der Zustand noch `working` war. Eine Prüfung der Logs beim Start sieht ihn also; der
+  Watcher, der nur `blocked` liest, erst nach den genannten 30 bis 45 s.
+- Nicht aufgenommen: die Antwort auf den Dialog (nichts wurde gedrückt), ein Dialog mit genau einem
+  Server in der Mehrere-Form, die Reihenfolge bei mehr als fünf Servern ab Scrollen. Nicht unter
+  Windows geprüft.
 
 ## Aufräumen
 

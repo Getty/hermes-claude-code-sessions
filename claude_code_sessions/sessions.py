@@ -17,6 +17,21 @@ from .remote import Remote
 
 _ID = re.compile(r"[0-9a-f]{8}")  # the short id `claude agents --json` reports and `--bg` prints
 _BACKGROUNDED = re.compile(r"backgrounded\s*\S?\s*([0-9a-f]{8})")
+# Terminal escape sequences in `claude logs`: CSI (colours, cursor moves), OSC, two-byte escapes.
+_ESCAPE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\-_78=>])")
+# The new-MCP-servers dialog as `claude logs` shows it, RECORDED with Claude Code 2.1.339 (k26,
+# docs/acceptance.md, Befund k26). Two forms:
+#   one server:  "New MCP server found in this project: <name>" ... footer
+#                "Enter to confirm · Esc to reject"
+#   several:     "<N> new MCP servers found in this project" ... footer
+#                "Space to select · Esc to reject all"
+# Between header and footer: a notice and the choices or a checkbox list, which the rule does not
+# read. The words are placed with cursor moves (ESC[<n>G), not spaces, and the screen ends with
+# cursor moves; a rendering seen in k16 had the escapes and spaces removed. So the text is
+# compared with every escape, whitespace and frame character removed.
+_MCP_HEADER = re.compile(r"newMCPservers?foundinthisproject", re.IGNORECASE)
+_MCP_FOOTER = re.compile(r"(?:Entertoconfirm|Spacetoselect)·?Esctoreject(?:all)?", re.IGNORECASE)
+_DECORATION = re.compile(r"[\s─-╿]+")
 
 
 class SessionError(Exception):
@@ -145,5 +160,27 @@ def remove(remote: Remote, id: str) -> None:
     _manage(remote, "rm", id)
 
 
+def read_logs(remote: Remote, id: str) -> str:
+    """What `claude logs <id>` prints: the session's recent terminal output, escapes included."""
+    _check_id(id)
+    done = _remote.run(remote, ["claude", "logs", id])
+    if done.rc != 0:
+        raise SessionError("claude logs %s failed on %s: %s" % (id, remote.host, _output(done)))
+    return done.out
+
+
 def looks_stuck_on_mcp_dialog(logs_text: str) -> bool:
-    return "new MCP servers found" in logs_text
+    """True when the last screen of the logs is Claude Code's new-MCP-servers dialog, in its
+    one-server or several-server form.
+
+    The rule: the last header in the logs is followed by the dialog's footer, and nothing comes
+    after the footer but blanks and cursor moves. The phrase in a prompt, in prose or in a dialog
+    already answered is followed by other output (or has no footer), so it does not count.
+    """
+    text = _DECORATION.sub("", _ESCAPE.sub("", logs_text))
+    headers = list(_MCP_HEADER.finditer(text))
+    if not headers:
+        return False
+    rest = text[headers[-1].end():]
+    footers = list(_MCP_FOOTER.finditer(rest))
+    return bool(footers) and footers[-1].end() == len(rest)
