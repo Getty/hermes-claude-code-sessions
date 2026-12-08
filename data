@@ -1,0 +1,35 @@
+---
+claimed_at: 2026-12-08T12:49:56Z
+claimed_by: hccs-release-manager
+class: standard
+completed: 2026-12-08T12:49:56Z
+created: 2026-12-08T11:24:21Z
+id: 40
+priority: medium
+started: 2026-12-08T12:49:56Z
+status: done
+tags:
+- docs
+- release
+title: 'README.md: what the plugin does, install from the subfolder, the security
+  scan prompt'
+updated: 2026-12-08T12:49:56Z
+---
+
+Review finding S7. No README.md yet. Public, English, short: what the plugin does, install with hermes plugins install Getty/hermes-claude-code-sessions/claude_code_sessions (subfolder), the CAUTION prompt of Hermes' security scan (confirm with y or --force), pointer to docs/. Avoid the HIGH false alarm of the scan on sessions.remote_home (printenv HOME) if that goes without contortions. OWNERS matches afterwards.
+
+Step A: README.md + read-only check of Hermes' install security scan at the pin (hccs-worker), in parallel with k39 (disjoint files). The printenv HOME change, if any, follows test-first after k39.
+
+Step A (hccs-worker): README.md written (English, ~65 lines): what it does (3 tools, skill, watcher, permission hook with Hermes judging, doubts via claude_inbox); requirements (Hermes >=0.23.6, stdlib only; hosts: Claude Code with --bg/agents, tried 2.1.339 on Linux, bash; passwordless ssh, BatchMode=yes); install from subfolder claude_code_sessions; scan CAUTION + exact prompt + --force; enable prompt/--enable/hermes plugins enable -> plugins.enabled; ssh_command; not exercised on Windows; docs/ (German) and Changes. Scan facts at pin v0.23.6 (a6d60eda): verdict tools/skills_guard.py:1075-1078 (critical->dangerous, high->caution, else safe); rule dump_all_env tools/skills_guard.py:220-221 (regex printenv or 'env |', high); prompt hermes_cli/plugins_cmd_install.py:426; gate hermes_cli/plugins_cmd.py:201-238 and plugins_install_scan.py:478-490 (--force accepts caution, never dangerous). Scan of the current tree: caution, 16 findings, the only high is sessions.py:97 printenv HOME. Proposal: sessions.py:97 runs bash -c with printf of $HOME instead; no THREAT_PATTERNS hit (matched in memory); without that high the verdict would be safe (inferred, patched tree not rescanned). README's CAUTION paragraph must change with that step.
+
+Step B1: failing tests (hccs-test-writer): remote_home without printenv (scan rule dump_all_env, the only HIGH finding); contract test: Hermes' install scan of the plugin folder at the pin has no high/critical finding. Then worker: sessions.py + README CAUTION paragraph.
+
+Step 1 (failing tests): (a) tests/unit/test_sessions.py::test_remote_home_runs_no_printenv_and_returns_the_hosts_home red (argv has printenv); error-case guard test_remote_home_still_rejects_failure_empty_and_relative_output green. (b) tests/contract/test_install_scan.py + scan_probe.py: runs the pin's scan_plugin (hermes_cli.plugins_install_scan) on the package in a throwaway home; both tests red (dump_all_env high at sessions.py:97, verdict caution). make test: 7 failed, 739 passed over k40+k41. Pin a6d60eda. Not exercised on Windows.
+
+Step 2: fix (hccs-worker) against the red tests of the test-writer (k40: a, b; k41: c, d, e). Main's ruling for e: adopt(hermes, handle, *, host, target_session_id, origin), like ensure(hermes, remote); the old adopt helper/fakes in the tests follow in a test-writer step.
+
+Step B2 (hccs-worker): sessions.py remote_home (lines 97-98) runs bash -c 'printf "%s\\n" "$HOME"' instead of the env-printing command; the comment avoids the trigger word too. README.md: requirements say 'nothing Hermes does not bring (the standard library and ruamel.yaml)' (ruamel.yaml is a core Hermes dependency, pyproject.toml:56 at the pin; the plugin also imports hermes_constants); scan paragraph: v0.23.6 rates it safe, notes the subprocess ssh calls at medium; CAUTION on another version -> Install anyway? [y/N], y after reading or --force without a terminal; DANGEROUS always blocked. Red tests green: test_remote_home_runs_no_printenv_and_returns_the_hosts_home, tests/contract/test_install_scan.py (2). make test: 18 failed, 728 passed - all 18 are the k41/e adopt-signature fallout, none from k40. Not exercised on Windows.
+
+Review (main): PASS. remote_home reads $HOME via bash -c printf (no printenv); contract test: scan at the pin finds no high/critical, verdict safe. README.md (worker): purpose, requirements, install from the subfolder, scan (safe at 0.23.6; CAUTION -> y or --force; dangerous blocked), enable, ssh_command, not on Windows. make test 746 passed in 118 s, exit 0. Commit (hccs-release-manager).
+
+Committed; see git log (k40: 3fd61bc; k41: 5c66ad2, d1e0423, 6f6cb98, 0b5c99f). make test 746 passed. Not exercised on Windows.
