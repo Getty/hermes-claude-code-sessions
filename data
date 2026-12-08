@@ -1,0 +1,27 @@
+---
+claimed_at: 2026-12-08T05:56:16Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-08T05:56:16Z
+created: 2026-12-08T05:16:46Z
+depends_on:
+- 5
+id: 8
+priority: high
+started: 2026-12-08T05:56:16Z
+status: done
+title: 'Sitzungen: auflisten, starten, stoppen'
+updated: 2026-12-08T05:56:16Z
+---
+
+Aufgabe 7 des Hub-Auftrags. claude_code_sessions/sessions.py, tests/unit/test_sessions.py, Fixture agents.json (neutral). Prüfung: make test.
+
+Schritt 1 (hccs-test-writer): rote Tests tests/unit/test_sessions.py + Fixture agents.json (neutral).
+
+Schritt 1 fertig (hccs-test-writer): tests/unit/test_sessions.py (19 rot, ImportError), Fixture tests/unit/fixtures/agents.json (neutral). Ergänzungen: sessions_for(..., home=None), start(..., hook_settings=). Schritt 2 (hccs-worker): sessions.py.
+
+2026-12-08 05:51 Schritt 2 (hccs-worker): sessions.py geschrieben, 19 von 20 Tests gruen. Rot: test_start_uses_start_argv_with_entry_model vergleicht den vom Fake-claude geloggten argv (sys.argv[1:], ohne Befehl) mit start_argv(...) (Befehl an Index 0): der Test ist falsch, nicht der Code. Kein handoff, bis der Test korrigiert ist.
+
+sessions.py fertig; Testfehler (argv[0]) vom Test-Writer korrigiert; 20 passed. Review folgt.
+
+Committed 8908a82: Add session listing, start and stop over the ssh layer
