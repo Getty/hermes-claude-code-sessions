@@ -5,6 +5,7 @@ FAKE_SSH_* switches). The module is imported inside each test: a missing
 claude_code_sessions.remote must fail the tests, not skip them.
 """
 import json
+import re
 import shlex
 import os
 import subprocess
@@ -43,6 +44,28 @@ def py(code, *args):
     return [sys.executable, "-c", code, *args]
 
 
+MARKER_PREFIX = "printf '\\n%s\\n' "
+MARKER = re.compile(r"hccs-[0-9a-f]{32}")
+
+
+def marker_and_rest(last):
+    """Split the ssh command word `bash -lc <inner>` into the per-call marker and what follows it.
+
+    The marker is random per call, so it is checked for its format and its place (first, as its
+    own word), never for its value. The rest is returned for an exact comparison by the caller.
+    """
+    assert last.startswith("bash -lc "), last
+    [inner] = shlex.split(last[len("bash -lc "):])
+    assert inner.startswith(MARKER_PREFIX), inner
+    after = inner[len(MARKER_PREFIX):]
+    marker, sep, rest = after.partition(" && ")
+    assert sep, inner
+    assert MARKER.fullmatch(marker), marker
+    # the whole word is exactly what the module must have built from that marker
+    assert last == "bash -lc " + shlex.quote(MARKER_PREFIX + marker + " && " + rest)
+    return marker, rest
+
+
 def test_argv_is_quoted(tmp_path):
     victim = tmp_path / "x"
     victim.write_text("keep")
@@ -65,13 +88,14 @@ def test_command_line_sent_to_ssh(tmp_path, monkeypatch):
     remote_mod().run(make_remote(), argv, cwd=cwd)
 
     [received] = [json.loads(line) for line in log.read_text().splitlines()]
-    assert received == [
+    assert received[:-1] == [
         "-o", "BatchMode=yes",
         "-o", "ConnectTimeout=10",
         HOST,
         "--",
-        "bash -lc " + shlex.quote("cd " + shlex.quote(cwd) + " && exec " + shlex.join(argv)),
     ]
+    _, rest = marker_and_rest(received[-1])
+    assert rest == "cd " + shlex.quote(cwd) + " && exec " + shlex.join(argv)
 
 
 def test_cwd_none_builds_no_cd(tmp_path, monkeypatch):
@@ -82,7 +106,9 @@ def test_cwd_none_builds_no_cd(tmp_path, monkeypatch):
     done = remote_mod().run(make_remote(), argv)
 
     [received] = [json.loads(line) for line in log.read_text().splitlines()]
-    assert received[-1] == "bash -lc " + shlex.quote("exec " + shlex.join(argv))
+    _, rest = marker_and_rest(received[-1])
+    assert rest == "exec " + shlex.join(argv)
+    assert "cd " not in rest
     assert done.out == "hi there\n"
 
 
@@ -298,3 +324,301 @@ def test_output_is_utf8_whatever_the_callers_locale():
     assert text.startswith("Gr\u00fc\u00dfe \u2713")
     assert text.endswith("!")
     assert "\ufffd" in text
+
+
+# --- k18: login profile output on stdout ---------------------------------------------------
+#
+# A login shell may print to stdout before the command runs (motd-like echo, nvm/conda banners).
+# Chosen contract (main agent): every remote line prints a marker line unique to the call before
+# anything else; everything up to and including the first line that is exactly the marker is
+# login noise and is dropped. The tests never name the marker: they only see what `run` returns
+# and, where needed, the command line fake_ssh logged. The profile is a real
+# $HOME/.bash_profile under the throwaway HOME (see tests/conftest.py).
+
+COMMAND_OUT = "first line\nsecond line\n"
+
+
+def printing(text):
+    return py("import sys; sys.stdout.write(sys.argv[1])", text)
+
+
+@pytest.mark.parametrize("banner_code", [
+    "printf 'Welcome to box1\\n'",
+    "printf 'Welcome to box1\\n\\nUpdates: 3 pending\\n'",
+    "printf 'Welcome to box1'",
+    "printf '\\n\\n'",
+    "printf 'nvm: using v20\\n'; printf 'conda: base active'",
+], ids=["one-line", "several-lines", "no-trailing-newline", "only-newlines", "two-printers"])
+def test_run_out_is_only_the_commands_output_despite_login_banner(login_profile, banner_code):
+    login_profile(banner_code)
+
+    done = remote_mod().run(make_remote(), printing(COMMAND_OUT))
+
+    assert done.rc == 0, done.err
+    assert done.out == COMMAND_OUT
+
+
+def test_run_with_banner_and_cwd_keeps_the_commands_output(login_profile, tmp_path):
+    login_profile("printf 'Welcome to box1'")
+    work = tmp_path / "work dir"
+    work.mkdir()
+
+    done = remote_mod().run(make_remote(), ["pwd", "-P"], cwd=str(work))
+
+    assert done.rc == 0, done.err
+    assert done.out == str(work.resolve()) + "\n"
+
+
+def test_command_without_output_gives_empty_out_despite_banner(login_profile):
+    login_profile("printf 'Welcome to box1'")
+
+    done = remote_mod().run(make_remote(), ["true"])
+
+    assert (done.rc, done.out) == (0, "")
+
+
+def test_command_output_that_does_not_end_in_a_newline_is_kept(login_profile):
+    login_profile("printf 'Welcome to box1'")
+
+    done = remote_mod().run(make_remote(), printing("no newline at the end"))
+
+    assert done.out == "no newline at the end"
+
+
+def test_stdin_still_reaches_the_command_despite_banner(login_profile):
+    login_profile("printf 'Welcome to box1\\n'")
+
+    done = remote_mod().run(make_remote(), ["cat"], stdin="line one\nline two\n")
+
+    assert done.out == "line one\nline two\n"
+
+
+def test_banner_on_stderr_stays_on_stderr(login_profile):
+    login_profile("printf 'Welcome to box1\\n'; printf 'warning: motd\\n' >&2")
+
+    done = remote_mod().run(make_remote(), printing("x\n"))
+
+    assert done.out == "x\n"
+    assert "warning: motd" in done.err
+
+
+def test_exit_code_is_the_commands_despite_banner(login_profile):
+    login_profile("printf 'Welcome to box1\\n'")
+
+    done = remote_mod().run(make_remote(), py("import sys; print('o'); sys.exit(3)"))
+
+    assert (done.rc, done.out) == (3, "o\n")
+
+
+def test_banner_that_looks_like_command_output_is_still_dropped(login_profile):
+    # What the profile prints is noise whatever it looks like, e.g. a JSON line.
+    login_profile("printf '{\"type\":\"result\"}\\n'")
+
+    done = remote_mod().run(make_remote(), printing("real\n"))
+
+    assert done.out == "real\n"
+
+
+def test_output_is_unchanged_when_the_marker_never_came(login_profile):
+    # The login profile ends the shell before the command's line ran: no marker, so no cutting.
+    login_profile("printf 'profile says bye\\n'; exit 7")
+
+    done = remote_mod().run(make_remote(), printing("never runs\n"))
+
+    assert done.rc == 7
+    assert done.out == "profile says bye\n"
+
+
+def test_marker_is_different_on_every_call(tmp_path, monkeypatch):
+    log = tmp_path / "ssh.log"
+    monkeypatch.setenv("FAKE_SSH_LOG", str(log))
+    mod = remote_mod()
+
+    mod.run(make_remote(), ["true"])
+    mod.run(make_remote(), ["true"])
+
+    first, second = [json.loads(line)[-1] for line in log.read_text().splitlines()]
+    assert first != second, "two calls sent the same command line, so they share a marker"
+
+
+# A command that prints every word of the command line ssh was given, one per line (plus the
+# lines of a marker-like shape): whatever the marker is, it is among those words, and `run` must
+# keep all of them, because they come after the real marker. The command also writes what it
+# printed to a side file, so the expected output does not come from the code under test.
+ECHO_COMMAND_LINE = """
+import json, os, shlex, sys
+last = open(sys.argv[1]).read().splitlines()[-1]
+words = []
+for outer in shlex.split(json.loads(last)[-1]):
+    words.append(outer)
+    try:
+        words.extend(shlex.split(outer))
+    except ValueError:
+        pass
+lines = [w for w in words if "\\n" not in w and w] + ["MARKER-0123456789abcdef", "---", ""]
+text = "\\n".join(lines) + "\\n"
+open(sys.argv[2], "w").write(text)
+sys.stdout.write(text)
+"""
+
+
+def test_output_resembling_a_marker_after_the_real_one_is_kept(login_profile, tmp_path, monkeypatch):
+    log, printed = tmp_path / "ssh.log", tmp_path / "printed.txt"
+    monkeypatch.setenv("FAKE_SSH_LOG", str(log))
+    login_profile("printf 'Welcome to box1'")
+
+    done = remote_mod().run(make_remote(), py(ECHO_COMMAND_LINE, str(log), str(printed)))
+
+    assert done.rc == 0, done.err
+    assert printed.read_text().count("\n") >= 4
+    assert done.out == printed.read_text()
+
+
+def test_banner_the_same_text_as_the_first_output_line_cuts_only_the_banner(login_profile):
+    login_profile("printf 'same\\n'")
+
+    done = remote_mod().run(make_remote(), printing("same\nsame\n"))
+
+    assert done.out == "same\nsame\n"
+
+
+# --- k18 fix round 1: the stream of `spawn` -------------------------------------------------
+#
+# `proc.stdout` of `spawn` must hide the login output over every way a text stream is read:
+# iteration, readline(), read(), readlines(). (communicate() is not supported: its docstring says
+# so, and the messenger does not use it.)
+
+READERS = ["iterate", "readline", "read", "readlines"]
+
+
+def read_all(stream, how):
+    if how == "iterate":
+        return "".join(stream)
+    if how == "readline":
+        parts = []
+        while True:
+            line = stream.readline()
+            if not line:
+                return "".join(parts)
+            parts.append(line)
+    if how == "read":
+        return stream.read()
+    return "".join(stream.readlines())
+
+
+def spawned_output(argv, how, remote=None, cwd=None):
+    """spawn `argv`, read its whole stdout the given way, return (text, exit code)."""
+    proc = remote_mod().spawn(remote or make_remote(), argv, cwd=cwd)
+    try:
+        proc.stdin.close()
+        text = read_all(proc.stdout, how)
+        return text, proc.wait(timeout=10)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+@pytest.mark.parametrize("how", READERS)
+@pytest.mark.parametrize("banner_code", [
+    "printf 'Welcome to box1\\n'",
+    "printf 'Welcome to box1'",
+    "printf 'nvm: using v20\\n\\nUpdates: 3 pending\\n'",
+])
+def test_spawn_stdout_drops_login_banner_on_every_read_path(login_profile, banner_code, how):
+    login_profile(banner_code)
+
+    text, rc = spawned_output(printing(COMMAND_OUT), how)
+
+    assert rc == 0
+    assert text == COMMAND_OUT
+
+
+@pytest.mark.parametrize("how", READERS)
+def test_spawn_stdout_without_banner_is_unchanged_on_every_read_path(how):
+    text, rc = spawned_output(printing(COMMAND_OUT), how)
+
+    assert rc == 0
+    assert text == COMMAND_OUT
+
+
+@pytest.mark.parametrize("how", READERS)
+def test_spawn_stdout_ends_cleanly_with_unchanged_text_when_the_marker_never_came(login_profile, how):
+    login_profile("printf 'profile says bye\\n'; exit 7")
+
+    text, rc = spawned_output(printing("never runs\n"), how)
+
+    assert rc == 7
+    assert text == "profile says bye\n"
+
+
+@pytest.mark.parametrize("how", READERS)
+def test_spawn_stdout_keeps_marker_like_lines_after_the_real_marker(login_profile, tmp_path,
+                                                                    monkeypatch, how):
+    log, printed = tmp_path / "ssh.log", tmp_path / "printed.txt"
+    monkeypatch.setenv("FAKE_SSH_LOG", str(log))
+    login_profile("printf 'Welcome to box1'")
+
+    text, rc = spawned_output(py(ECHO_COMMAND_LINE, str(log), str(printed)), how)
+
+    assert rc == 0
+    assert printed.read_text().count("\n") >= 4
+    assert text == printed.read_text()
+
+
+def test_spawn_stdout_interactive_readline_sees_lines_as_they_come(login_profile):
+    login_profile("printf 'Welcome to box1\\n'")
+    proc = remote_mod().spawn(make_remote(), ["cat"])
+    try:
+        proc.stdin.write("ping\n")
+        proc.stdin.flush()
+        assert proc.stdout.readline() == "ping\n"
+        proc.stdin.write("pong\n")
+        proc.stdin.flush()
+        assert proc.stdout.readline() == "pong\n"
+        proc.stdin.close()
+        assert proc.stdout.read() == ""
+        assert proc.wait(timeout=10) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+
+
+# A terminal turns "\n" into "\r\n"; the marker line then ends in "\r\n". Here ssh is a wrapper
+# that does that to everything the command prints, as ssh with a tty would.
+CRLF_SSH = """#!{python}
+import subprocess, sys
+p = subprocess.run([{fake!r}, *sys.argv[1:]], stdout=subprocess.PIPE)
+sys.stdout.buffer.write(p.stdout.replace(b"\\n", b"\\r\\n"))
+sys.exit(p.returncode)
+"""
+
+
+@pytest.fixture
+def crlf_remote(tmp_path):
+    wrapper = tmp_path / "crlf_ssh"
+    wrapper.write_text(CRLF_SSH.format(python=sys.executable, fake=FAKE_SSH))
+    wrapper.chmod(0o755)
+    return remote_mod().Remote(host=HOST, ssh=(str(wrapper),))
+
+
+def test_run_marker_line_ending_in_crlf_is_still_found(login_profile, crlf_remote):
+    login_profile("printf 'Welcome to box1\\n'")
+
+    done = remote_mod().run(crlf_remote, printing("real\n"))
+
+    assert done.rc == 0, done.err
+    assert done.out.replace("\r", "") == "real\n"
+    assert "Welcome" not in done.out
+
+
+@pytest.mark.parametrize("how", READERS)
+def test_spawn_marker_line_ending_in_crlf_is_still_found(login_profile, crlf_remote, how):
+    login_profile("printf 'Welcome to box1\\n'")
+
+    text, rc = spawned_output(printing("real\n"), how, remote=crlf_remote)
+
+    assert rc == 0
+    assert text.replace("\r", "") == "real\n"
+    assert "Welcome" not in text

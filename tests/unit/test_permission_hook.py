@@ -356,6 +356,28 @@ def test_pending_skips_broken_and_foreign_files(home):
     assert [r.id for r in found] == ["ok-1"]
 
 
+@pytest.mark.parametrize("banner_code", [
+    "printf 'Welcome to box1\\n'",
+    "printf 'Welcome to box1'",
+], ids=["banner-line", "banner-without-newline"])
+def test_pending_keeps_the_first_request_despite_login_banner(home, login_profile, banner_code):
+    # k18: the login profile's stdout used to be glued to the first request's id, which was then lost.
+    login_profile(banner_code)
+    put_req(home, "a-1", "2026-12-08T10:00:01Z")
+    put_req(home, "b-2", "2026-12-08T10:00:02Z", tool_name="Write")
+
+    found = permissions_mod().pending(make_remote())
+
+    assert [r.id for r in found] == ["a-1", "b-2"]
+    assert [r.tool_name for r in found] == ["Bash", "Write"]
+
+
+def test_pending_without_spool_is_empty_despite_login_banner(home, login_profile):
+    login_profile("printf 'Welcome to box1\\n'")
+
+    assert permissions_mod().pending(make_remote()) == []
+
+
 def test_pending_ssh_failure_is_a_remote_error(home, monkeypatch):
     monkeypatch.setenv("FAKE_SSH_MODE", "refused")
 

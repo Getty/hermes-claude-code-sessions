@@ -420,3 +420,39 @@ def test_turn_end_after_confirmed_send_keeps_waiting(fake_bote, monkeypatch, tmp
 
     assert delivery is None, "the handle closed on a turn end after a confirmed send: %r" % (delivery,)
     assert (closed.sent, closed.reply, closed.error) == (True, None, None)
+
+
+# ---- k18: login profile output on the messenger's stdout ---------------------------------------
+# The reader of the stream (whatever spawn or the reader does about it) must get the events and
+# nothing from the login profile; a banner without a trailing newline used to be glued to the first
+# event, which then no longer parsed.
+
+def test_delivery_gets_the_first_event_despite_a_banner_without_newline(
+        fake_bote, login_profile, monkeypatch, tmp_path):
+    login_profile("printf 'Welcome to box1'")
+    evs = events()
+    # the stream starts with the send (tool_use, tool_result) and ends with the target's reply
+    evs = evs[SEND_TOOL_USE:PEER_REPLY + 1]
+
+    delivery, elapsed, _ = deliver_stream(fake_bote, monkeypatch, tmp_path, evs)
+
+    assert delivery is not None, "still open 15 s after the reply (timeout_s=30)"
+    assert elapsed < 10
+    assert delivery.sent is True, "the first event was lost: %r" % (delivery,)
+    assert delivery.reply is not None and delivery.reply.name == TARGET
+    assert delivery.error is None
+
+
+def test_delivery_ignores_a_banner_line_that_parses_as_an_event(
+        fake_bote, login_profile, monkeypatch, tmp_path):
+    # A banner line shaped like a stream event (the turn ending) must not reach the watcher: if it
+    # did, the delivery would close at once as "turn ended without sending".
+    login_profile("printf '{\"type\":\"result\",\"subtype\":\"success\"}\\n'")
+    evs = events()[:PEER_REPLY + 1]
+
+    delivery, elapsed, _ = deliver_stream(fake_bote, monkeypatch, tmp_path, evs)
+
+    assert delivery is not None, "still open 15 s after the reply (timeout_s=30)"
+    assert delivery.sent is True, "the banner line was read as an event: %r" % (delivery,)
+    assert delivery.reply is not None
+    assert delivery.error is None

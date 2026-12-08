@@ -9,3 +9,7 @@ Revision history for hermes-claude-code-sessions
   - Read the latest assistant replies of a session from its transcript on
     the machine, and choose the target session: the only one, none, or a
     list to ask back when several match and none was named.
+  - Remote commands work on machines whose login profile prints text
+    (motd, nvm or conda banners): that output no longer lands in the
+    command's result. Reading a spawned command's output with
+    communicate() is not supported.
