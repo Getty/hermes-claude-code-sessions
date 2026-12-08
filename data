@@ -1,0 +1,31 @@
+---
+claimed_at: 2026-12-08T11:35:19Z
+claimed_by: hccs-release-manager
+class: standard
+completed: 2026-12-08T11:35:11Z
+created: 2026-12-08T11:23:51Z
+id: 34
+priority: critical
+started: 2026-12-08T11:35:11Z
+status: done
+tags:
+- bug
+- windows
+- remote
+title: 'Windows: ssh stdin goes out with CRLF, the permission hook script breaks'
+updated: 2026-12-08T11:35:19Z
+---
+
+Review finding S1 (state f87c1ac). On Windows subprocess.run(..., input=str, text=True) writes stdin through a TextIOWrapper with os.linesep: the hook script lands on the Linux host with CRLF, bash fails with a syntax error (exit 2), Hermes hears nothing. remote.run and the permissions writes that go through it. Done: stdin is sent as bytes, a test checks the bytes handed to subprocess are CRLF-free independent of the OS, make test green.
+
+Step 1/4: failing test (hccs-test-writer). Review by main (no hccs-reviewer in this run).
+
+Step 1 (failing test): 4 new tests red, 687 others green. tests/unit/test_remote.py: test_stdin_goes_to_subprocess_as_utf8_bytes_with_lf_kept, test_stdin_bytes_leave_output_as_utf8_str_and_banner_stripped (red: input is str); test_no_stdin_still_hands_devnull_and_no_input (green guard). tests/unit/test_permission_hook.py: test_install_writes_files_as_bytes_without_carriage_returns, test_answer_sends_body_as_bytes_without_carriage_returns (red: input is str). Fix: pass stdin as UTF-8 bytes to subprocess.run, text mode off, decode stdout/stderr (errors=replace) in run(). Not exercised on Windows.
+
+Step 2/4: fix (hccs-worker) against the 4 red tests of step 1.
+
+Step 2 (fix, hccs-worker): claude_code_sessions/remote.py run() now encodes stdin as UTF-8 bytes and calls subprocess.run without text/encoding/errors; new _decode() turns stdout/stderr back into str (UTF-8, errors=replace) with the same universal-newline translation text mode did (CRLF and CR to LF), so callers and the CRLF marker tests see no change. stdin=None still DEVNULL; timeout, error mapping, banner stripping unchanged. make test: 691 passed (the 4 red tests of step 1 green). spawn/messenger not changed: its stdin stays text mode, so on Windows the one stream-json line ends in CRLF; json.dumps escapes newlines inside strings and CR is JSON whitespace (RFC 8259), so the line still parses - not verified against Claude Code itself. Not exercised on Windows.
+
+Step 3/4 review (main): PASS. Diff remote.run: stdin as UTF-8 bytes, text mode off, stdout/stderr decoded with universal newlines (_decode). make test 691 passed in 108 s, exit 0. spawn stdin stays text mode (stream-json line ends CRLF on Windows; trailing CR is JSON whitespace) - not changed, noted. Not exercised on Windows. Step 4/4: commit (hccs-release-manager).
+
+Committed as 3378de0 (remote.run sends stdin as UTF-8 bytes). make test 691 passed. Not exercised on Windows.
