@@ -1,0 +1,34 @@
+---
+claimed_at: 2026-12-08T12:50:06Z
+claimed_by: hccs-release-manager
+class: standard
+completed: 2026-12-08T12:50:06Z
+created: 2026-12-08T11:24:26Z
+id: 41
+priority: medium
+started: 2026-12-08T12:50:06Z
+status: done
+tags:
+- cleanup
+title: 'Small review findings: provides_tools, hook_timeout_s, messenger table key,
+  stale sentences, Changes'
+updated: 2026-12-08T12:50:06Z
+---
+
+Review findings, small. plugin.yaml gets provides_tools; settings.hook_timeout_s is read by nothing: wire it to HCCS_HOOK_TIMEOUT or remove it; watcher._messengers keyed by (profile, alias) like the watchers; stale sentences in CLAUDE.md (design open until k1) and the hccs-core skill (no code yet); Changes does not report the never-published registry_path setting as removed. One commit per item, make test green.
+
+Main's rulings: provides_tools lists the three tools (contract test: equals the tools register() registers at the pin); hook_timeout_s is removed (nothing reads it; HCCS_HOOK_TIMEOUT stays the hook's own env, default 600); _messengers keyed like _watchers by (hermes, host). Stale sentences in CLAUDE.md and hccs-core done by main; Changes line by release-manager. Step 1: failing tests (hccs-test-writer), together with k40's (disjoint files), one commit per item.
+
+Step 1 (failing tests), k41 items: (c) tests/contract/test_tools_contract.py::test_manifest_provides_tools_equals_the_registered_tools red (plugin.yaml has no provides_tools; compares to registered toolset_tools from the pin); (d) tests/unit/test_registry.py: test_settings_have_no_hook_timeout_s, test_hook_timeout_s_in_a_hosts_file_is_rejected_like_any_unknown_setting red; docstring/assert at ~22/~98 adjusted; (e) tests/unit/test_watcher.py::test_messengers_of_two_hermes_profiles_for_the_same_alias_stay_apart red; it proposes adopt(hermes, handle, *, host, target_session_id, origin) via helper adopt_for, so the old helper adopt and the tools fake need adapting once the worker fixes the signature. Not exercised on Windows.
+
+Step 2: fix (hccs-worker) against the red tests of the test-writer (k40: a, b; k41: c, d, e). Main's ruling for e: adopt(hermes, handle, *, host, target_session_id, origin), like ensure(hermes, remote); the old adopt helper/fakes in the tests follow in a test-writer step.
+
+Step 2 (hccs-worker): (c) plugin.yaml line 6 provides_tools: [claude_hosts, claude_sessions, claude_inbox] (order of tools.SCHEMAS, as registered). (d) registry.py: hook_timeout_s removed from _SETTING_KEYS (line 25) and Settings (54-56); a hosts file with it is now rejected as an unknown setting; HCCS_HOOK_TIMEOUT stays the hook's own env. docs/architecture.md 5.1 (line 115) still lists 'Frist der Freigabe-Hooks' under the general settings (main's file); skill/README do not mention it. (e) watcher.py: _messengers keyed by (hermes, host) like _watchers (line 68-69, 198, 283, 566-570); adopt(hermes, handle, *, host, target_session_id, origin) (line 192); tools.py _sessions_send passes deps.hermes (line 399). Red tests green: test_manifest_provides_tools_equals_the_registered_tools, test_settings_have_no_hook_timeout_s, test_hook_timeout_s_in_a_hosts_file_is_rejected_like_any_unknown_setting, test_messengers_of_two_hermes_profiles_for_the_same_alias_stay_apart. make test: 18 failed, 728 passed; all 18 are the expected adopt-signature fallout (15 in test_watcher.py via the old adopt helper, 3 in test_tools.py via the adopt fake) - for hccs-test-writer. Not exercised on Windows.
+
+Step 1c (hccs-test-writer): adapt the old adopt helper (test_watcher.py) and adopt fake (test_tools.py) to adopt(hermes, handle, ...); 18 tests red from the signature only.
+
+Step 1c: adapted tests to adopt(hermes, handle, *, host, target_session_id, origin): helper adopt in test_watcher.py (call sites pass their hermes; adopt_for merged into it), adopt fake in test_tools.py (asserts hermes is deps.hermes). make test: 746 passed. Not exercised on Windows.
+
+Review (main): PASS. provides_tools in plugin.yaml (contract test vs the pin's registry); hook_timeout_s removed (unknown key now), architecture 5.1 updated by main; _messengers keyed by (hermes, host), adopt(hermes, handle, ...); stale sentences in CLAUDE.md and hccs-core by main. make test 746 passed in 118 s, exit 0. Commits per item (hccs-release-manager), incl. the Changes line on registry_path.
+
+Committed; see git log (k40: 3fd61bc; k41: 5c66ad2, d1e0423, 6f6cb98, 0b5c99f). make test 746 passed. Not exercised on Windows.
