@@ -1,0 +1,56 @@
+---
+claimed_at: 2026-12-08T17:34:05Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-08T17:34:05Z
+created: 2026-12-08T15:33:52Z
+id: 68
+priority: high
+started: 2026-12-08T17:34:05Z
+status: done
+tags:
+- sessions
+- skill
+- live
+title: start confirms the trust and project-MCP dialogs on the target host after the
+  user's yes
+updated: 2026-12-08T17:34:12Z
+---
+
+Maintainer addendum (2026-12-08): the plugin must know how to answer first-start confirmations on the target itself, for every host (Linux and Windows), so nothing blocks. Today start in a never-trusted folder ends with StartError untrusted ("open the folder once interactively"); in the k31 run the model then worked around it with tmux through terminal (k54).
+
+Wanted:
+- Trust dialog: start answers confirm_needed with folder, host and what trust means (the project hooks, settings and MCP servers may run); with confirm: true the plugin trusts the folder itself and starts, no further step.
+- Project MCP servers (.mcp.json): the same; confirm_needed lists the servers.
+- Other first-start dialogs that can halt a --bg session or the messenger (survey at Claude Code 2.1.339: trust, MCP, bypass/mode notices, plugin or marketplace installs from inside a session): per dialog the non-interactive way, or, where none exists, a clear message to Hermes instead of a stall.
+- Way: an official way first (CLI command, flag, setting; Claude Code docs and claude --help at the installed version). Otherwise ~/.claude.json projects[<path>].hasTrustDialogAccepted and the MCP fields: only that key, atomic, without losing changes that running Claude Code processes write to the same file (shown by behaviour). Windows path form read from a real entry.
+- Skill: Hermes uses the plugin for this, never terminal or tmux on the target (k54).
+- Live: a never-trusted folder with .mcp.json, from start to result without a hand on the target (Linux here; the Windows target follows with the Windows card).
+
+Steps: 1 survey (hccs-worker, read-only) -> 2 failing tests (hccs-test-writer) -> 3 fix (hccs-worker) -> 4 review (hccs-reviewer, make test) -> 5 commit (hccs-release-manager) -> 6 live run.
+Current step: 1 survey.
+
+Survey done (Claude Code 2.1.339, Linux). Halts at first start: trust (--bg refused, exit 1, stderr "Workspace not trusted"), project MCP (.mcp.json: session blocked at ~3.6 s on the dialog), bypassPermissions disclaimer (--bg refused; only user/managed settings count), not logged in (blocked, logs "Not logged in"), home folder (refused, never persistently trustable). No halt: auto mode, CLAUDE.md external import, project extraKnownMarketplaces/enabledPlugins. Messenger (-p, strict MCP): no dialog, no change.
+Official ways: trust has no flag; the docs name projects["<path>"].hasTrustDialogAccepted in ~/.claude.json ("Trust without a dialog"). MCP: settings keys enabledMcpjsonServers/disabledMcpjsonServers (only one --settings counts). Claude Code writes ~/.claude.json via tmp + rename, --bg processes hold the lock dir ~/.claude.json.lock (mkdir), -p writers take none; writes merge per key outside the start-up burst; with the lock our write was undone 1 of 154 times, without 8 of 137.
+
+Design (main agent):
+- start, before starting: read trust of the folder (its own key or an ancestor key true) and the pending project MCP servers (claude mcp list in the folder, only the "Pending approval" lines; never pass the other lines on, they carry personal paths).
+- Untrusted or pending servers and no confirm: status confirm_needed with host, path, trust (bool), mcp_servers (names) and a description: trust lets the project hooks, settings and MCP servers run; the listed servers would start with the session.
+- confirm: true: trust the exact folder (not the git root: narrowest, enough for --bg): mkdir ~/.claude.json.lock (retry a few seconds), read, set only projects[<folder>].hasTrustDialogAccepted=true, write tmp in the same dir with the same mode, rename, rmdir lock, re-read to verify; one retry when start still says untrusted. MCP: record the choice like the dialog in <folder>/.claude/settings.local.json (enabledMcpjsonServers, or disabledMcpjsonServers with mcp: "disable"), merged, atomic. Then start, no further step.
+- Home folder as path: rejected with a clear text. Bypass disclaimer: clear error naming the one-time step on the host (no write by the plugin). Not logged in: clear error from the logs.
+- The JSON edit is done in the plugin (no python/jq assumed on the host), the host side only locks, reads and renames; values reach scripts as arguments or stdin.
+- Skill: on confirm_needed show the user host, folder, servers and what trust means; after the yes call start again with confirm; never terminal/tmux on the host (k54).
+
+Current step: 2 failing tests (hccs-test-writer).
+
+Step 2 done: failing tests in tests/unit/test_claude_config.py (new), test_sessions.py, test_tools.py, test_skill.py; make test 81 failed (all new), 777 passed. Current step: 3 fix (hccs-worker).
+
+Step 3 done: claude_config.py (new), sessions.py, tools.py, watcher.py (MCP warning: stop and start again, the plugin asks), skill; test claims corrected (bare ~ only as host+path, rejected; MCP warning without "open interactively"). make test 858 passed. Live on Linux via ssh localhost: confirm_needed with trust + server, confirm -> trust key + settings.local.json, session done without MCP dialog, second start asks nothing, permission hook still fires (WebFetch denied). Current step: 4 review (hccs-reviewer).
+
+Review round 1: back. (1) home check bypassed by unnormalized paths (/home/u/., //home/u, ~/.) -> normalize before compare and as trust key; (2) MCP servers not tied to the yes -> confirm passes mcp_servers back, a changed set asks again; (3) no test for the stale-lock rule; plus (main agent) claude mcp list only when the folder has .mcp.json. Current step: failing tests for round 1 (hccs-test-writer).
+
+2026-12-08 16:55 Round 1 tests written (tests only): home normalization (test_tools.py), mcp_servers tie to the yes (test_tools.py, schema), pending_mcp_servers only with .mcp.json (test_claude_config.py), stale-lock rule (test_claude_config.py; already green on the current code with GNU find). make test: 38 failed (all new), 866 passed. Next: worker.
+
+Step 4 done: review round 2 passed (make test 914 passed; 6 of 6 mutants killed; root-folder test added after a surviving mutant). Nits to k70. Live re-run on Linux passed (normalized path, mcp_servers tied to the yes, .mcp.json gate, home rejected). Current step: 5 commit (hccs-release-manager).
+
+Committed as f1e5898 (make test 914 passed on the staged tree). Live run on Linux passed earlier; Windows not exercised.
