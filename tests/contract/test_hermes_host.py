@@ -20,6 +20,12 @@ spawned coroutine and its to_thread call write ctx.state into the profile's file
 HERMES_HOME's. The spawn happens after the override was reset, so the host must carry the
 context of its construction (ruling task-12-fix1.md), not the spawner's.
 
+Card k14, ruling T12 (task-13-rulings.md; the test shape is mine): k14 builds the HermesHost in
+`register`, which Hermes runs on a load worker thread marked by `_IN_PLUGIN_LOAD`
+(hermes_cli/plugins_loader.py, `run_with_load_deadline`, at the pin). That marker must not travel
+into the host's background work: there `in_plugin_load_worker()` is False, on the plugin loop and
+in a to_thread call, while the W1 property (the profile's home) still holds.
+
 Decisions of the test writer: the auxiliary task is registered by the time `HermesHost(ctx)`
 returns; `ask_model` routes through it (`task=<that key>`), which Hermes' gate accepts only for a
 task this plugin registered.
@@ -145,3 +151,14 @@ def test_background_work_keeps_the_profile_of_construction(probe):
     assert seen["executor"] == seen["caller"], f"a to_thread call resolves state elsewhere: {seen['executor']}"
     assert [w.startswith(profile + "/") for w in seen["written"]] == [True], \
         f"state written outside the profile: {seen['written']}"
+
+
+def test_background_work_does_not_run_as_plugin_load_worker(probe):
+    seen = value(probe, "load_worker")
+    profile = seen["profile"]
+    assert seen["construct_marked"] is True, f"the probe did not build the host inside Hermes' load worker: {seen}"
+    assert seen["caller"].startswith(profile + "/"), f"the override did not bind the profile: {seen}"
+    assert [seen["loop"][0], seen["executor"][0]] == [False, False], \
+        f"background work runs as Hermes' plugin load worker (loop, to_thread): {seen}"
+    assert [seen["loop"][1], seen["executor"][1]] == [seen["caller"]] * 2, \
+        f"background work lost the profile of construction: {seen}"

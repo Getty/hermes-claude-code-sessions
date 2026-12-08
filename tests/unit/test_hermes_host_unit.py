@@ -25,9 +25,17 @@ Decisions of the test writer (not of the maintainer):
   CR/LF) that names every choice and points to `claude_inbox answer`; empty key -> False, no call.
 
 Fix round 1 (review task-12-review.md, rulings task-12-fix1.md; the test shapes are mine):
-- W1: a HermesHost keeps the contextvars context of its construction (in `register` Hermes binds
-  the profile's home there); every coroutine it spawns runs in a copy of it, and `to_thread` calls
-  from that coroutine inherit it. A ContextVar of the test stands in for Hermes' home override.
+- W1: a HermesHost keeps the profile home bound at its construction (in `register` Hermes binds
+  it with `hermes_constants.set_hermes_home_override`); every coroutine it spawns, and the
+  `to_thread` calls of that coroutine, see that home through `get_hermes_home()`, whatever the
+  spawner's context holds. Changed for card k14, ruling T12: until then a ContextVar of the test
+  stood in for the home override and the claim was "the whole context of construction travels";
+  T12 replaces that claim, so these tests use Hermes' own override (importable from the pinned
+  Hermes in .dev/venv, which `make test` runs; a missing Hermes fails them, it does not skip them).
+- T12 (card k14, task-13-rulings.md): nothing else of the construction's context travels. In
+  `register` Hermes also marks its load worker (`_IN_PLUGIN_LOAD`, `in_plugin_load_worker()`);
+  a ContextVar of the test stands in for that marker and for any other variable set there. The
+  contract test (tests/contract/test_hermes_host.py) checks the real marker at the pin.
 - G1: a blocking call running in the loop's executor does not hold up the end of the process. The
   ruling's check "the executor thread is a daemon" is green already and proves nothing here: on
   Python 3.14 a to_thread worker started from the daemon loop thread is a daemon by inheritance;
@@ -340,45 +348,98 @@ def test_state_is_ctx_state(make_ctx):
 # --- fix round 1 -----------------------------------------------------------------------------
 
 REPO = Path(__file__).resolve().parents[2]
-PROFILE = contextvars.ContextVar("hccs_test_profile", default=None)  # stands in for Hermes' home override
+LOAD_MARK = contextvars.ContextVar("hccs_test_load_mark", default=None)  # stands in for Hermes' load marker
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
-def spawn_from(value, host, coro):
-    """`host.spawn(coro)` from a context in which PROFILE is `value` (a tool call in another turn)."""
+def spawn_from(home, host, coro):
+    """`host.spawn(coro)` from a context bound to another home (a tool call in another turn)."""
+    from hermes_constants import set_hermes_home_override
+
     def go():
-        PROFILE.set(value)
+        set_hermes_home_override(home)
         return host.spawn(coro)
     return contextvars.Context().run(go)
 
 
 async def _seen():
-    return PROFILE.get(), await asyncio.to_thread(PROFILE.get)
+    from hermes_constants import get_hermes_home
+    return str(get_hermes_home()), await asyncio.to_thread(lambda: str(get_hermes_home()))
 
 
-def test_spawned_work_runs_in_the_context_of_construction(make_ctx):
-    """W1: each host's coroutines and their to_thread calls see the context its constructor ran in."""
+def build_in_thread(make_ctx, home, mark=None):
+    """A HermesHost constructed as `register` runs: on a thread of its own with `home` bound
+    (and, with `mark`, the stand-in of Hermes' load marker set)."""
     from claude_code_sessions.hermes_host import HermesHost
-    hosts = {}
+    from hermes_constants import set_hermes_home_override
+    built = []
 
-    def build(name):  # a fresh thread starts with an empty context (Python 3.14 default)
-        PROFILE.set(name)
-        hosts[name] = HermesHost(make_ctx())
+    def build():  # a fresh thread starts with an empty context (Python 3.14 default)
+        set_hermes_home_override(home)
+        if mark is not None:
+            LOAD_MARK.set(mark)
+        built.append(HermesHost(make_ctx()))
 
-    for name in ("profile-a", "profile-b"):
-        t = threading.Thread(target=build, args=(name,))
-        t.start()
-        t.join(5)
+    t = threading.Thread(target=build)
+    t.start()
+    t.join(5)
+    [host] = built
+    return host
 
-    assert spawn_from("other-turn", hosts["profile-a"], _seen()).result(5) == ("profile-a", "profile-a")
-    assert spawn_from("other-turn", hosts["profile-b"], _seen()).result(5) == ("profile-b", "profile-b")
+
+def test_spawned_work_runs_in_the_profile_of_construction(make_ctx, tmp_path):
+    """W1: each host's coroutines and their to_thread calls see the home bound at its construction."""
+    from hermes_constants import set_hermes_home_override
+    a, b = str(tmp_path / "profile-a"), str(tmp_path / "profile-b")
+    hosts = {a: build_in_thread(make_ctx, a), b: build_in_thread(make_ctx, b)}
+    other = str(tmp_path / "other-turn")
+
+    assert spawn_from(other, hosts[a], _seen()).result(5) == (a, a)
+    assert spawn_from(other, hosts[b], _seen()).result(5) == (b, b)
 
     async def change():
-        PROFILE.set("changed by a task")
+        set_hermes_home_override(str(tmp_path / "changed-by-a-task"))
 
-    hosts["profile-a"].spawn(change()).result(5)
-    assert hosts["profile-a"].spawn(_seen()).result(5) == ("profile-a", "profile-a"), \
-        "a spawned task changed the context of later tasks: they must run in a copy"
+    hosts[a].spawn(change()).result(5)
+    assert hosts[a].spawn(_seen()).result(5) == (a, a), \
+        "a spawned task changed the home of later tasks: each must start from the construction's home"
+
+
+def test_spawned_work_does_not_carry_the_load_context(make_ctx, tmp_path):
+    """T12: a variable set where the host was built (Hermes' load marker) is unset in its work."""
+    home = str(tmp_path / "profile-a")
+    host = build_in_thread(make_ctx, home, mark=["load scope"])
+
+    async def marks():
+        return LOAD_MARK.get(), await asyncio.to_thread(LOAD_MARK.get)
+
+    assert host.spawn(marks()).result(5) == (None, None), \
+        "the construction's context travels into background work (in_plugin_load_worker() would be True)"
+    assert host.spawn(_seen()).result(5) == (home, home), "the profile home was lost with the context"
+
+
+CALLER_VAR = contextvars.ContextVar("hccs_test_caller_var", default=None)
+
+
+def test_spawned_work_does_not_carry_the_callers_context(make_ctx, tmp_path):
+    """k14 finding 6: a variable set by the caller of spawn (a tool call) is unset in its work;
+    the profile home is the construction's, not the caller's."""
+    from hermes_constants import set_hermes_home_override
+    home, caller_home = str(tmp_path / "profile-a"), str(tmp_path / "caller-turn")
+    host = build_in_thread(make_ctx, home)
+
+    async def marks():
+        return CALLER_VAR.get(), await asyncio.to_thread(CALLER_VAR.get)
+
+    def call():
+        set_hermes_home_override(caller_home)
+        CALLER_VAR.set(["tool call scope"])
+        return host.spawn(marks()), host.spawn(_seen())
+
+    seen_marks, seen_home = contextvars.Context().run(call)
+    assert seen_marks.result(5) == (None, None), \
+        "the caller's context travels into background work (spawn copied it instead of a fresh one)"
+    assert seen_home.result(5) == (home, home), "work saw the caller's home, not the profile of construction"
 
 
 EXIT_PROBE = textwrap.dedent("""

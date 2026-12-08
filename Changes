@@ -22,3 +22,13 @@ Revision history for hermes-claude-code-sessions
     check that it arrived forgives CRs and trailing line breaks, and stray
     SendMessage calls (notify_when_idle subscriptions to other sessions
     included) are reported in Delivery.error.
+  - Three Hermes tools in the toolset claude_code_sessions, claude_hosts,
+    claude_sessions and claude_inbox, each with a required action,
+    synchronous, returning JSON. The hosts live in
+    <HERMES_HOME>/claude-code-sessions.yaml; start takes only allow-listed
+    commands, bypassPermissions only with confirm, and send waits at most
+    300 s, inside Hermes' 420 s tool deadline; the inbox lists and answers.
+    Background work runs in a fresh context that carries the profile home
+    but not Hermes' plugin-load marker. A messenger error now comes next to
+    a reply, and a no_reply is no longer reported as an error. Checked
+    against Hermes v0.23.6 (a6d60eda).

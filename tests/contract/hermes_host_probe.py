@@ -11,6 +11,11 @@ is not the process' home: under Hermes' own home override (set_hermes_home_overr
 _plugin_home_scope does), with HERMES_HOME pointing elsewhere. Its spawned coroutine and that
 coroutine's to_thread call must resolve ctx.state to the profile's file (review W1).
 
+The "load_worker" check (card k14, ruling T12) builds a third HermesHost exactly as `register` runs
+at the pin: under the profile's home override and inside Hermes' own `run_with_load_deadline`, whose
+worker thread sets the load marker (`in_plugin_load_worker()` is True there). Its spawned coroutine
+and that coroutine's to_thread call must see no load marker and still the profile's home.
+
 Stand-ins, nothing else: `inject_plugin_message` is replaced by a recorder in the "wake" and
 "notify" checks (no gateway runs here), and ctx.llm is preseeded with Hermes' own PluginLlm whose
 sync_caller returns a canned answer (no provider is called; policy and task gate stay real).
@@ -147,6 +152,33 @@ if host is not None:
                  if json.loads(f.read_text(encoding="utf-8")).get("hccs_profile_probe") == 1]
         return {"profile": str(profile), "caller": caller, "loop": on_loop, "executor": in_executor,
                 "written": [str(f) for f in found]}
+
+    @check("load_worker")
+    def _load_worker():
+        from hermes_cli.plugins_loader import in_plugin_load_worker, run_with_load_deadline
+        profile = home / "profiles" / "b"
+        profile.mkdir(parents=True)
+        module = importlib.import_module(package + ".hermes_host")
+        token = set_hermes_home_override(profile)
+        try:
+            ctx_b = PluginContext(loaded.manifest, manager)
+
+            def register_like():
+                return module.HermesHost(ctx_b), in_plugin_load_worker(), str(ctx_b.state.path)
+
+            host_b, marked, caller = run_with_load_deadline("claude_code_sessions", ctx_b, register_like)
+        finally:
+            reset_hermes_home_override(token)
+
+        async def look():
+            def in_thread():
+                return in_plugin_load_worker(), str(host_b.state.path)
+            on_thread = await asyncio.to_thread(in_thread)
+            return [in_plugin_load_worker(), str(host_b.state.path)], list(on_thread)
+
+        on_loop, in_executor = host_b.spawn(look()).result(10)
+        return {"profile": str(profile), "construct_marked": marked, "caller": caller,
+                "loop": on_loop, "executor": in_executor}
 
     thread = None
     long_running = None

@@ -77,6 +77,16 @@ def list_sessions(remote: Remote) -> list[SessionInfo]:
     return parse_agents(done.out)
 
 
+def remote_home(remote: Remote) -> str:
+    """The home directory of the ssh user on the host, to resolve `~/` entry paths."""
+    done = _remote.run(remote, ["printenv", "HOME"])
+    home = done.out.strip()
+    if done.rc != 0 or not home.startswith("/"):
+        raise SessionError("cannot read the home directory on %s: %s"
+                           % (remote.host, _output(done) or "no absolute path"))
+    return home
+
+
 def _norm(path: str) -> str:
     return path.rstrip("/") or "/"
 

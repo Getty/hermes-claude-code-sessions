@@ -1,0 +1,597 @@
+"""The three Hermes tools: claude_hosts, claude_sessions, claude_inbox (docs/architecture.md 5-7, 11).
+
+Each tool takes an `action` and returns JSON text of a dict with `status`: `ok`, `confirm_needed`,
+`no_session`, `ambiguous`, `not_found`, `rejected`, `error`, `not_pending`, and for `send` also
+`sent`, `replied`, `not_sent`. No exception leaves a tool: a failure is `{"status": "error"}` (or
+`rejected` for input the tool refuses) with the cause in `error`.
+
+The logic here does not touch Hermes. It gets its dependencies in `Deps` (the HermesHost, the
+registry file, a factory for `Remote`); `__init__.register` binds them and registers the tools.
+Every module function is called through its module, so the tests can replace it.
+
+Confirmation (architecture 11): removing a session, starting in `bypassPermissions`, adding a
+host and accepting entries do nothing without `confirm: true`; they describe what would happen.
+A start command must be on the host's allow list (`Host.commands`).
+"""
+from __future__ import annotations
+
+import dataclasses
+import json
+import logging
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable
+
+from . import discovery, judge, messenger, permissions, registry, sessions, transcript, watcher
+from .permissions import HookError, NotPending, PermissionRequest
+from .registry import PERMISSION_MODES, Entry, Host, RegistryError
+from .remote import Remote, RemoteError
+from .sessions import SessionError
+from .transcript import TranscriptError
+
+log = logging.getLogger(__name__)
+
+TOOLSET = "claude_code_sessions"
+
+# How long `send` waits for a reply at most, whatever `settings.reply_wait_s` says: Hermes ends a
+# tool call after 420 s (docs/hermes-interfaces.md 6); listing the sessions and starting the
+# messenger need their share of that.
+REPLY_WAIT_CAP_S = 300
+
+# Decisions shown by `claude_inbox permissions` unless `limit` says otherwise; the protocol keeps
+# up to 500, each with up to 4 KB of tool input.
+DECISIONS_SHOWN = 50
+
+DEFAULT_SEARCH_ROOTS = ["~/dev"]
+
+# Home directory per host alias, for entries with a `~/` path (sessions report absolute cwds).
+_homes: dict[str, str] = {}
+
+_SHORT_ID = re.compile(r"[0-9a-f]{8}")
+_NOT_NAME_CHAR = re.compile(r"[^A-Za-z0-9._-]+")
+
+# Expected failures of the modules below: reported as `error` with their text.
+_ERRORS = (RemoteError, RegistryError, SessionError, HookError, TranscriptError, ValueError)
+
+
+@dataclass(frozen=True)
+class Deps:
+    hermes: Any                         # HermesHost: state, current_session_key(), config(), spawn()
+    registry_path: Path                 # HermesHost.registry_path
+    remote: Callable[[str], Remote]     # host alias -> Remote
+
+
+class _Done(Exception):
+    """Ends an action early with this result."""
+
+    def __init__(self, status: str, **fields):
+        super().__init__(status)
+        self.result = {"status": status, **fields}
+
+
+def _rejected(text: str) -> _Done:
+    return _Done("rejected", error=text)
+
+
+def _not_found(text: str, **fields) -> _Done:
+    return _Done("not_found", error=text, **fields)
+
+
+# --- arguments -------------------------------------------------------------------------------
+
+
+def _confirmed(args: dict) -> bool:
+    return args.get("confirm") is True
+
+
+def _text(args: dict, key: str, *, required: bool = True) -> str | None:
+    value = args.get(key)
+    if value is None or value == "":
+        if required:
+            raise _rejected("%s fehlt" % key)
+        return None
+    if not isinstance(value, str):
+        raise _rejected("%s muss Text sein, nicht %r" % (key, value))
+    return value
+
+
+def _session_view(info: sessions.SessionInfo) -> dict:
+    return {"id": info.id, "name": info.name, "state": info.state, "status": info.status,
+            "cwd": info.cwd, "kind": info.kind, "waiting_for": info.waiting_for}
+
+
+# --- resolving hosts, entries, sessions ------------------------------------------------------
+
+
+def _known_host(reg: registry.Registry, alias: str) -> Host:
+    host = reg.hosts.get(alias)
+    if host is None:
+        raise _not_found("Rechner %s ist nicht bekannt (claude_hosts list)" % alias)
+    return host
+
+
+def _temporary_entry(host: Host, path: str) -> Entry:
+    """A folder without an entry (architecture 6.6): no description, never saved."""
+    if not (path.startswith("/") or path.startswith("~/")):
+        raise _rejected("path %r muss absolut sein oder mit ~/ beginnen" % path)
+    name = _NOT_NAME_CHAR.sub("-", path.rstrip("/").rsplit("/", 1)[-1]).strip("-") or "session"
+    return Entry(name=name, host=host.alias, path=path, description="")
+
+
+def _place(args: dict, reg: registry.Registry) -> tuple[Host, Entry]:
+    """`entry`, or `host` + `path`."""
+    name = _text(args, "entry", required=False)
+    if name is not None:
+        entry = reg.entries.get(name)
+        if entry is None:
+            raise _not_found("Eintrag %s ist nicht bekannt (claude_hosts list)" % name)
+        return reg.hosts[entry.host], entry
+    alias, path = _text(args, "host", required=False), _text(args, "path", required=False)
+    if alias is None or path is None:
+        raise _rejected("entry oder host und path angeben")
+    host = _known_host(reg, alias)
+    return host, _temporary_entry(host, path)
+
+
+def _choose(entry: Entry, own: list[sessions.SessionInfo], wanted: str | None) -> sessions.SessionInfo:
+    """The session of `entry` to talk to. An exact id wins over a name (k9); an empty choice is
+    no choice."""
+    if not own:
+        raise _Done("no_session", note="Auf %s läuft für %s (%s) keine Sitzung."
+                    % (entry.host, entry.name, entry.path))
+    if wanted:
+        for info in own:
+            if info.id == wanted:
+                return info
+        found = transcript.pick_target(entry, own, wanted)
+        if found is None:
+            raise _not_found("keine Sitzung %r im Ordner %s auf %s" % (wanted, entry.path, entry.host),
+                             sessions=[_session_view(s) for s in own])
+        return found
+    if len(own) > 1:
+        raise _Done("ambiguous", error="Mehrere Sitzungen im Ordner; session angeben.",
+                    sessions=[_session_view(s) for s in own])
+    return own[0]
+
+
+def _home(remote: Remote, entries: list[Entry]) -> str | None:
+    """The host's home when one of `entries` has a `~` path, else None. Asked once per host and
+    process; a failure is not kept, so the next call asks again."""
+    if not any(e.path == "~" or e.path.startswith("~/") for e in entries):
+        return None
+    home = _homes.get(remote.host)
+    if home is None:
+        home = _homes[remote.host] = sessions.remote_home(remote)
+    return home
+
+
+def _target(args: dict, deps: Deps, reg: registry.Registry):
+    """(host, entry, remote, session) for send and result."""
+    host, entry = _place(args, reg)
+    remote = deps.remote(host.alias)
+    listing = sessions.list_sessions(remote)
+    own = sessions.sessions_for(entry, listing, _home(remote, [entry]))
+    return host, entry, remote, _choose(entry, own, _text(args, "session", required=False))
+
+
+def _managed(args: dict, deps: Deps) -> tuple[Host, Remote, str]:
+    """(host, remote, short id) for stop and remove: `host` + `session`, or a place as for send."""
+    reg = registry.load(deps.registry_path)
+    if args.get("entry") or args.get("path"):
+        host, _entry, remote, info = _target(args, deps, reg)
+        return host, remote, info.id
+    host = _known_host(reg, _text(args, "host"))
+    remote = deps.remote(host.alias)
+    wanted = _text(args, "session")
+    if _SHORT_ID.fullmatch(wanted):
+        return host, remote, wanted
+    for info in sessions.list_sessions(remote):  # a name or session UUID
+        if wanted in (info.name, info.session_id):
+            return host, remote, info.id
+    raise _not_found("keine Sitzung %r auf %s" % (wanted, host.alias))
+
+
+# --- claude_hosts ----------------------------------------------------------------------------
+
+
+def _hosts_list(args: dict, deps: Deps) -> dict:
+    reg = registry.load(deps.registry_path)
+    return {"status": "ok",
+            "hosts": [dataclasses.asdict(h) for h in reg.hosts.values()],
+            "entries": [dataclasses.asdict(e) for e in reg.entries.values()]}
+
+
+def _suggestions(found: list[discovery.ProjectCandidate]) -> list[dict]:
+    return [{"path": c.path,
+             "name": _NOT_NAME_CHAR.sub("-", c.path.rstrip("/").rsplit("/", 1)[-1]).strip("-"),
+             "claude_md_head": c.claude_md_head} for c in found]
+
+
+def _hosts_add(args: dict, deps: Deps) -> dict:
+    alias = _text(args, "host")
+    registry._check_alias(alias)
+    if not _confirmed(args):
+        return {"status": "confirm_needed", "host": alias,
+                "description": "Rechner %s aufnehmen: per ssh prüfen, Befehle (claude, claude_with_*) "
+                               "erkennen, Hook-Dateien unter %s ablegen, den Botenbefehl prüfen, den "
+                               "Rechner speichern und unter den Suchwurzeln Projekte als Einträge "
+                               "vorschlagen (nicht gespeichert). Erst mit confirm: true."
+                               % (alias, permissions.HOOK_DIR)}
+    reg = registry.load(deps.registry_path)  # a broken file stops here, before any ssh
+    remote = deps.remote(alias)
+    commands = discovery.discover_commands(remote)
+    if "claude" not in commands:
+        return {"status": "error", "host": alias, "commands": commands,
+                "error": "Claude Code fehlt auf %s; die Installation ist nicht Teil dieses Werkzeugs." % alias}
+    old = reg.hosts.get(alias)
+    host = Host(alias=alias,
+                search_roots=list(old.search_roots) if old else list(DEFAULT_SEARCH_ROOTS),
+                commands=commands,
+                default_command=old.default_command if old and old.default_command in commands else "claude",
+                messenger_command=old.messenger_command if old and old.messenger_command in commands else "claude")
+    permissions.install(remote)
+    messenger_ok = discovery.probe_messenger(remote, host.messenger_command)
+    registry.save_host(deps.registry_path, host)
+    out = {"status": "ok", "host": dataclasses.asdict(host), "messenger_ok": messenger_ok}
+    if not messenger_ok:
+        out["warning"] = ("Der Botenbefehl %s antwortet auf %s nicht; Nachrichten an Sitzungen dort "
+                          "werden scheitern." % (host.messenger_command, alias))
+    try:
+        out["suggestions"] = _suggestions(discovery.scan_projects(remote, host.search_roots))
+    except _ERRORS as exc:  # the host is saved; only the suggestions are missing
+        out["suggestions"], out["scan_error"] = [], str(exc)
+    return out
+
+
+def _hosts_scan(args: dict, deps: Deps) -> dict:
+    host = _known_host(registry.load(deps.registry_path), _text(args, "host"))
+    found = discovery.scan_projects(deps.remote(host.alias), host.search_roots)
+    return {"status": "ok", "host": host.alias, "suggestions": _suggestions(found)}
+
+
+_ENTRY_FIELDS = ("name", "host", "path", "description", "command", "permission_mode", "model")
+
+
+def _entry_from(item: Any) -> Entry:
+    if not isinstance(item, dict):
+        raise ValueError("Eintrag muss ein Objekt sein, nicht %r" % (item,))
+    unknown = sorted(set(item) - set(_ENTRY_FIELDS))
+    if unknown:
+        raise ValueError("unbekannte Felder %s" % unknown)
+    missing = [k for k in ("name", "host", "path", "description") if not isinstance(item.get(k), str)]
+    if missing:
+        raise ValueError("Felder fehlen: %s" % missing)
+    return Entry(name=item["name"], host=item["host"], path=item["path"], description=item["description"],
+                 command=item.get("command"), permission_mode=item.get("permission_mode") or "auto",
+                 model=item.get("model"))
+
+
+def _hosts_accept(args: dict, deps: Deps) -> dict:
+    items = args.get("entries")
+    if not isinstance(items, list) or not items:
+        raise _rejected("entries fehlt (Liste von {name, host, path, description, ...})")
+    if not _confirmed(args):
+        return {"status": "confirm_needed", "entries": items,
+                "description": "Diese Einträge in die Verzeichnisdatei schreiben. Erst mit confirm: true."}
+    reg = registry.load(deps.registry_path)
+    saved, rejected = [], []
+    for item in items:
+        name = item.get("name") if isinstance(item, dict) else None
+        try:
+            entry = _entry_from(item)
+            host = reg.hosts.get(entry.host)
+            if host is not None and entry.command is not None and entry.command not in host.commands:
+                raise ValueError("Befehl %r steht nicht in der Erlaubnisliste von %s %s"
+                                 % (entry.command, host.alias, host.commands))
+            registry.save_entry(deps.registry_path, entry)
+        except (RegistryError, ValueError) as exc:
+            rejected.append({"name": name, "error": str(exc)})
+            continue
+        saved.append(entry.name)
+    out = {"status": "ok" if saved or not rejected else "rejected", "saved": saved, "rejected": rejected}
+    if not saved and rejected:
+        out["error"] = "Kein Eintrag geschrieben."
+    return out
+
+
+# --- claude_sessions -------------------------------------------------------------------------
+
+
+def _sessions_list(args: dict, deps: Deps) -> dict:
+    reg = registry.load(deps.registry_path)
+    only_entry = None
+    name = _text(args, "entry", required=False)
+    if name is not None:
+        only_entry = reg.entries.get(name)
+        if only_entry is None:
+            raise _not_found("Eintrag %s ist nicht bekannt (claude_hosts list)" % name)
+        aliases = [only_entry.host]
+    else:
+        alias = _text(args, "host", required=False)
+        aliases = [_known_host(reg, alias).alias] if alias is not None else list(reg.hosts)
+    rows = []
+    for alias in aliases:
+        entries = [only_entry] if only_entry else [e for e in reg.entries.values() if e.host == alias]
+        try:
+            remote = deps.remote(alias)
+            listing = sessions.list_sessions(remote)
+            home = _home(remote, entries)
+        except Exception as exc:  # one host down must not hide the others
+            rows.append({"host": alias, "error": "%s: %s" % (alias, exc)})
+            continue
+        shown = []
+        for info in listing:
+            owner = next((e.name for e in entries if sessions.sessions_for(e, [info], home)), None)
+            if only_entry is None or owner is not None:
+                shown.append({**_session_view(info), "session_id": info.session_id, "entry": owner})
+        rows.append({"host": alias, "sessions": shown})
+    return {"status": "ok", "hosts": rows}
+
+
+def _sessions_start(args: dict, deps: Deps) -> dict:
+    prompt = _text(args, "prompt")
+    reg = registry.load(deps.registry_path)
+    host, entry = _place(args, reg)
+    command = _text(args, "command", required=False) or entry.command or host.default_command
+    if command not in host.commands:
+        raise _rejected("Befehl %r steht nicht in der Erlaubnisliste von %s: %s"
+                        % (command, host.alias, host.commands))
+    mode = _text(args, "permission_mode", required=False) or entry.permission_mode or "auto"
+    if mode not in PERMISSION_MODES:
+        raise _rejected("permission_mode %r ist keiner von %s" % (mode, list(PERMISSION_MODES)))
+    if mode == "bypassPermissions" and not _confirmed(args):
+        return {"status": "confirm_needed", "host": host.alias, "path": entry.path, "permission_mode": mode,
+                "description": "Start im Modus bypassPermissions: die Sitzung fragt nichts und führt jedes "
+                               "Werkzeug ohne Freigabe aus. Erst mit confirm: true."}
+    remote = deps.remote(host.alias)
+    hook_settings = permissions.install(remote)
+    name = sessions.new_session_name(entry.name)
+    short_id = sessions.start(remote, entry, prompt, command=command, permission_mode=mode, name=name,
+                              hook_settings=hook_settings)
+    watcher.track(deps.hermes.state, host.alias, short_id, entry=entry, task=prompt,
+                  origin=deps.hermes.current_session_key())
+    watcher.ensure(deps.hermes, remote)
+    return {"status": "ok", "id": short_id, "name": name, "host": host.alias, "path": entry.path,
+            "command": command, "permission_mode": mode}
+
+
+def _sessions_send(args: dict, deps: Deps) -> dict:
+    message = _text(args, "message")
+    reg = registry.load(deps.registry_path)
+    host, entry, remote, target = _target(args, deps, reg)
+    if not target.name:
+        return {"status": "error", "error": "Sitzung %s auf %s hat keinen Namen; nicht erreichbar."
+                % (target.id, host.alias)}
+    handle = messenger.start_delivery(remote, target.name, message, command=host.messenger_command,
+                                      timeout_s=reg.settings.messenger_timeout_s)
+    adopted = False
+    try:
+        delivery = handle.wait(min(reg.settings.reply_wait_s, REPLY_WAIT_CAP_S))
+        where = {"host": host.alias, "id": target.id, "name": target.name}
+        if delivery is None:
+            watcher.adopt(handle, host=host.alias, target_session_id=target.id,
+                          origin=deps.hermes.current_session_key())
+            adopted = True
+            watcher.ensure(deps.hermes, remote)
+            return {"status": "sent", **where,
+                    "note": "Gesendet; die Antwort folgt in diese Unterhaltung oder in claude_inbox list."}
+        if delivery.reply is not None:
+            done = {"status": "replied", **where, "reply": delivery.reply.body}
+            if delivery.error:
+                done["note"] = "Antwort erhalten; der Bote meldete außerdem: %s" % delivery.error
+            return done
+        if not delivery.sent:
+            return {"status": "not_sent", **where,
+                    "error": delivery.error or "Senden nicht bestätigt"}
+        return {"status": "sent", **where,
+                "note": "Gesendet, keine Antwort innerhalb der Frist (%s). Später mit result lesen."
+                        % (delivery.error or "Sitzung untätig")}
+    finally:
+        if not adopted:
+            handle.close()
+
+
+def _sessions_result(args: dict, deps: Deps) -> dict:
+    host, entry, remote, target = _target(args, deps, registry.load(deps.registry_path))
+    replies = transcript.read_result(remote, target)
+    return {"status": "ok", "host": host.alias, "id": target.id, "name": target.name, "replies": replies}
+
+
+def _sessions_stop(args: dict, deps: Deps) -> dict:
+    host, remote, short_id = _managed(args, deps)
+    sessions.stop(remote, short_id)
+    return {"status": "ok", "host": host.alias, "id": short_id,
+            "note": "Gestoppt; die Unterhaltung bleibt, claude --resume geht weiter."}
+
+
+def _sessions_remove(args: dict, deps: Deps) -> dict:
+    if not _confirmed(args):
+        what = {k: args[k] for k in ("host", "entry", "path", "session") if args.get(k)}
+        return {"status": "confirm_needed", **what,
+                "description": "claude rm entfernt die Sitzung und auch ihren Worktree (worktree), wenn "
+                               "das sicher geht. Erst mit confirm: true."}
+    host, remote, short_id = _managed(args, deps)
+    sessions.remove(remote, short_id)
+    return {"status": "ok", "host": host.alias, "id": short_id}
+
+
+def _sessions_open(args: dict, deps: Deps) -> dict:
+    project = _text(args, "project")
+    discovery.find_project([], project)  # checks the name (ValueError) before any ssh
+    reg = registry.load(deps.registry_path)
+    matches, errors = [], []
+    for host in reg.hosts.values():
+        try:
+            found = discovery.find_project([(host, deps.remote(host.alias))], project)
+        except Exception as exc:  # one host down must not hide the others
+            errors.append({"host": host.alias, "error": "%s: %s" % (host.alias, exc)})
+            continue
+        matches.extend({"host": alias, "path": path} for alias, path in found)
+    extra = {"errors": errors} if errors else {}
+    if not matches:
+        return {"status": "not_found", "error": "Kein Ordner %s mit CLAUDE.md unter den Suchwurzeln." % project,
+                **extra}
+    if len(matches) > 1:
+        return {"status": "ambiguous", "error": "Mehrere Treffer; host und path wählen.",
+                "matches": matches, **extra}
+    return {"status": "ok", **matches[0], **extra}
+
+
+# --- claude_inbox ----------------------------------------------------------------------------
+
+
+def _inbox_list(args: dict, deps: Deps) -> dict:
+    """All open events; afterwards only the doubts stay (they wait for `answer`)."""
+    events = watcher.inbox(deps.hermes.state)
+    read = [ev["id"] for ev in events if ev.get("kind") != "doubt"]
+    if read:
+        watcher.discard(deps.hermes.state, read)
+    return {"status": "ok", "events": events}
+
+
+def _inbox_permissions(args: dict, deps: Deps) -> dict:
+    limit = args.get("limit", DECISIONS_SHOWN)
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
+        raise _rejected("limit muss eine positive Zahl sein, nicht %r" % (limit,))
+    return {"status": "ok", "decisions": judge.decisions(deps.hermes.state)[-limit:]}
+
+
+def _inbox_answer(args: dict, deps: Deps) -> dict:
+    wanted = _text(args, "id")
+    decision = _text(args, "decision")
+    if decision not in ("allow", "deny"):
+        raise _rejected("decision muss allow oder deny sein, nicht %r" % decision)
+    message = _text(args, "message", required=False) or ""
+    state = deps.hermes.state
+    doubt = next((ev for ev in watcher.inbox(state)
+                  if ev.get("kind") == "doubt" and wanted in (ev.get("id"), ev.get("request_id"))), None)
+    if doubt is None:
+        raise _not_found("keine offene Freigabe-Abfrage %s (claude_inbox list)" % wanted)
+    try:
+        permissions.answer(deps.remote(doubt["host"]), doubt["request_id"], decision, message)
+    except NotPending:
+        watcher.discard(state, [doubt["id"]])
+        return {"status": "not_pending", "id": doubt["id"],
+                "note": "Die Abfrage wartet nicht mehr (beantwortet oder abgelaufen)."}
+    request = PermissionRequest(id=doubt["request_id"], session_id=doubt.get("session", ""), cwd="",
+                                tool_name=doubt.get("tool_name", ""), tool_input=doubt.get("tool_input") or {},
+                                suggestions=[])
+    with watcher._lock:  # the watcher logs its own decisions under this lock
+        judge.log_decision(state, request, judge.Verdict(decision, message or "vom Maintainer entschieden"),
+                           by="maintainer")
+    watcher.discard(state, [doubt["id"]])
+    return {"status": "ok", "id": doubt["id"], "decision": decision}
+
+
+# --- dispatch --------------------------------------------------------------------------------
+
+
+_ACTIONS: dict[str, dict[str, Callable[[dict, Deps], dict]]] = {
+    "claude_hosts": {"list": _hosts_list, "add": _hosts_add, "scan": _hosts_scan,
+                     "accept_entries": _hosts_accept},
+    "claude_sessions": {"list": _sessions_list, "start": _sessions_start, "send": _sessions_send,
+                        "result": _sessions_result, "stop": _sessions_stop, "remove": _sessions_remove,
+                        "open": _sessions_open},
+    "claude_inbox": {"list": _inbox_list, "permissions": _inbox_permissions, "answer": _inbox_answer},
+}
+
+
+def _run(tool: str, args: Any, deps: Deps) -> str:
+    actions = _ACTIONS[tool]
+    args = args if isinstance(args, dict) else {}
+    action = args.get("action")
+    try:
+        if action not in actions:
+            raise _rejected("%s: action %s; eine von %s" % (
+                tool, "fehlt" if action in (None, "") else "%r ist unbekannt" % (action,), sorted(actions)))
+        result = actions[action](args, deps)
+    except _Done as done:
+        result = done.result
+    except _ERRORS as exc:
+        result = {"status": "error", "error": str(exc)}
+    except Exception as exc:  # a bug must still come back as a result, never as an exception
+        log.exception("claude_code_sessions: %s %s failed", tool, action)
+        result = {"status": "error", "error": "%s: %s" % (type(exc).__name__, exc)}
+    return json.dumps(result, ensure_ascii=False, default=str)
+
+
+def claude_hosts(args: dict, deps: Deps) -> str:
+    return _run("claude_hosts", args, deps)
+
+
+def claude_sessions(args: dict, deps: Deps) -> str:
+    return _run("claude_sessions", args, deps)
+
+
+def claude_inbox(args: dict, deps: Deps) -> str:
+    return _run("claude_inbox", args, deps)
+
+
+# --- schemas ---------------------------------------------------------------------------------
+
+
+def _schema(name: str, description: str, actions: list[str], properties: dict) -> dict:
+    return {"name": name, "description": description,
+            "parameters": {"type": "object",
+                           "properties": {"action": {"type": "string", "enum": actions}, **properties},
+                           "required": ["action"]}}
+
+
+_STR = {"type": "string"}
+_CONFIRM = {"type": "boolean",
+            "description": "true only after the user agreed to exactly this action"}
+_PLACE = {
+    "entry": {"type": "string", "description": "entry name (claude_hosts list)"},
+    "host": {"type": "string", "description": "host alias"},
+    "path": {"type": "string", "description": "absolute folder on the host, for a folder without an entry"},
+}
+
+SCHEMAS: dict[str, dict] = {
+    "claude_hosts": _schema(
+        "claude_hosts",
+        "Claude Code hosts and entries (workplaces: host + folder + description) known to Hermes. "
+        "list: hosts and entries. add: take up a new ssh host (needs confirm). scan: suggest "
+        "folders with a CLAUDE.md as entries. accept_entries: save chosen entries (needs confirm). "
+        "Without confirm: true, add and accept_entries only describe what they would do.",
+        ["list", "add", "scan", "accept_entries"],
+        {"host": {"type": "string", "description": "host alias (add, scan)"},
+         "entries": {"type": "array", "description": "accept_entries: the entries to save",
+                     "items": {"type": "object",
+                               "properties": {"name": _STR, "host": _STR, "path": _STR, "description": _STR,
+                                              "command": _STR,
+                                              "permission_mode": {"type": "string", "enum": list(PERMISSION_MODES)},
+                                              "model": _STR},
+                               "required": ["name", "host", "path", "description"]}},
+         "confirm": _CONFIRM}),
+    "claude_sessions": _schema(
+        "claude_sessions",
+        "Claude Code sessions on the known hosts. list: running sessions per host and entry. "
+        "start: start a session in an entry (or host+path) with a prompt. send: send a message to "
+        "the session running there and wait briefly for its reply; starts nothing (no_session). "
+        "result: the session's last replies. stop: stop it. remove: delete it and its worktree "
+        "(needs confirm). open: find a project folder by name on all hosts. Several sessions in "
+        "one folder: pass session (id or name).",
+        ["list", "start", "send", "result", "stop", "remove", "open"],
+        {**_PLACE,
+         "session": {"type": "string", "description": "session id (preferred) or name"},
+         "prompt": {"type": "string", "description": "start: the task for the new session"},
+         "message": {"type": "string", "description": "send: the message"},
+         "command": {"type": "string", "description": "start: starter from the host's allowed commands"},
+         "permission_mode": {"type": "string", "enum": list(PERMISSION_MODES),
+                             "description": "start: bypassPermissions needs confirm"},
+         "project": {"type": "string", "description": "open: folder name"},
+         "confirm": _CONFIRM}),
+    "claude_inbox": _schema(
+        "claude_inbox",
+        "Open events of the Claude Code sessions Hermes started: finished sessions, late replies "
+        "and permission requests waiting for the user. list: read them (call at the start of a "
+        "conversation; only open permission requests stay). permissions: the protocol of permission "
+        "decisions. answer: allow or deny a waiting permission request, only on the user's word.",
+        ["list", "permissions", "answer"],
+        {"id": {"type": "string", "description": "answer: event id or request id"},
+         "decision": {"type": "string", "enum": ["allow", "deny"]},
+         "message": {"type": "string", "description": "answer: optional note for the session"},
+         "limit": {"type": "integer", "description": "permissions: how many recent decisions (default %d)"
+                                                     % DECISIONS_SHOWN}}),
+}

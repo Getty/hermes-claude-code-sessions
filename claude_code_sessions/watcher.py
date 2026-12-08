@@ -9,7 +9,7 @@ open events. Every `sessions_s` (every `poll_s` while a messenger is open) it li
 sessions: a tracked session that turns from working to finished wakes the conversation it came
 from, a session the host no longer lists drops out. A late reply of an adopted messenger, or its
 end without one, wakes that conversation too. Whatever cannot wake its conversation goes into the
-open events (`inbox`, `drain`).
+open events (`inbox`, `drain`, `discard`).
 
 The watcher ends when none of its host's tracked sessions is working or blocked and no messenger
 is open; a session that is done or failed stays tracked (its task and origin are kept for a later
@@ -165,6 +165,18 @@ def drain(state) -> list[dict]:
         if events:
             state.set(_INBOX_KEY, [])
         return events
+
+
+def discard(state, ids) -> None:
+    """Remove the open events with these ids; unknown ids are skipped (`claude_inbox`)."""
+    drop = set(ids)
+    if not drop:
+        return
+    with _lock:
+        events = list(state.get(_INBOX_KEY, None) or [])
+        kept = [ev for ev in events if ev.get("id") not in drop]
+        if len(kept) != len(events):
+            state.set(_INBOX_KEY, kept)
 
 
 # --- starting watchers and handing over messengers ---------------------------------------------
@@ -397,6 +409,7 @@ class Watcher:
         return ""
 
     async def _doubt(self, request, verdict, short_id: str, record: dict) -> None:
+        short_id = _one_line(short_id)  # session data: one line, also in the event's session field
         entry = record.get("entry", {}).get("name", "")
         tool_input = _judge._bounded_input(request.tool_input)
         shown = _one_line(json.dumps(tool_input, ensure_ascii=False, sort_keys=True), 300)
@@ -444,11 +457,18 @@ class Watcher:
         if delivery is not None and delivery.reply is not None:
             text = _marked("Reply from session %s; the sender's name and the reply follow." % where,
                            _quote("%s:\n%s" % (_one_line(delivery.reply.name), delivery.reply.body)))
+            if delivery.error:  # since k20 also set beside a reply (T14)
+                text += "\n" + _marked("The messenger also reported an error; its output follows.",
+                                       _quote(delivery.error))
             kind = "reply"
-        elif delivery is not None and delivery.error:
+        elif delivery is not None and not delivery.sent and delivery.error:
             text = _marked("Message to session %s failed, no reply (keine Antwort); the error output "
                            "follows." % where, _quote(delivery.error))
             kind = "error"
+        elif delivery is not None and delivery.error:
+            text = _marked("Message to session %s sent, no reply (keine Antwort); the messenger reported "
+                           "an error, its output follows." % where, _quote(delivery.error))
+            kind = "no_reply"
         else:
             text = _marked("Message to session %s sent, no reply (keine Antwort): the session is idle or "
                            "the deadline has passed." % where)

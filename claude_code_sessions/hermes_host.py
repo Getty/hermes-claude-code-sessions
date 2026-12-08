@@ -3,7 +3,8 @@
 Everything else in the plugin talks to Hermes through this class, so the Hermes interfaces it
 uses are in one file and checked against the pinned Hermes (docs/hermes-interfaces.md):
 `ctx.get_config`, `ctx.state`, `ctx.on_unload`, `ctx.inject_message`, `ctx.llm.complete` and
-`ctx.register_auxiliary_task`.
+`ctx.register_auxiliary_task`; beside `ctx`, `hermes_constants.get_hermes_home` and
+`set_hermes_home_override` and `gateway.session_context.bound_session_key`.
 
 Background work runs on the plugin's own asyncio loop: one daemon thread per process, started
 under a lock by the first `spawn`, shared by every HermesHost in the process (docs/architecture.md
@@ -13,10 +14,12 @@ loaded host to unload stops the loop and joins the thread. A `spawn` after that 
 thread (a reload builds a new HermesHost).
 
 Hermes binds a profile's home in a context variable (`set_hermes_home_override`) while `register`
-runs, and `ctx.state` resolves its file through it on every call. A HermesHost therefore keeps the
-context of its construction, and every coroutine it spawns runs in a copy of it; `to_thread`
-calls from there inherit it. Blocking calls run on daemon threads of the loop's own executor, so a
-process that ends without unloading the plugin does not wait for an ssh or model call.
+runs, and `ctx.state` resolves its file through it on every call. A HermesHost keeps only that home
+(`get_hermes_home()` at construction), not the rest of the construction's context: that also
+carries Hermes' plugin-load marker (`in_plugin_load_worker()`). Every coroutine it spawns runs in a
+fresh context with just the home bound; `to_thread` calls from there inherit it. Blocking calls
+run on daemon threads of the loop's own executor, so a process that ends without unloading the
+plugin does not wait for an ssh or model call.
 """
 from __future__ import annotations
 
@@ -26,6 +29,7 @@ import contextvars
 import logging
 import re
 import threading
+from pathlib import Path
 from typing import Any, Coroutine
 
 log = logging.getLogger(__name__)
@@ -36,6 +40,9 @@ log = logging.getLogger(__name__)
 JUDGE_TASK = "claude_code_sessions_judge"
 
 CONFIG_DEFAULTS = {"poll_s": 5, "sessions_s": 60}
+
+# The registry file of hosts and entries, in the profile's Hermes home (architecture 5.2).
+REGISTRY_FILE = "claude-code-sessions.yaml"
 
 # How long unloading waits for cancelled tasks to finish, and for the thread to end.
 STOP_WAIT_S = 5.0
@@ -140,8 +147,9 @@ class HermesHost:
         self._spawned_lock = threading.Lock()
         self._unloaded = False
         self._judge_task: str | None = None
-        # In `register` Hermes has bound the profile's home here; background work keeps it.
-        self._context = contextvars.copy_context()
+        # In `register` Hermes has bound the profile's home; background work keeps that, nothing else.
+        from hermes_constants import get_hermes_home
+        self._home = str(get_hermes_home())
         try:
             ctx.register_auxiliary_task(
                 JUDGE_TASK, display_name="Claude Code sessions: permission judge",
@@ -155,6 +163,24 @@ class HermesHost:
             _loaded += 1
 
     # --- configuration and state ---------------------------------------------------------------
+
+    @property
+    def registry_path(self) -> Path:
+        """The registry file of this profile: `<HERMES_HOME>/claude-code-sessions.yaml`."""
+        return Path(self._home) / REGISTRY_FILE
+
+    def current_session_key(self) -> str:
+        """The key of the conversation whose turn runs this call; "" when none is bound.
+
+        Hermes binds it per turn in a context variable, not as a handler argument
+        (docs/hermes-interfaces.md 3); call this in the tool handler, not on the plugin loop.
+        """
+        try:
+            from gateway.session_context import bound_session_key
+            return bound_session_key() or ""
+        except Exception:
+            log.warning("claude_code_sessions: the conversation's key could not be read", exc_info=True)
+            return ""
 
     @property
     def state(self) -> Any:
@@ -179,18 +205,25 @@ class HermesHost:
     # --- background work -----------------------------------------------------------------------
 
     def spawn(self, coro: Coroutine) -> concurrent.futures.Future:
-        """Run `coro` on the plugin's own loop thread, in a copy of this host's context.
+        """Run `coro` on the plugin's own loop thread, in a fresh context with this host's home.
 
         The future carries its result.
         """
         with _lock:
             loop = _running_loop()
-            # The task takes the context the scheduling runs in: a fresh copy of the construction's.
-            future = self._context.copy().run(asyncio.run_coroutine_threadsafe, coro, loop)
+            # The task takes the context the scheduling runs in.
+            future = self._work_context().run(asyncio.run_coroutine_threadsafe, coro, loop)
         with self._spawned_lock:
             self._spawned.add(future)
         future.add_done_callback(self._forget)
         return future
+
+    def _work_context(self) -> contextvars.Context:
+        """An empty context with only the profile home of the construction bound."""
+        from hermes_constants import set_hermes_home_override
+        context = contextvars.Context()
+        context.run(set_hermes_home_override, self._home)
+        return context
 
     def _forget(self, future: concurrent.futures.Future) -> None:
         with self._spawned_lock:

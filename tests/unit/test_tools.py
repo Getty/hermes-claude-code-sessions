@@ -1,0 +1,990 @@
+"""The tools claude_hosts, claude_sessions, claude_inbox (task 13, card k14; rulings T1-T6).
+
+No ssh, no Hermes, no Claude session, no sleeping. Everything that would reach a machine is
+monkeypatched on its module with a recording fake: `sessions.list_sessions/start/stop/remove`,
+`discovery.discover_commands/scan_projects/probe_messenger`, `permissions.install/answer`,
+`transcript.read_result`, `messenger.start_delivery`, and the watcher's
+`track/ensure/adopt/inbox/drain/discard`. As a guard, `remote.run`, `remote.spawn` and the `run`
+that discovery and permissions import are replaced by a trap: a test that reaches one fails at
+teardown. Pure functions stay real: `registry` (a real YAML file under tmp_path),
+`sessions.sessions_for/new_session_name`, `transcript.pick_target`, `discovery.find_project`
+(it calls the faked `scan_projects`), `judge.decisions/log_decision`.
+
+The HermesHost is a fake with `state` and `current_session_key()`; it has no `spawn`, so a tool
+that tried to start background work itself (instead of `watcher.ensure`) fails.
+
+Decisions of the test writer (not of the maintainer); the worker takes these names:
+- `tools.TOOLSET == "claude_code_sessions"`; `tools.SCHEMAS` maps each tool name to the schema
+  given to `ctx.register_tool` (`name`, `description`, `parameters` with `action` required and an
+  `enum` of exactly the actions of T3-T5).
+- `tools.Deps(hermes=..., registry_path=..., remote=...)`: `hermes` is the HermesHost,
+  `registry_path` the registry file, `remote` a callable `alias -> remote.Remote`.
+- Entry points `tools.claude_hosts(args, deps)`, `tools.claude_sessions(args, deps)`,
+  `tools.claude_inbox(args, deps)`, each returning JSON text of a dict with `status`. The thin
+  Hermes handler in `__init__.py` binds `deps` and passes Hermes' `args` through.
+- `HermesHost.current_session_key() -> str` (T2): the conversation's key, "" when unbound.
+- tools calls every module function through its module (`from . import discovery, judge,
+  messenger, permissions, registry, sessions, transcript, watcher`), as the watcher does.
+- New in the watcher for k14: `watcher.discard(state, ids)` removes the open events with these
+  ids (unknown ids ignored). `claude_inbox list` reads with `inbox` and discards what is not a
+  doubt; `answer` discards the doubt it answered. (`drain` would take the doubts too.)
+- Result keys: hosts list -> `hosts` (dicts with `alias`) and `entries` (dicts with `name`,
+  `path`); add -> `suggestions` (dicts with `path`); scan -> `suggestions`; accept_entries ->
+  `saved` (names) and `rejected` (dicts with `name`, `error`); sessions list -> `hosts` (one dict
+  per host with `host` and either `sessions` (dicts with `id`, `entry`) or `error`); start ->
+  `id`, `name`, `host`, `path`; send/result ambiguous -> `sessions` (dicts with `id`, `name`,
+  `state`); send replied -> `reply` (the reply's text); result -> `replies`; open -> `host`,
+  `path`, ambiguous -> `matches` (dicts with `host`, `path`); inbox list -> `events`;
+  permissions -> `decisions`; every error and rejection -> `error` (text).
+- `confirm` counts only as the boolean `true`.
+- `claude_inbox answer` takes `id` (event id or request id), `decision` (`allow`|`deny`) and an
+  optional `message`; an id that matches no open doubt is `not_found`.
+- T14 (task-13-rulings.md): a `replied` result whose delivery carries an error also has `note`;
+  checked as "the error's text is in `note`", so the worker may put words around it.
+"""
+from __future__ import annotations
+
+import importlib
+import inspect
+import json
+from concurrent.futures import Future
+from dataclasses import replace
+
+import pytest
+
+from claude_code_sessions import discovery, judge, messenger, permissions, registry, remote, sessions, transcript
+from claude_code_sessions.discovery import ProjectCandidate
+from claude_code_sessions.judge import Verdict
+from claude_code_sessions.messenger import Delivery, Reply
+from claude_code_sessions.permissions import HookError, NotPending, PermissionRequest
+from claude_code_sessions.registry import Entry
+from claude_code_sessions.remote import Remote, RemoteError
+from claude_code_sessions.sessions import SessionError, SessionInfo, StartError
+from claude_code_sessions.transcript import TranscriptError
+
+KEY = "agent:main:local:dm:4f1c"  # neutral session key of the calling conversation
+HOOK_SETTINGS = "/srv/state/hermes-claude-code-sessions/hook-settings.json"
+STARTED = "4d925968"
+TOOL_DEADLINE_S = 420  # Hermes' tool deadline at the pin (docs/hermes-interfaces.md section 6)
+
+REGISTRY = """\
+# hand-written comment stays
+hosts:
+  box1:
+    search_roots: ["~/dev"]
+    commands: [claude, claude_with_minimax]
+    default_command: claude
+    messenger_command: claude
+  box2:
+    search_roots: ["~/dev"]
+    commands: [claude]
+entries:
+  alpha:
+    host: box1
+    path: /srv/dev/alpha
+    description: Pflegt die Distribution Alpha
+  beta:
+    host: box1
+    path: /srv/dev/beta
+    description: Baut die Seite Beta
+    command: claude_with_minimax
+    permission_mode: acceptEdits
+    model: haiku
+  gamma:
+    host: box2
+    path: /srv/dev/gamma
+    description: Raeumt das Labor auf
+    permission_mode: bypassPermissions
+settings:
+  reply_wait_s: 7
+  messenger_timeout_s: 90
+"""
+
+UUID_A = "6f0c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f"
+UUID_B = "7a1b2c3d-4e5f-4a6b-9c7d-8e9f0a1b2c3d"
+UUID_X = "0b1c2d3e-4f50-4617-8829-3a4b5c6d7e8f"
+S_A = SessionInfo(id="3f9a1c20", session_id=UUID_A, cwd="/srv/dev/alpha", kind="background",
+                  name="hermes-alpha-1a2b", state="working", status="busy")
+S_B = SessionInfo(id="9d42e8a1", session_id=UUID_B, cwd="/srv/dev/alpha/", kind="background",
+                  name="hermes-alpha-3c4d", state="done")
+S_OUT = SessionInfo(id="c07be455", session_id=UUID_X, cwd="/srv/scratch", kind="interactive",
+                    name="scratch", state="blocked", status="idle", waiting_for="permission prompt")
+
+DOUBT = {"id": "ev-1", "kind": "doubt", "host": "box1", "session": S_A.id, "text": "Bash: rm -rf build",
+         "at": "2026-12-08T10:00:00+00:00", "request_id": "req-7", "tool_name": "Bash",
+         "tool_input": {"command": "rm -rf build"}}
+FINISHED = {"id": "ev-2", "kind": "finished", "host": "box1", "session": S_A.id, "text": "alpha ist fertig",
+            "at": "2026-12-08T10:01:00+00:00"}
+REPLIED = {"id": "ev-3", "kind": "reply", "host": "box1", "session": S_B.id, "text": "Tests sind gruen",
+           "at": "2026-12-08T10:02:00+00:00"}
+
+ACTIONS = {
+    "claude_hosts": {"list", "add", "scan", "accept_entries"},
+    "claude_sessions": {"list", "start", "send", "result", "stop", "remove", "open"},
+    "claude_inbox": {"list", "permissions", "answer"},
+}
+
+
+class Store:
+    def __init__(self):
+        self.d = {}
+
+    def get(self, key, default=None):
+        return self.d.get(key, default)
+
+    def set(self, key, value):
+        self.d[key] = value
+
+
+class FakeHermes:
+    """HermesHost as the tools use it. No spawn: background work goes through watcher.ensure."""
+
+    def __init__(self, key=KEY):
+        self.state = Store()
+        self.key = key
+
+    def current_session_key(self):
+        return self.key
+
+    def config(self):
+        return {"poll_s": 5, "sessions_s": 60}
+
+
+class FakeHandle:
+    def __init__(self, delivery):
+        self.delivery = delivery
+        self.waits = []
+        self.closed = False
+
+    def wait(self, seconds):
+        self.waits.append(seconds)
+        return self.delivery
+
+    def close(self):
+        self.closed = True
+        return self.delivery or Delivery(sent=False, reply=None, idle=False, error="closed")
+
+
+class Env:
+    def __init__(self, tools, path):
+        self.tools = tools
+        self.path = path
+        self.hermes = FakeHermes()
+        self.log = []            # (name, args, kwargs) in call order
+        self.ssh = []            # real ssh attempts (must stay empty)
+        self.raises = {}         # fake name -> exception it raises
+        self.sessions = {"box1": [], "box2": []}
+        self.commands = {"box1": ["claude", "claude_with_minimax"], "box2": ["claude"]}
+        self.projects = {}
+        self.replies = ["erste Antwort", "letzte Antwort"]
+        self.delivery = None     # what the messenger handle's wait() returns
+        self.handles = []
+        self.events = []         # the open events behind the faked watcher.inbox
+        self.deps = tools.Deps(hermes=self.hermes, registry_path=path, remote=lambda alias: Remote(host=alias))
+
+    def call(self, tool, **args):
+        out = getattr(self.tools, tool)(args, self.deps)
+        assert isinstance(out, str), "handler must return JSON text, got %r" % (out,)
+        payload = json.loads(out)
+        assert isinstance(payload, dict) and "status" in payload, payload
+        return payload
+
+    def record(self, name, args, kwargs):
+        self.log.append((name, args, kwargs))
+        exc = self.raises.get(name)
+        if exc is not None:
+            raise exc
+
+    def calls(self, name):
+        return [(a, k) for n, a, k in self.log if n == name]
+
+    def names(self):
+        return [n for n, _a, _k in self.log]
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    tools = importlib.import_module("claude_code_sessions.tools")  # missing module: the tests fail
+    watcher = importlib.import_module("claude_code_sessions.watcher")
+    path = tmp_path / "claude-code-sessions.yaml"
+    path.write_text(REGISTRY, encoding="utf-8")
+    e = Env(tools, path)
+
+    def trap(name):
+        def f(*args, **kwargs):
+            e.ssh.append(name)
+            raise RuntimeError("real ssh attempted through %s" % name)
+        return f
+
+    monkeypatch.setattr(remote, "run", trap("remote.run"))
+    monkeypatch.setattr(remote, "spawn", trap("remote.spawn"))
+    monkeypatch.setattr(discovery, "run", trap("discovery.run"))
+    monkeypatch.setattr(permissions, "run", trap("permissions.run"))
+
+    def list_sessions(remote):
+        e.record("sessions.list_sessions", (remote,), {})
+        found = e.sessions.get(remote.host, [])
+        if isinstance(found, Exception):
+            raise found
+        return list(found)
+
+    def start(remote, entry, prompt, *, command, permission_mode, name, hook_settings):
+        e.record("sessions.start", (remote, entry, prompt),
+                 dict(command=command, permission_mode=permission_mode, name=name, hook_settings=hook_settings))
+        return STARTED
+
+    def stop(remote, id):
+        e.record("sessions.stop", (remote, id), {})
+
+    def remove(remote, id):
+        e.record("sessions.remove", (remote, id), {})
+
+    def discover_commands(remote):
+        e.record("discovery.discover_commands", (remote,), {})
+        return list(e.commands.get(remote.host, []))
+
+    def scan_projects(remote, roots, max_depth=3):
+        e.record("discovery.scan_projects", (remote, roots), {})
+        return list(e.projects.get(remote.host, []))
+
+    def probe_messenger(remote, command):
+        e.record("discovery.probe_messenger", (remote, command), {})
+        return True
+
+    def install(remote):
+        e.record("permissions.install", (remote,), {})
+        return HOOK_SETTINGS
+
+    def answer(remote, id, behavior, message=""):
+        e.record("permissions.answer", (remote, id, behavior, message), {})
+
+    def read_result(remote, session, n=3):
+        e.record("transcript.read_result", (remote, session), {})
+        return list(e.replies)
+
+    def start_delivery(remote, target, message, *, command, timeout_s):
+        e.record("messenger.start_delivery", (remote, target, message), dict(command=command, timeout_s=timeout_s))
+        handle = FakeHandle(e.delivery)
+        e.handles.append(handle)
+        return handle
+
+    def track(state, host, session_id, *, entry, task, origin):
+        e.record("watcher.track", (state, host, session_id), dict(entry=entry, task=task, origin=origin))
+
+    def ensure(hermes, remote):
+        e.record("watcher.ensure", (hermes, remote), {})
+        done = Future()
+        done.set_result(None)
+        return done
+
+    def adopt(handle, *, host, target_session_id, origin):
+        e.record("watcher.adopt", (handle,), dict(host=host, target_session_id=target_session_id, origin=origin))
+
+    def inbox(state):
+        return [dict(ev) for ev in e.events]
+
+    def drain(state):
+        out = [dict(ev) for ev in e.events]
+        e.events.clear()
+        return out
+
+    def discard(state, ids):
+        ids = set(ids)
+        e.record("watcher.discard", (state, ids), {})
+        e.events[:] = [ev for ev in e.events if ev["id"] not in ids]
+
+    for module, name, fake in [
+        (sessions, "list_sessions", list_sessions), (sessions, "start", start), (sessions, "stop", stop),
+        (sessions, "remove", remove), (discovery, "discover_commands", discover_commands),
+        (discovery, "scan_projects", scan_projects), (discovery, "probe_messenger", probe_messenger),
+        (permissions, "install", install), (permissions, "answer", answer),
+        (transcript, "read_result", read_result), (messenger, "start_delivery", start_delivery),
+        (watcher, "track", track), (watcher, "ensure", ensure), (watcher, "adopt", adopt),
+        (watcher, "inbox", inbox), (watcher, "drain", drain),
+    ]:
+        monkeypatch.setattr(module, name, fake)
+    # discard is new in k14; its presence in the real module is checked by test_watcher_offers_discard
+    monkeypatch.setattr(watcher, "discard", discard, raising=False)
+    # T10: the per-process cache of the hosts' homes starts empty in every test
+    monkeypatch.setattr(tools, "_homes", {}, raising=False)
+
+    yield e
+    assert e.ssh == [], "a tool reached a machine past the fakes: %s" % e.ssh
+
+
+def file_unchanged(e):
+    return e.path.read_text(encoding="utf-8") == REGISTRY
+
+
+# --- schemas -------------------------------------------------------------------------------
+
+
+def test_schemas_name_toolset_and_actions():
+    tools = importlib.import_module("claude_code_sessions.tools")
+    assert tools.TOOLSET == "claude_code_sessions"
+    assert set(tools.SCHEMAS) == set(ACTIONS)
+    for name, schema in tools.SCHEMAS.items():
+        assert schema["name"] == name
+        assert isinstance(schema.get("description"), str) and schema["description"].strip()
+        params = schema["parameters"]
+        assert params["type"] == "object"
+        assert "action" in params["required"]
+        assert set(params["properties"]["action"]["enum"]) == ACTIONS[name], name
+
+
+def test_watcher_offers_discard():
+    watcher = importlib.import_module("claude_code_sessions.watcher")
+    assert callable(getattr(watcher, "discard", None)), "watcher.discard(state, ids) is missing"
+    assert list(inspect.signature(watcher.discard).parameters)[:2] == ["state", "ids"]
+
+
+# --- claude_hosts --------------------------------------------------------------------------
+
+
+def test_hosts_list_reads_file_without_ssh(env):
+    out = env.call("claude_hosts", action="list")
+    assert out["status"] == "ok"
+    assert {h["alias"] for h in out["hosts"]} == {"box1", "box2"}
+    entries = {en["name"]: en for en in out["entries"]}
+    assert set(entries) == {"alpha", "beta", "gamma"}
+    assert entries["alpha"]["path"] == "/srv/dev/alpha"
+    assert env.log == []
+
+
+def test_hosts_list_without_file_is_empty_and_creates_nothing(env, tmp_path):
+    env.deps = env.tools.Deps(hermes=env.hermes, registry_path=tmp_path / "none.yaml",
+                              remote=lambda alias: Remote(host=alias))
+    out = env.call("claude_hosts", action="list")
+    assert (out["status"], out["hosts"], out["entries"]) == ("ok", [], [])
+    assert not (tmp_path / "none.yaml").exists()
+
+
+@pytest.mark.parametrize("confirm", [None, False])
+def test_add_without_confirm_does_nothing(env, tmp_path, confirm):
+    path = tmp_path / "fresh.yaml"
+    env.deps = env.tools.Deps(hermes=env.hermes, registry_path=path, remote=lambda alias: Remote(host=alias))
+    args = {"action": "add", "host": "box3"}
+    if confirm is not None:
+        args["confirm"] = confirm
+    out = env.call("claude_hosts", **args)
+    assert out["status"] == "confirm_needed"
+    assert "box3" in json.dumps(out)
+    assert env.log == [], "add without confirm touched the machine: %s" % env.names()
+    assert not path.exists(), "add without confirm wrote the registry file"
+
+
+def test_add_with_confirm_saves_host_and_suggests(env):
+    env.commands["box3"] = ["claude", "claude_with_minimax"]
+    env.projects["box3"] = [ProjectCandidate(path="/srv/dev/delta", claude_md_head="# Delta\nEin Projekt")]
+    out = env.call("claude_hosts", action="add", host="box3", confirm=True)
+    assert out["status"] == "ok", out
+    saved = registry.load(env.path)
+    assert saved.hosts["box3"].commands == ["claude", "claude_with_minimax"]
+    assert "hand-written comment stays" in env.path.read_text(encoding="utf-8")
+    assert [s["path"] for s in out["suggestions"]] == ["/srv/dev/delta"]
+    assert set(saved.entries) == {"alpha", "beta", "gamma"}, "suggestions must not be saved"
+    for name in ("discovery.discover_commands", "permissions.install", "discovery.probe_messenger",
+                 "discovery.scan_projects"):
+        [(args, _kw)] = env.calls(name)
+        assert args[0].host == "box3", name
+    assert env.calls("discovery.probe_messenger")[0][0][1] == "claude"
+
+
+def test_add_without_claude_is_error(env):
+    env.commands["box3"] = []
+    out = env.call("claude_hosts", action="add", host="box3", confirm=True)
+    assert out["status"] == "error"
+    assert "Claude Code fehlt auf box3" in out["error"]
+    assert env.calls("permissions.install") == []
+    assert file_unchanged(env)
+
+
+def test_scan_known_host_suggests_without_saving(env):
+    env.projects["box2"] = [ProjectCandidate(path="/srv/dev/epsilon", claude_md_head="# Epsilon")]
+    out = env.call("claude_hosts", action="scan", host="box2")
+    assert out["status"] == "ok"
+    assert [s["path"] for s in out["suggestions"]] == ["/srv/dev/epsilon"]
+    [(args, _kw)] = env.calls("discovery.scan_projects")
+    assert (args[0].host, args[1]) == ("box2", ["~/dev"])
+    assert file_unchanged(env)
+
+
+def test_scan_unknown_host_is_not_found(env):
+    out = env.call("claude_hosts", action="scan", host="box9")
+    assert out["status"] == "not_found"
+    assert env.log == []
+
+
+NEW_ENTRIES = [
+    {"name": "delta", "host": "box1", "path": "/srv/dev/delta", "description": "Pflegt Delta"},
+    {"name": "omega", "host": "box2", "path": "/srv/dev/omega", "description": "Pflegt Omega",
+     "command": "claude_with_minimax"},  # box1 has it, box2 does not
+]
+
+
+@pytest.mark.parametrize("confirm", [None, False])
+def test_accept_entries_without_confirm_does_nothing(env, confirm):
+    args = {"action": "accept_entries", "entries": NEW_ENTRIES}
+    if confirm is not None:
+        args["confirm"] = confirm
+    out = env.call("claude_hosts", **args)
+    assert out["status"] == "confirm_needed"
+    assert "delta" in json.dumps(out) and "omega" in json.dumps(out)
+    assert file_unchanged(env)
+    assert env.log == []
+
+
+def test_accept_entries_rejects_command_outside_allowlist(env):
+    out = env.call("claude_hosts", action="accept_entries", entries=NEW_ENTRIES, confirm=True)
+    saved = registry.load(env.path)
+    assert "delta" in saved.entries and saved.entries["delta"].path == "/srv/dev/delta"
+    assert "omega" not in saved.entries
+    assert out["saved"] == ["delta"]
+    assert [r["name"] for r in out["rejected"]] == ["omega"]
+    assert out["rejected"][0]["error"]
+
+
+# --- claude_sessions: start ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("how", [
+    {"entry": "alpha", "command": "claude_with_other"},   # a valid starter name, but not on box1
+    {"entry": "gamma", "command": "claude_with_minimax", "confirm": True},  # on box1, not on box2
+    {"host": "box2", "path": "/srv/dev/zeta", "command": "claude_with_minimax"},
+    {"entry": "alpha", "command": "claude; rm -rf ~"},
+])
+def test_command_outside_allowlist_rejected(env, how):
+    out = env.call("claude_sessions", action="start", prompt="Mach die Tests gruen", **how)
+    assert out["status"] == "rejected", out
+    assert out["error"]
+    for name in ("permissions.install", "sessions.start", "watcher.track", "watcher.ensure"):
+        assert env.calls(name) == [], "%s called for a command outside the allow list" % name
+
+
+@pytest.mark.parametrize("how", [
+    {"entry": "alpha", "permission_mode": "bypassPermissions"},
+    {"entry": "gamma"},  # the entry itself is configured with bypassPermissions
+])
+def test_start_bypass_needs_confirm(env, how):
+    out = env.call("claude_sessions", action="start", prompt="Raeum auf", **how)
+    assert out["status"] == "confirm_needed", out
+    assert "bypassPermissions" in json.dumps(out)
+    assert env.log == [], "start in bypassPermissions without confirm did: %s" % env.names()
+
+    out = env.call("claude_sessions", action="start", prompt="Raeum auf", confirm=True, **how)
+    assert out["status"] == "ok", out
+    [(_args, kw)] = env.calls("sessions.start")
+    assert kw["permission_mode"] == "bypassPermissions"
+
+
+def test_start_tracks_and_ensures_with_origin(env):
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="Mach die Tests gruen")
+    assert out["status"] == "ok", out
+    [(args, kw)] = env.calls("sessions.start")
+    remote_, entry, prompt = args
+    assert remote_.host == "box1"
+    assert (entry.name, entry.path) == ("alpha", "/srv/dev/alpha")
+    assert prompt == "Mach die Tests gruen"
+    assert kw["command"] == "claude"
+    assert kw["permission_mode"] == "auto"
+    assert kw["hook_settings"] == HOOK_SETTINGS
+    assert kw["name"].startswith("hermes-alpha-")
+    assert (out["id"], out["name"], out["host"], out["path"]) == (STARTED, kw["name"], "box1", "/srv/dev/alpha")
+
+    [(targs, tkw)] = env.calls("watcher.track")
+    assert targs[0] is env.hermes.state
+    assert targs[1:] == ("box1", STARTED)
+    assert (tkw["entry"].name, tkw["task"], tkw["origin"]) == ("alpha", "Mach die Tests gruen", KEY)
+    [(eargs, _ekw)] = env.calls("watcher.ensure")
+    assert eargs[0] is env.hermes and eargs[1].host == "box1"
+    names = env.names()
+    assert names.index("permissions.install") < names.index("sessions.start") < names.index("watcher.track") \
+        < names.index("watcher.ensure"), names
+
+
+@pytest.mark.parametrize("how, command, mode", [
+    ({"entry": "alpha"}, "claude", "auto"),                                    # host default, default mode
+    ({"entry": "beta"}, "claude_with_minimax", "acceptEdits"),                 # from the entry
+    ({"entry": "beta", "command": "claude", "permission_mode": "plan"}, "claude", "plan"),  # parameters win
+])
+def test_start_command_and_mode_precedence(env, how, command, mode):
+    out = env.call("claude_sessions", action="start", prompt="los", **how)
+    assert out["status"] == "ok", out
+    [(_args, kw)] = env.calls("sessions.start")
+    assert (kw["command"], kw["permission_mode"]) == (command, mode)
+
+
+def test_start_host_path_uses_temporary_entry_not_saved(env):
+    out = env.call("claude_sessions", action="start", host="box2", path="/srv/dev/zeta", prompt="Schau dich um")
+    assert out["status"] == "ok", out
+    [(args, kw)] = env.calls("sessions.start")
+    assert args[0].host == "box2"
+    assert (args[1].host, args[1].path) == ("box2", "/srv/dev/zeta")
+    assert kw["command"] == "claude"
+    assert (out["host"], out["path"]) == ("box2", "/srv/dev/zeta")
+    assert env.calls("watcher.track")[0][0][1] == "box2"
+    assert file_unchanged(env), "a temporary entry was written to the registry"
+
+
+@pytest.mark.parametrize("how", [{"entry": "nope"}, {"host": "box9", "path": "/srv/dev/zeta"}])
+def test_start_unknown_entry_or_host_not_found(env, how):
+    out = env.call("claude_sessions", action="start", prompt="los", **how)
+    assert out["status"] == "not_found", out
+    assert env.log == []
+
+
+# --- claude_sessions: send -----------------------------------------------------------------
+
+
+def test_send_without_session_starts_nothing(env):
+    env.sessions["box1"] = [S_OUT]  # something runs on the host, but not in alpha's folder
+    out = env.call("claude_sessions", action="send", entry="alpha", message="Wie weit bist du?")
+    assert out["status"] == "no_session", out
+    assert env.names() == ["sessions.list_sessions"], "send without a session did more: %s" % env.names()
+
+
+def test_send_several_sessions_without_choice_is_ambiguous(env):
+    env.sessions["box1"] = [S_A, S_B, S_OUT]
+    out = env.call("claude_sessions", action="send", entry="alpha", message="Stand?")
+    assert out["status"] == "ambiguous", out
+    assert [(s["id"], s["name"], s["state"]) for s in out["sessions"]] == [
+        (S_A.id, S_A.name, S_A.state), (S_B.id, S_B.name, S_B.state)]
+    assert env.calls("messenger.start_delivery") == []
+
+
+def test_send_prefers_id_over_same_name(env):
+    """k9: pick_target returns the first session whose id, name or session_id matches; a session
+    named like another's id comes first here, and the id must win."""
+    named_like_b = replace(S_A, name=S_B.id)
+    env.sessions["box1"] = [named_like_b, S_B]
+    out = env.call("claude_sessions", action="send", entry="alpha", message="Stand?", session=S_B.id)
+    assert out["status"] in ("sent", "replied", "not_sent"), out
+    [(args, _kw)] = env.calls("messenger.start_delivery")
+    assert args[1] == S_B.name, "sent to %r, not to the session with id %s" % (args[1], S_B.id)
+
+
+@pytest.mark.parametrize("session, expect", [
+    ("", "ambiguous"),          # k9: an empty choice is no choice; never pick_target(wanted="")
+    ("00000000", "not_found"),
+    (S_B.name, S_B),
+    (UUID_B, S_B),
+])
+def test_send_session_choice(env, session, expect):
+    env.sessions["box1"] = [S_A, S_B]
+    out = env.call("claude_sessions", action="send", entry="alpha", message="Stand?", session=session)
+    if isinstance(expect, str):
+        assert out["status"] == expect, out
+        assert env.calls("messenger.start_delivery") == []
+    else:
+        [(args, _kw)] = env.calls("messenger.start_delivery")
+        assert args[1] == expect.name
+
+
+def test_send_reply_returns_replied(env):
+    env.sessions["box1"] = [S_A]
+    env.delivery = Delivery(sent=True, reply=Reply(name=S_A.name, body="Tests sind gruen", msg_id="m1"),
+                            idle=False, error=None)
+    out = env.call("claude_sessions", action="send", entry="alpha", message="Stand?")
+    assert out["status"] == "replied", out
+    assert out["reply"] == "Tests sind gruen"
+    [(args, kw)] = env.calls("messenger.start_delivery")
+    assert (args[0].host, args[1], args[2]) == ("box1", S_A.name, "Stand?")
+    assert kw == {"command": "claude", "timeout_s": 90}  # messenger_command, settings.messenger_timeout_s
+    assert env.handles[0].waits == [7]                    # settings.reply_wait_s
+    assert env.calls("watcher.adopt") == []
+
+
+def test_send_not_confirmed_returns_not_sent(env):
+    env.sessions["box1"] = [S_A]
+    env.delivery = Delivery(sent=False, reply=None, idle=False, error="SendMessage to hermes-alpha-1a2b failed")
+    out = env.call("claude_sessions", action="send", entry="alpha", message="Stand?")
+    assert out["status"] == "not_sent", out
+    assert "SendMessage" in out["error"]
+    assert env.calls("watcher.adopt") == []
+
+
+def test_send_reply_with_messenger_error_carries_note(env):
+    """T14: since k20 a delivery can carry an error beside a reply (the messenger's other
+    SendMessage calls); the replied result passes it on in `note`."""
+    env.sessions["box1"] = [S_A]
+    error = 'the messenger made other SendMessage calls, to: "other-session-9f3b"'
+    env.delivery = Delivery(sent=True, reply=Reply(name=S_A.name, body="Tests sind gruen", msg_id="m1"),
+                            idle=False, error=error)
+    out = env.call("claude_sessions", action="send", entry="alpha", message="Stand?")
+    assert out["status"] == "replied", out
+    assert out["reply"] == "Tests sind gruen"
+    assert error in out.get("note", ""), "the messenger's error is not passed on: %r" % (out,)
+
+
+def test_send_hands_open_messenger_to_adopt(env):
+    env.sessions["box1"] = [S_A]
+    env.delivery = None  # still open after the short wait
+    out = env.call("claude_sessions", action="send", entry="alpha", message="Stand?")
+    assert out["status"] == "sent", out
+    [handle] = env.handles
+    [(args, kw)] = env.calls("watcher.adopt")
+    assert args[0] is handle
+    assert kw == {"host": "box1", "target_session_id": S_A.id, "origin": KEY}
+    assert not handle.closed, "the adopted messenger was closed"
+    [(eargs, _)] = env.calls("watcher.ensure")
+    assert eargs[0] is env.hermes and eargs[1].host == "box1"
+    names = env.names()
+    assert names.index("watcher.adopt") < names.index("watcher.ensure"), names
+
+
+def test_send_reply_wait_stays_below_tool_deadline(env):
+    env.path.write_text(REGISTRY.replace("reply_wait_s: 7", "reply_wait_s: 1000"), encoding="utf-8")
+    env.sessions["box1"] = [S_A]
+    env.call("claude_sessions", action="send", entry="alpha", message="Stand?")
+    [waited] = env.handles[0].waits
+    assert 0 < waited < TOOL_DEADLINE_S
+
+
+# --- claude_sessions: list, result, stop, remove, open -------------------------------------
+
+
+def test_sessions_list_maps_entries_and_reports_unreachable_host(env):
+    env.sessions["box1"] = [S_A, S_OUT]
+    env.sessions["box2"] = RemoteError("box2", "unreachable", "no route")
+    out = env.call("claude_sessions", action="list")
+    assert out["status"] == "ok", out
+    rows = {row["host"]: row for row in out["hosts"]}
+    assert set(rows) == {"box1", "box2"}
+    found = {s["id"]: s for s in rows["box1"]["sessions"]}
+    assert found[S_A.id]["entry"] == "alpha"
+    assert found[S_OUT.id]["entry"] is None, "a session outside every entry must be shown, unassigned"
+    assert "box2" in rows["box2"]["error"]
+
+
+def test_sessions_list_for_one_host_asks_only_that_host(env):
+    env.sessions["box2"] = RemoteError("box2", "unreachable")
+    out = env.call("claude_sessions", action="list", host="box1")
+    assert out["status"] == "ok"
+    assert [a[0].host for a, _k in env.calls("sessions.list_sessions")] == ["box1"]
+
+
+def test_result_reads_last_replies(env):
+    env.sessions["box1"] = [S_A, S_B]
+    out = env.call("claude_sessions", action="result", entry="alpha", session=S_B.id)
+    assert out["status"] == "ok", out
+    assert out["replies"] == ["erste Antwort", "letzte Antwort"]
+    [(args, _kw)] = env.calls("transcript.read_result")
+    assert args[0].host == "box1" and args[1] == S_B
+
+
+def test_result_without_session_is_no_session(env):
+    out = env.call("claude_sessions", action="result", entry="alpha")
+    assert out["status"] == "no_session"
+    assert env.calls("transcript.read_result") == []
+
+
+def test_stop_needs_no_confirm(env):
+    out = env.call("claude_sessions", action="stop", host="box1", session=S_A.id)
+    assert out["status"] == "ok", out
+    [(args, _kw)] = env.calls("sessions.stop")
+    assert (args[0].host, args[1]) == ("box1", S_A.id)
+
+
+def test_remove_needs_confirm(env):
+    out = env.call("claude_sessions", action="remove", host="box1", session=S_A.id)
+    assert out["status"] == "confirm_needed", out
+    assert "Worktree" in json.dumps(out, ensure_ascii=False) or "worktree" in json.dumps(out)
+    assert env.calls("sessions.remove") == []
+
+    out = env.call("claude_sessions", action="remove", host="box1", session=S_A.id, confirm=True)
+    assert out["status"] == "ok", out
+    [(args, _kw)] = env.calls("sessions.remove")
+    assert (args[0].host, args[1]) == ("box1", S_A.id)
+
+
+@pytest.mark.parametrize("handle", ["name", "uuid"])
+@pytest.mark.parametrize("action", ["stop", "remove"])
+def test_stop_and_remove_resolve_name_or_uuid_to_short_id(env, action, handle):
+    """k14 finding 3: the machine gets the short id, never the name or UUID the caller gave."""
+    env.sessions["box1"] = [S_A, S_B]
+    wanted = {"name": S_A.name, "uuid": S_A.session_id}[handle]
+    out = env.call("claude_sessions", action=action, host="box1", session=wanted, confirm=True)
+    assert out["status"] == "ok", out
+    assert out["id"] == S_A.id
+    [(args, _kw)] = env.calls("sessions." + action)
+    assert (args[0].host, args[1]) == ("box1", S_A.id), "the machine was given %r, not the short id" % (args[1],)
+
+
+@pytest.mark.parametrize("action", ["stop", "remove"])
+def test_stop_and_remove_unknown_name_is_not_found_and_touches_nothing(env, action):
+    env.sessions["box1"] = [S_A]
+    out = env.call("claude_sessions", action=action, host="box1", session="no-such-session", confirm=True)
+    assert out["status"] == "not_found", out
+    assert env.calls("sessions.stop") == [] and env.calls("sessions.remove") == []
+
+
+# k14 finding 2: only the boolean True confirms; truthy look-alikes do not.
+NOT_TRUE = ["yes", 1, "true"]
+
+
+@pytest.mark.parametrize("confirm", NOT_TRUE)
+def test_add_with_truthy_confirm_does_nothing(env, tmp_path, confirm):
+    path = tmp_path / "fresh.yaml"
+    env.deps = env.tools.Deps(hermes=env.hermes, registry_path=path, remote=lambda alias: Remote(host=alias))
+    out = env.call("claude_hosts", action="add", host="box3", confirm=confirm)
+    assert out["status"] == "confirm_needed", out
+    assert env.log == [], "add with confirm=%r touched the machine: %s" % (confirm, env.names())
+    assert not path.exists(), "add with confirm=%r wrote the registry file" % (confirm,)
+
+
+@pytest.mark.parametrize("confirm", NOT_TRUE)
+def test_accept_entries_with_truthy_confirm_does_nothing(env, confirm):
+    out = env.call("claude_hosts", action="accept_entries", entries=NEW_ENTRIES, confirm=confirm)
+    assert out["status"] == "confirm_needed", out
+    assert file_unchanged(env), "accept_entries with confirm=%r wrote the registry" % (confirm,)
+    assert env.log == []
+
+
+@pytest.mark.parametrize("confirm", NOT_TRUE)
+def test_start_bypass_with_truthy_confirm_does_not_start(env, confirm):
+    out = env.call("claude_sessions", action="start", prompt="Raeum auf", entry="gamma", confirm=confirm)
+    assert out["status"] == "confirm_needed", out
+    assert env.log == [], "start in bypassPermissions with confirm=%r did: %s" % (confirm, env.names())
+
+
+@pytest.mark.parametrize("confirm", NOT_TRUE)
+def test_remove_with_truthy_confirm_removes_nothing(env, confirm):
+    env.sessions["box1"] = [S_A]
+    out = env.call("claude_sessions", action="remove", host="box1", session=S_A.id, confirm=confirm)
+    assert out["status"] == "confirm_needed", out
+    assert env.calls("sessions.remove") == [], "remove with confirm=%r removed the session" % (confirm,)
+
+
+def test_open_ambiguous_asks(env):
+    env.projects["box1"] = [ProjectCandidate(path="/srv/dev/alpha", claude_md_head="# Alpha")]
+    env.projects["box2"] = [ProjectCandidate(path="/srv/other/alpha", claude_md_head="# Alpha"),
+                            ProjectCandidate(path="/srv/dev/beta", claude_md_head="# Beta")]
+    out = env.call("claude_sessions", action="open", project="alpha")
+    assert out["status"] == "ambiguous", out
+    assert sorted((m["host"], m["path"]) for m in out["matches"]) == [
+        ("box1", "/srv/dev/alpha"), ("box2", "/srv/other/alpha")]
+    for name in ("permissions.install", "sessions.start", "messenger.start_delivery"):
+        assert env.calls(name) == []
+
+
+def test_open_single_match_and_none(env):
+    env.projects["box2"] = [ProjectCandidate(path="/srv/dev/beta", claude_md_head="# Beta")]
+    out = env.call("claude_sessions", action="open", project="beta")
+    assert (out["status"], out["host"], out["path"]) == ("ok", "box2", "/srv/dev/beta")
+    assert env.call("claude_sessions", action="open", project="zeta")["status"] == "not_found"
+    assert env.calls("sessions.start") == []
+
+
+# --- claude_inbox --------------------------------------------------------------------------
+
+
+def test_inbox_list_keeps_doubts(env):
+    env.events[:] = [dict(DOUBT), dict(FINISHED), dict(REPLIED)]
+    out = env.call("claude_inbox", action="list")
+    assert out["status"] == "ok"
+    assert [ev["id"] for ev in out["events"]] == ["ev-1", "ev-2", "ev-3"]
+    again = env.call("claude_inbox", action="list")
+    assert [ev["id"] for ev in again["events"]] == ["ev-1"], "doubts stay until answered; the rest is read once"
+
+
+@pytest.mark.parametrize("id", ["ev-1", "req-7"])
+@pytest.mark.parametrize("decision", ["allow", "deny"])
+def test_inbox_answer_answers_logs_and_clears(env, id, decision):
+    env.events[:] = [dict(DOUBT), dict(FINISHED)]
+    out = env.call("claude_inbox", action="answer", id=id, decision=decision, message="nicht im Build-Ordner")
+    assert out["status"] == "ok", out
+    [(args, _kw)] = env.calls("permissions.answer")
+    assert (args[0].host, args[1], args[2]) == ("box1", "req-7", decision)
+    [logged] = judge.decisions(env.hermes.state)
+    assert (logged["by"], logged["decision"], logged["tool_name"]) == ("maintainer", decision, "Bash")
+    assert [ev["id"] for ev in env.events] == ["ev-2"], "the answered doubt must leave, the rest stays"
+
+
+def test_inbox_answer_not_pending_clears_doubt(env):
+    env.events[:] = [dict(DOUBT)]
+    env.raises["permissions.answer"] = NotPending("box1", "req-7")
+    out = env.call("claude_inbox", action="answer", id="ev-1", decision="allow")
+    assert out["status"] == "not_pending", out
+    assert env.events == []
+
+
+def test_inbox_answer_unknown_id_or_bad_decision_answers_nothing(env):
+    env.events[:] = [dict(DOUBT), dict(FINISHED)]
+    assert env.call("claude_inbox", action="answer", id="ev-9", decision="allow")["status"] == "not_found"
+    assert env.call("claude_inbox", action="answer", id="ev-2", decision="allow")["status"] == "not_found"
+    assert env.call("claude_inbox", action="answer", id="ev-1", decision="vielleicht")["status"] == "rejected"
+    assert env.calls("permissions.answer") == []
+    assert [ev["id"] for ev in env.events] == ["ev-1", "ev-2"]
+
+
+def test_inbox_permissions_returns_protocol(env):
+    req = PermissionRequest(id="req-1", session_id=UUID_A, cwd="/srv/dev/alpha", tool_name="Bash",
+                            tool_input={"command": "make test"}, suggestions=[])
+    judge.log_decision(env.hermes.state, req, Verdict("allow", "passt"), by="hermes")
+    judge.log_decision(env.hermes.state, req, Verdict("deny", "nein"), by="maintainer")
+    out = env.call("claude_inbox", action="permissions")
+    assert out["status"] == "ok"
+    assert out["decisions"] == judge.decisions(env.hermes.state)
+    assert [d["decision"] for d in out["decisions"]] == ["allow", "deny"]
+
+
+# --- cross-cutting -------------------------------------------------------------------------
+
+
+def test_list_actions_start_nothing(env):
+    env.sessions["box1"] = [S_A]
+    env.events[:] = [dict(FINISHED)]
+    env.call("claude_hosts", action="list")
+    env.call("claude_sessions", action="list")
+    env.call("claude_inbox", action="list")
+    for name in ("watcher.ensure", "watcher.track", "watcher.adopt", "permissions.install", "sessions.start"):
+        assert env.calls(name) == [], name
+
+
+BROKEN = "hosts:\n  box1: [unclosed\n"
+
+
+@pytest.mark.parametrize("tool, args, setup, marker", [
+    ("claude_sessions", {"action": "send", "entry": "alpha", "message": "x"},
+     lambda e: e.sessions.__setitem__("box1", RemoteError("box1", "unreachable")), "box1"),
+    ("claude_sessions", {"action": "send", "entry": "alpha", "message": "x"},
+     lambda e: e.sessions.__setitem__("box1", SessionError("claude agents --json failed on box1")), "box1"),
+    ("claude_sessions", {"action": "start", "entry": "alpha", "prompt": "x"},
+     lambda e: e.raises.__setitem__("sessions.start", StartError("untrusted", "Workspace not trusted")),
+     "Workspace not trusted"),
+    ("claude_sessions", {"action": "start", "entry": "alpha", "prompt": "x"},
+     lambda e: e.raises.__setitem__("permissions.install", HookError("writing hook on box1 failed")), "hook"),
+    ("claude_sessions", {"action": "start", "host": "box1", "path": "relative/dir", "prompt": "x"}, None, "relative/dir"),
+    ("claude_sessions", {"action": "start", "entry": "alpha", "prompt": "x", "permission_mode": "yolo"},
+     None, "yolo"),
+    ("claude_sessions", {"action": "start", "entry": "alpha"}, None, "prompt"),
+    ("claude_sessions", {"action": "result", "entry": "alpha"},
+     lambda e: (e.sessions.__setitem__("box1", [S_A]),
+                e.raises.__setitem__("transcript.read_result", TranscriptError("cannot read transcript"))),
+     "transcript"),
+    ("claude_sessions", {"action": "stop", "host": "box1", "session": S_A.id},
+     lambda e: e.raises.__setitem__("sessions.stop", SessionError("claude stop failed on box1")), "stop"),
+    ("claude_sessions", {"action": "open", "project": "a/b"}, None, "a/b"),
+    ("claude_hosts", {"action": "list"}, lambda e: e.path.write_text(BROKEN, encoding="utf-8"), "line"),
+    ("claude_hosts", {"action": "accept_entries", "entries": NEW_ENTRIES, "confirm": True},
+     lambda e: e.path.write_text(BROKEN, encoding="utf-8"), "line"),
+    ("claude_hosts", {"action": "add", "host": "box3", "confirm": True},
+     lambda e: e.raises.__setitem__("discovery.discover_commands", RemoteError("box3", "auth")), "box3"),
+    ("claude_inbox", {"action": "answer", "id": "ev-1", "decision": "allow"},
+     lambda e: (e.events.append(dict(DOUBT)),
+                e.raises.__setitem__("permissions.answer", RemoteError("box1", "timeout"))), "box1"),
+    ("claude_sessions", {"action": "fly"}, None, "fly"),
+    ("claude_inbox", {}, None, "action"),
+])
+def test_handlers_never_raise(env, tool, args, setup, marker):
+    if setup is not None:
+        setup(env)
+    before = env.path.read_text(encoding="utf-8")
+    out = env.call(tool, **args)  # an exception here fails the test
+    assert out["status"] in ("error", "rejected"), out
+    assert isinstance(out.get("error"), str) and marker.lower() in out["error"].lower(), out
+    assert env.path.read_text(encoding="utf-8") == before, "a failing call changed the registry file"
+    assert env.calls("watcher.track") == [] and env.calls("watcher.adopt") == []
+
+
+# --- T10: entries with a ~/ path -------------------------------------------------------------
+#
+# Decisions of the test writer: the home of a host comes from `sessions.remote_home(remote) -> str`
+# (one remote call through the ssh layer, `remote.run` with an argv list; the absolute path, a
+# trailing newline stripped; `SessionError` for a failed call or an output that is not an absolute
+# path). The tools ask it only for a host with an entry whose path starts with `~`, at most once per
+# host and process, and keep it in `tools._homes` (dict: host alias -> home), which the tests reset.
+# `sessions.sessions_for(entry, listed, home)` gets it.
+
+HOME = "/home/u"
+TILDE_REGISTRY = REGISTRY.replace(
+    "settings:\n", "  tilde:\n    host: box1\n    path: ~/dev/tilde\n    description: Liegt im Home\nsettings:\n")
+S_T = SessionInfo(id="5be0d7f3", session_id="1c2d3e4f-5a6b-4c7d-8e9f-a0b1c2d3e4f5", cwd=HOME + "/dev/tilde",
+                  kind="background", name="hermes-tilde-5e6f", state="working", status="busy")
+
+
+@pytest.fixture
+def tilde(env, monkeypatch):
+    env.path.write_text(TILDE_REGISTRY, encoding="utf-8")
+    env.homes = {"box1": HOME, "box2": "/home/v"}
+
+    def remote_home(remote):
+        env.record("sessions.remote_home", (remote,), {})
+        return env.homes[remote.host]
+
+    # raising=False: until sessions.remote_home exists the tools cannot call it, and the
+    # behaviour tests below fail on what they find; test_remote_home_* checks the real one
+    monkeypatch.setattr(sessions, "remote_home", remote_home, raising=False)
+    env.sessions["box1"] = [S_T, S_OUT]
+    return env
+
+
+def test_send_to_tilde_entry_finds_session_by_home(tilde):
+    out = tilde.call("claude_sessions", action="send", entry="tilde", message="Stand?")
+    assert out["status"] != "no_session", "the ~/ entry found no session although %s runs in %s" % (S_T.id, S_T.cwd)
+    [(args, _kw)] = tilde.calls("messenger.start_delivery")
+    assert args[1] == S_T.name
+    [(hargs, _)] = tilde.calls("sessions.remote_home")
+    assert hargs[0].host == "box1"
+
+
+def test_result_to_tilde_entry_reads_that_session(tilde):
+    out = tilde.call("claude_sessions", action="result", entry="tilde")
+    assert out["status"] == "ok", out
+    [(args, _kw)] = tilde.calls("transcript.read_result")
+    assert args[1] == S_T
+
+
+@pytest.mark.parametrize("args", [{}, {"host": "box1"}, {"entry": "tilde"}])
+def test_sessions_list_maps_tilde_entry(tilde, args):
+    out = tilde.call("claude_sessions", action="list", **args)
+    [row] = [r for r in out["hosts"] if r["host"] == "box1"]
+    found = {s["id"]: s for s in row["sessions"]}
+    assert found[S_T.id]["entry"] == "tilde", row
+
+
+def test_home_asked_once_per_host(tilde):
+    tilde.call("claude_sessions", action="send", entry="tilde", message="Stand?")
+    tilde.call("claude_sessions", action="result", entry="tilde")
+    tilde.call("claude_sessions", action="list")
+    tilde.call("claude_sessions", action="send", entry="tilde", message="Und jetzt?")
+    asked = [a[0].host for a, _k in tilde.calls("sessions.remote_home")]
+    assert asked == ["box1"], "home asked %d times for %s" % (len(asked), asked)
+
+
+def test_home_not_asked_for_absolute_entries(tilde):
+    tilde.sessions["box1"] = [S_A]
+    tilde.call("claude_sessions", action="send", entry="alpha", message="Stand?")
+    assert tilde.calls("sessions.remote_home") == []
+
+
+def test_home_lookup_failure_is_error_and_not_cached(tilde):
+    tilde.raises["sessions.remote_home"] = RemoteError("box1", "unreachable")
+    out = tilde.call("claude_sessions", action="send", entry="tilde", message="Stand?")
+    assert out["status"] == "error" and "box1" in out["error"], out
+    del tilde.raises["sessions.remote_home"]
+    out = tilde.call("claude_sessions", action="send", entry="tilde", message="Stand?")
+    assert out["status"] != "no_session" and out["status"] != "error", out
+    assert len(tilde.calls("sessions.remote_home")) == 2
+
+
+def test_remote_home_reads_home_from_machine(monkeypatch):
+    assert callable(getattr(sessions, "remote_home", None)), "sessions.remote_home(remote) is missing"
+    seen = []
+
+    def run(remote_, argv, **kw):
+        seen.append((remote_, argv))
+        return remote.Completed(0, HOME + "\n", "")
+
+    monkeypatch.setattr(remote, "run", run)
+    assert sessions.remote_home(Remote(host="box1")) == HOME
+    [(r, argv)] = seen
+    assert r.host == "box1" and isinstance(argv, list) and argv
+
+
+@pytest.mark.parametrize("done", [(1, "", "boom"), (0, "\n", ""), (0, "relative\n", "")])
+def test_remote_home_rejects_failure_and_non_absolute(monkeypatch, done):
+    assert callable(getattr(sessions, "remote_home", None)), "sessions.remote_home(remote) is missing"
+    monkeypatch.setattr(remote, "run", lambda remote_, argv, **kw: remote.Completed(*done))
+    with pytest.raises(SessionError):
+        sessions.remote_home(Remote(host="box1"))

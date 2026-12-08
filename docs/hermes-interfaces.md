@@ -193,9 +193,19 @@ Nichts davon wurde unter Windows ausgeführt.
   `contextvars.copy_context().run` startet (`plugins_loader.py:140-142`). `get_hermes_home()` liest diese
   Bindung zuerst (`hermes_constants.py:208-215`), `ctx.state` legt `state.json` darunter ab
   (`hermes_cli/plugins_state.py:140-143`). Der eigene Schleifen-Thread erbt den Kontext nicht: `HermesHost`
-  kopiert ihn beim Bau (`contextvars.copy_context()`) und plant jede Coroutine darin ein
+  hält beim Bau nur das Home (`str(get_hermes_home())`) und plant jede Coroutine in einem frischen
+  `contextvars.Context()` ein, in dem nur `set_hermes_home_override(home)` gesetzt ist
   (`run_coroutine_threadsafe` übernimmt den Kontext des Aufrufers, `asyncio.to_thread` kopiert ihn weiter).
   Ausgeführt am Pin (`tests/contract/test_hermes_host.py`, Profil-Zustand).
+- **k14, kein Lade-Kontext in der Hintergrundarbeit (T12):** Der Lade-Thread setzt außer dem Home auch
+  `_IN_PLUGIN_LOAD` (`hermes_cli/plugins_loader.py:53-55`, gesetzt `:131-138`); `in_plugin_load_worker()`
+  (`:62-64`) ist dort wahr. Eine Kopie des ganzen Bau-Kontexts trüge das in jede Hintergrundarbeit. Deshalb
+  der frische Kontext oben. `set_hermes_home_override(path)` (`hermes_constants.py:30-47`) ruft ohne
+  gebundenen Scope nur `hermes_scope.push_state(home=…)` (`hermes_scope.py:284-291`); in einem frischen
+  Kontext ist kein Scope gebunden (`current_scope()` → `None`, `hermes_scope.py:232-239`), also ändert der
+  Aufruf nur das Home. Ausgeführt am Pin: `tests/contract/test_hermes_host.py` (Bau in Hermes'
+  `run_with_load_deadline`, Schleife und `to_thread` melden `in_plugin_load_worker()` falsch, Pfade im
+  Profil des Baus). Unter einem gebundenen Hermes-Scope (Desktop gehostet) nicht ausgeführt.
 - **k13, Prozessende trotz blockierendem Aufruf (G1):** Die Arbeiter des Standard-`ThreadPoolExecutor`
   werden beim Beenden des Interpreters gejoint; ein hängender `asyncio.to_thread`-Aufruf hielte den
   Prozess offen. Hermes hat dafür `DaemonThreadPoolExecutor` (`agent/daemon_pool.py:1-9`, `:23`), der aber
@@ -203,6 +213,25 @@ Nichts davon wurde unter Windows ausgeführt.
   Standard-Executor seiner Schleife eine eigene Unterklasse, die je Aufruf einen Daemon-Thread startet
   (`set_default_executor` verlangt einen `ThreadPoolExecutor`). Ausgeführt unter Python 3.14 der
   Pin-venv (`tests/unit/test_hermes_host_unit.py`, Prozessende unter 4 s).
+
+## 8a. Werkzeuge (k14)
+
+`claude_code_sessions/__init__.py` registriert `claude_hosts`, `claude_sessions`, `claude_inbox` mit
+`ctx.register_tool(name, "claude_code_sessions", schema, handler, is_async=False, description=…)` (§1).
+"gelesen" und "ausgeführt" wie oben; "Contract" heißt `tests/contract/test_tools_contract.py`.
+
+| Schnittstelle | Beleg | Befund | Wie |
+|---|---|---|---|
+| Rückgabe eines Handlers | `tools/registry.py:997-1012` (`_normalize_handler_result`) | Nur `str` (oder die Multimodal-Hülle `{"_multimodal": True, "content": [...]}`) geht durch; alles andere wird zu `tool_error("Tool handler returned unsupported result type: …")`. Die Werkzeuge geben JSON-Text zurück. | gelesen; ausgeführt (Contract: `list` kommt als `str` mit gültigem JSON an) |
+| Ausnahme im Handler | `tools/registry.py:1037-1047` | wird gefangen, geloggt und als `{"error": "Tool execution failed: …"}` zurückgegeben; die Werkzeuge werfen trotzdem nie, sie melden `status: error` | gelesen |
+| Pflicht- und fremde Argumente | `tools/arg_validation.py:26-35` (`_closed_parameters`: nur eingebaute Werkzeuge), `:67-98` (`_closed_schema_refusal`: nur mit `additionalProperties: false`), `:100-122`; Aufruf `tools/registry.py:1024-1026` | Für ein Plugin-Schema ohne `additionalProperties: false` prüft Hermes beim direkten Aufruf **weder `required` noch fremde Namen**; der Handler meldet eine fehlende `action` selbst. | gelesen; ausgeführt (Contract) nur der Gutfall |
+| Typ-Reparatur | `tools/calls.py:312` → `tools/arg_coercion.py:21-87`, `:228-237` | schema-geführt: `"true"`/`"false"` → bool bei `type: boolean`, Zahlen-Text → int, JSON-Text → Liste/Objekt. `confirm` (als `boolean` deklariert) kommt auch als `"true"` als `True` an. | gelesen, nicht ausgeführt |
+| Kontext-kwargs | `tools/calls.py:242-255`, `tools/registry.py:1173-1183` | Der Handler `handle(args, **_context)` nimmt alles an und reicht nur `args` weiter (§1) | gelesen |
+| Home während `register` | `hermes_cli/plugins_loader.py:190-197` (`_plugin_home_scope`), `:603-606`; ein Manager pro Home `hermes_cli/plugins.py:814-822`, `:911-930`; `get_hermes_home` `hermes_constants.py:208-215` | `register(ctx)` läuft mit dem Home des Plugin-Managers gebunden. `HermesHost` liest es beim Bau; die Verzeichnisdatei ist `<home>/claude-code-sessions.yaml` (`HermesHost.registry_path`). | gelesen; ausgeführt (Contract: Datei in `HERMES_HOME` gefunden) |
+| Schlüssel der Unterhaltung | `gateway/session_context.py:145-149` (`bound_session_key`), `:135` (`scoped_session_key`); Handler-Worker mit `propagate_context_to_thread` `agent/tool_executor.py:59`, `:976` | `HermesHost.current_session_key()` liest `bound_session_key()` im Handler, `""` ungebunden; Import im Aufruf | ausgeführt (Contract: ungebunden `""`, unter `scoped_session_key(KEY)` der Schlüssel) |
+| Tool Search | `hermes_cli/config_defaults.py:1941` (`tools.tool_search.enabled: "auto"`), `tools/schemas.py:362-376`, `tools/deferral.py:453-467` | „auto" = „on": sobald ein aufschiebbares Werkzeug existiert, stehen Plugin- und MCP-Werkzeuge im Modell-Array nur hinter `tool_search`/`tool_describe`/`tool_call`. Plugin-Werkzeuge sind aufschiebbar. | gelesen; ausgeführt vom Test-Writer (Probe `definitions_served`) |
+| `tool_call` prüft Argumente | `tools/deferral.py:136-207`, Aufruf `tools/calls.py:162` | Bei aufgeschobenen Werkzeugen prüft Hermes `required` und das ganze Schema per jsonschema (nach der Typ-Reparatur); ein Verstoß ruft den Handler nicht auf. Das Schema muss also stimmen (`enum` für `permission_mode`, `decision`; `entries.items.required`). | gelesen |
+| Werkzeug-Deadline | `agent/tool_executor.py:148`, `:868-875` | 420 s; sequentiell `timeouts.tools.sequential_call` mit Rückfall auf 420 (§6). `send` wartet höchstens 300 s. | gelesen |
 
 ## 9. Gate
 

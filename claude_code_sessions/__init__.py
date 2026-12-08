@@ -13,6 +13,32 @@ log = logging.getLogger(__name__)
 
 def register(ctx) -> None:
     _register_skill(ctx)
+    _register_tools(ctx)
+
+
+def _register_tools(ctx) -> None:
+    """The tools claude_hosts, claude_sessions, claude_inbox in the toolset claude_code_sessions.
+
+    The HermesHost takes the profile's home while ``register`` runs with it bound
+    (docs/hermes-interfaces.md 1); the registry file lives there. The handlers are synchronous and
+    return JSON text.
+    """
+    from . import tools
+    from .hermes_host import HermesHost
+    from .remote import Remote
+
+    hermes = HermesHost(ctx)
+    deps = tools.Deps(hermes=hermes, registry_path=hermes.registry_path, remote=lambda alias: Remote(host=alias))
+    for name, schema in tools.SCHEMAS.items():
+        ctx.register_tool(name, tools.TOOLSET, schema, _handler(getattr(tools, name), deps),
+                          is_async=False, description=schema["description"])
+
+
+def _handler(entry, deps):
+    def handle(args, **_context):
+        return entry(args, deps)
+
+    return handle
 
 
 def _register_skill(ctx) -> None:
