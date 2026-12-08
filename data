@@ -1,0 +1,31 @@
+---
+claimed_at: 2026-12-08T05:55:14Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-08T05:55:08Z
+created: 2026-12-08T05:16:40Z
+depends_on:
+- 5
+id: 7
+priority: medium
+started: 2026-12-08T05:55:08Z
+status: done
+title: 'Rechner erkennen: Befehle und Projekte finden'
+updated: 2026-12-08T05:55:14Z
+---
+
+Aufgabe 6 des Hub-Auftrags. claude_code_sessions/discovery.py, tests/unit/test_discovery.py. compgen/ack-doctor, scan_projects, find_project, probe_messenger. Prüfung: make test.
+
+Schritt 1 (hccs-test-writer): rote Tests tests/unit/test_discovery.py.
+
+Schritt 1 fertig (hccs-test-writer): tests/unit/test_discovery.py, 14 Tests rot (ImportError). Schritt 2 (hccs-worker): discovery.py.
+
+2026-12-08 05:48 Schritt 2 fertig: discovery.py, test_discovery + contract 15 gruen, make test 96 gruen. Bericht task-6-report.md
+
+2026-12-08 05:48 discovery.py fertig; pytest test_discovery+contract 15 passed, make test 96 passed; nicht unter Windows ausgefuehrt
+
+Review bestanden mit Empfehlungen. Fix-Runde 1: Tests für find_project-ValueError, probe_messenger ohne ssh bei unpassendem Befehl, RemoteError-Weitergabe bei unerreichbarem Rechner (festgehaltene Entscheidung), COMMAND_RE per fullmatch. Erlaubnisliste für probe_messenger prüft die Werkzeugschicht (k14).
+
+2026-12-08 05:52 Fix-Runde 1: COMMAND_RE.fullmatch statt match; test_discovery+contract 30 passed
+
+Committed as 8275005 (Discover Claude commands and project folders on a machine); pytest test_discovery + contract 30 passed; not exercised on Windows
