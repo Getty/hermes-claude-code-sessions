@@ -1,0 +1,33 @@
+---
+claimed_at: 2026-12-08T21:11:23Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-08T21:11:18Z
+created: 2026-12-08T20:56:34Z
+id: 74
+priority: high
+started: 2026-12-08T20:56:42Z
+status: done
+tags:
+- k69-followup
+- watcher
+- tools
+title: Wake headers and user_words wording agree with the k69 rules at every length
+updated: 2026-12-08T21:11:23Z
+---
+
+Follow-ups from the k69 review round 3 (none blocked a19ba46).
+1. The asks wake header with long host/entry names and an unread question is exactly 600 chars (the cap, rule W2); no test covers that case, so one more character in the fixed text would pass unnoticed.
+2. The stuck-on-MCP-dialog header (watcher.py ~341-345, older than k69) lets the folder path run to 300 chars; with ordinary names it goes over 600 once the path is longer than ~200 chars (702 at 300). Tests use a short path only.
+3. tools.py: the user_words schema description (~733-735, "their task is enough") and the rejection text (~138, German "bei interpreted genügt sein Auftrag") predate k69; skill and wake text now say: the instruction Hermes relies on, normally the whole original task, verbatim, not just the last turn. In the live run Hermes quoted only part of the task. Align both (English like the other tool texts, if they are English).
+Check: make test.
+
+Current step: 1 failing tests (hccs-test-writer).
+
+Step 1 done (hccs-test-writer): 6 failed / 1037 passed: MCP-dialog header with a 327-char folder path (676/702/833 chars; must keep the last path component), schema and missing-user_words rejection still "their task is enough"/"genügt". Unread-question asks header at the cap is a passing guard; a one-character mutation is caught by the long case. Rejection texts are German, schema English. Current step: 2 fix (hccs-worker).
+
+Step 2 done (hccs-worker): _one_line(tail=True) cuts from the front; MCP-dialog header shows the last 60 chars of the folder (593 long names+long path, 441 ordinary); _BASIS and the German rejection text now say: the instruction relied on, normally the whole original task, verbatim, not just the last turn. make test 1043 passed. Current step: 3 review (hccs-reviewer).
+
+Step 3 review (hccs-reviewer): pass, make test 1043 passed; mutations (tail=False, limit 68, one extra char in the asks text) caught. Nits left as they are: _one_line(limit=0, tail=True) would not cut (no caller passes 0); basis/user_words descriptions use "you" and "Hermes" side by side. Current step: 4 commit (hccs-release-manager).
+
+Step 4 done (hccs-release-manager): committed as 5a66909; make test 1043 passed; not pushed.
