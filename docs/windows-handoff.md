@@ -52,8 +52,9 @@ Das Plugin ruft Befehle über `bash -lc` auf; ein nacktes `ssh <linux> claude` d
 ## 2 Plugin installieren
 
 `<sha>`: die volle Commit-SHA (40 Zeichen) von `main` auf GitHub, mindestens
-`19082a7a1040d84cc6a98ecce0c013962a46eaba` (ältere schicken unter Windows das Hook-Skript mit
-CRLF auf den Linux-Rechner, k65).
+`eefca00e85eec1a56fdbca8a427b3bfe4e4230c2` (älteren fehlt je nach Stand: stdin ohne CRLF zum
+Linux-Rechner (k65), ssh ohne Konsolenfenster (`CREATE_NO_WINDOW`, k35) und das Scan-Urteil
+SAFE statt CAUTION (k40)).
 
 **Im verksted-Wegwerf-Home** (in der verksted-Test-Shell, `$env:HERMES_HOME` gesetzt): das
 Plugin-Verzeichnis auspacken, nicht `hermes plugins install` (das löst bei jeder Installation
@@ -71,15 +72,17 @@ Expand-Archive $env:TEMP\hccs.zip -DestinationPath "$env:HERMES_HOME\plugins" -F
 `HERMES_HOME` wie der Desktop:
 
 ```powershell
-hermes plugins install "https://github.com/Getty/hermes-claude-code-sessions.git#claude_code_sessions" --ref <sha> --force --no-enable
+hermes plugins install "https://github.com/Getty/hermes-claude-code-sessions.git#claude_code_sessions" --ref <sha> --no-enable
 ```
 
-- `--force` ist nötig: Der Sicherheits-Scan urteilt CAUTION (das Plugin startet ssh über
-  `subprocess`; `printenv HOME` gilt ihm als Exfiltration, ein Fehlalarm).
+- Ohne `--force`: Der Sicherheits-Scan urteilt SAFE (unter Linux am Pin mit dem Merge-Commit
+  geprüft, aus einem lokalen Klon statt von GitHub). Fragt er doch „Install anyway? … [y/N]"
+  oder meldet „Blocked … Use --force", stimmt die SHA oder die Hermes-Version nicht: abbrechen
+  und als Befund melden. Liegt das Plugin schon in diesem Home („already exists"), erst
+  `hermes plugins remove claude_code_sessions`.
 - **Nicht über den Desktop-Dialog** (Capabilities → Plugins → Install plugin): Er schaltet das
-  Plugin gleich ein (löst die Abhängigkeitsumgebung neu auf), und CAUTION geht nur durch, wenn
-  vor dem Klick unter „Advanced" der Schalter „Force reinstall" an ist; nach einem Scheitern
-  bietet er ihn nicht an (k61; gelesen, nicht ausprobiert).
+  Plugin gleich ein und löst damit die Abhängigkeitsumgebung neu auf (gelesen, nicht
+  ausprobiert; k61).
 
 Aktiviert wird in beiden Fällen in Schritt 3, nicht mit `hermes plugins enable` (auch das löst
 Hermes' ganze Abhängigkeitsumgebung neu auf).
