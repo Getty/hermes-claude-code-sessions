@@ -1,0 +1,26 @@
+---
+class: standard
+completed: 2026-12-08T06:13:25Z
+created: 2026-12-08T05:17:05Z
+depends_on:
+- 6
+- 11
+id: 12
+priority: high
+started: 2026-12-08T06:13:25Z
+status: done
+title: Freigaben beurteilen ohne die Begründung der Sitzung
+updated: 2026-12-08T06:13:40Z
+---
+
+Aufgabe 11 des Hub-Auftrags. claude_code_sessions/judge.py, tests/unit/test_judge.py. description-Feld nie im Prompt. Prüfung: make test.
+
+Schritt 1 (hccs-test-writer): rote Tests tests/unit/test_judge.py.
+
+2026-12-08 05:58 Schritt 1: tests/unit/test_judge.py geschrieben. Festlegungen: Antwort eine Zeile allow|deny|doubt: grund, klein; Ausnahme/Unklares -> doubt; nur oberstes description raus; tool_input als JSON-Objekt im Prompt; Protokoll decisions(store), MAX_DECISIONS, Schluessel session_id/tool_name/tool_input/decision/reason/by/at.
+
+Schritt 2 (hccs-worker): judge.py bis test_judge.py grün.
+
+2026-12-08 06:01 judge.py gruen: test_judge + contract 27 passed; make test: nur test_permission_hook rot (andere Karte)
+
+Committed as 90d3476 (Add judging of permission requests without the session's justification). Changes: no entry, function not reachable by users until k14. Not exercised on Windows.
