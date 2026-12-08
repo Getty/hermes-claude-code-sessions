@@ -112,7 +112,8 @@ Pro Eintrag:
 - Befehl (aus der Liste des Rechners), Freigabemodus (`auto`, `manual`, `acceptEdits`,
   `bypassPermissions`, … wie `--permission-mode` **[Entscheidung]**), optional Modell.
 
-Allgemein: Frist des Boten, Frist der Freigabe-Hooks, Benachrichtigungsziel (§6.5).
+Allgemein: Frist des Boten, Benachrichtigungsziel (§6.5). Die Frist der Freigabe-Hooks ist keine
+Einstellung der Datei: der Hook liest `HCCS_HOOK_TIMEOUT` auf dem Rechner, Vorgabe 600 s (k41).
 
 ### 5.2 Wer schreibt
 

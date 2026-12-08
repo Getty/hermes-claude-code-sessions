@@ -22,7 +22,7 @@ _ALIAS = re.compile(r"^[A-Za-z0-9._-]+$")
 _TOP_KEYS = ("hosts", "entries", "settings")
 _HOST_KEYS = ("search_roots", "commands", "default_command", "messenger_command")
 _ENTRY_KEYS = ("host", "path", "description", "command", "permission_mode", "model")
-_SETTING_KEYS = ("reply_wait_s", "messenger_timeout_s", "hook_timeout_s")
+_SETTING_KEYS = ("reply_wait_s", "messenger_timeout_s")
 _MODEL = re.compile(r"^[A-Za-z0-9._:\[\]/-]+$")
 
 
@@ -54,7 +54,6 @@ class Entry:
 class Settings:
     reply_wait_s: int = 60
     messenger_timeout_s: int = 600
-    hook_timeout_s: int = 600
 
 
 @dataclass
