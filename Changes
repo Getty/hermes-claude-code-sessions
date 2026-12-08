@@ -13,3 +13,7 @@ Revision history for hermes-claude-code-sessions
     (motd, nvm or conda banners): that output no longer lands in the
     command's result. Reading a spawned command's output with
     communicate() is not supported.
+  - Watch the tracked Claude Code sessions in the background: the plugin
+    polls `claude agents --json` on its own thread, records replies,
+    finished runs, missing replies, doubts and errors in an inbox (the
+    last 200), and wakes only a conversation that is live or being viewed.

@@ -111,7 +111,8 @@ def start_kwargs(**over):
 def test_parse_agents_fixture_fields():
     parsed = sessions_mod().parse_agents(FIXTURE.read_text())
 
-    assert [s.id for s in parsed] == ["3f9a1c20", "c07be455", "9d42e8a1", "5be0d7f3"]
+    assert [s.id for s in parsed] == ["3f9a1c20", "c07be455", "9d42e8a1", "5be0d7f3",
+                                      "6e0b4d72", "a3f81c06", "e7c20d94", "52b9e6af", "0d8c3f51"]
     first, blocked = parsed[0], parsed[1]
     assert first.session_id == "0b6f2d1e-7a34-4c58-9e21-5d8a3c7f1b90"
     assert (first.cwd, first.kind, first.name) == ("/home/user/dev/alpha", "background", "hermes-alpha-1a2b")
@@ -141,7 +142,8 @@ def test_parse_agents_empty_list():
 def test_list_sessions_runs_claude_agents_json(fake_claude):
     parsed = sessions_mod().list_sessions(make_remote())
 
-    assert [s.id for s in parsed] == ["3f9a1c20", "c07be455", "9d42e8a1", "5be0d7f3"]
+    assert [s.id for s in parsed] == ["3f9a1c20", "c07be455", "9d42e8a1", "5be0d7f3",
+                                      "6e0b4d72", "a3f81c06", "e7c20d94", "52b9e6af", "0d8c3f51"]
     assert [c["argv"] for c in claude_calls(fake_claude)] == [["agents", "--json"]]
 
 

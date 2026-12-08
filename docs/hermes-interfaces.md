@@ -20,11 +20,11 @@ ist hier ungeprüft übernommen. Abweichungen sind unten vermerkt.
 | Handler-Aufruf | `tools/registry.py:1014-1047`, `tools/calls.py:242-249` | `handler(args, **kwargs)`; die kwargs werden per `_kwargs_accepted_by` (`tools/registry.py:1173`) auf die Signatur des Handlers gekürzt. Übergeben werden `task_id`, `session_id`, `conversation_id`, dazu `user_task` (bzw. `turn_id`/`enabled_tools` bei execute_code), im Plugin-Fork `turn_origin`. | **Kein `session_key`-kwarg.** Async-Handler (`is_async=True`) laufen über `run_async` (`tools/registry.py:1032-1033`, `tools/context.py:411-462`), also auf einer Worker-Schleife, nicht auf der Gateway-Schleife. | gelesen, ausgeführt |
 | `register_skill` | ja, `hermes_cli/plugins_content.py:32-67`, in die Klasse gebunden bei `plugins_context.py:894` | `register_skill(name, path, description="", frontmatter=None)`; qualifizierter Name `<plugin>:<name>`, über `skill_view` aufgelöst, in `skills_list` und `<available_skills>` im Systemprompt | `ValueError` bei `:` oder Zeichen außerhalb `[a-zA-Z0-9_-]+`; `FileNotFoundError` bei fehlendem Pfad. Ein `skills/`-Ordner wird nur für portable Agent-Plugins selbst registriert (`hermes_cli/plugins_loader.py:786-801`); ein natives Plugin muss `register_skill` rufen (deckt sich mit verksted). | gelesen, ausgeführt: liefert `['claude_code_sessions:probe']` |
 | `get_config` / `set_config` | ja, `plugins_context.py:75-85` / `:87` | `get_config(key, default=None)` liest `plugins.entries.<plugin_id>.settings.<key>`, Rückfall auf den alten `config`-Zweig | Schlüssel geprüft in `hermes_cli/plugins_state.py:24-39`; reservierte Wurzeln `model`, `plugins`, `security`, `settings` → `ValueError`. | gelesen, ausgeführt (reservierter Schlüssel → `ValueError`, fehlender → Default) |
-| `state` | ja, `plugins_context.py:91-94`; `PluginState` `plugins_state.py:134-195` | nur `get(key, default)` und `set(key, value)` | **Kein Löschen.** JSON-Datei, Quote 10 MB, Dateisperre (fcntl/msvcrt), atomares Schreiben mit Modus 0o600. Pfad `<HERMES_HOME>/plugin-data/agent-plugin-<slug>-<8hex>/state.json`; `data_dir` folgt `get_hermes_home()` zur Aufrufzeit. | ausgeführt: `plugin-data/agent-plugin-claude_code_sessions-0c8b797d/state.json` |
+| `state` | ja, `plugins_context.py:91-94`; `PluginState` `plugins_state.py:134-195` | nur `get(key, default)` und `set(key, value)`; jedes `get` liest die Datei unter der Dateisperre neu, jedes `set` liest, ändert einen Schlüssel und schreibt die ganze Datei (`plugins_state.py:173-195`). Lesen-Ändern-Schreiben über mehrere Aufrufe ist **nicht** atomar; das Plugin sperrt dafür selbst (k13: `watcher._lock`). | **Kein Löschen.** JSON-Datei, Quote 10 MB, Dateisperre (fcntl/msvcrt), atomares Schreiben mit Modus 0o600. Pfad `<HERMES_HOME>/plugin-data/agent-plugin-<slug>-<8hex>/state.json`; `data_dir` folgt `get_hermes_home()` zur Aufrufzeit. | ausgeführt: `plugin-data/agent-plugin-claude_code_sessions-0c8b797d/state.json` |
 | `profile_name` | ja, `plugins_context.py:209-218` → `hermes_cli/profiles.py:1977-1991` | Eigenschaft; `default`, Profilname oder `custom` | – | ausgeführt: `default` |
 | Hermes-Home | `hermes_constants.py:208` `get_hermes_home()` | Kontext-Override, dann `HERMES_HOME`, dann Plattform-Default | Windows-Default `%LOCALAPPDATA%\hermes` (`hermes_constants.py:71-78`). | gelesen |
 | Entdecken/Freigabe | `hermes_cli/plugins_discovery.py:187-215`, `:116-122`, `gate_manifest` `:265` | Nutzer-Plugins in `<home>/plugins`; Opt-in über `plugins.enabled`, `plugins.disabled` gewinnt | Ladezeit-Grenze `load_timeout_seconds` 10 (`hermes_cli/config_defaults.py:1665`); `plugins.isolation` Default `in_process` (`config_defaults.py:1678`, `hermes_cli/plugin_isolation.py:34`). | gelesen |
-| `on_unload` | ja, `plugins_context.py:235-242` | Rückruf beim Entladen/Neuladen | – | gelesen |
+| `on_unload` | ja, `plugins_context.py:235-242` | `on_unload(callback)`; nicht aufrufbar → `TypeError`. Der Rückruf landet als Registrierung im Ledger (`_track` → `hermes_cli/plugins_ledger.py:70-86`). Abgebaut wird er von `PluginManager.unload(plugin)` (`plugins_ledger.py:255-287`) in umgekehrter Reihenfolge der Registrierungen (`:236-246`); eine Ausnahme wird geloggt, nicht weitergereicht. Jede Registrierung wird höchstens einmal freigegeben (`plugins_ledger.py:57-66`). Aufrufer: gezieltes Entladen beim Deaktivieren/Neuladen (`hermes_cli/plugin_host.py:261`) und erzwungenes Neuladen `discover_and_load(force=True)` → `unload()` (`hermes_cli/plugins.py:491-492`). | Nach einem überzogenen Laden (`load_timeout_seconds`) wird `on_unload` ignoriert (`hermes_cli/plugins_load_guard.py:34-44`). Beim Beenden des Gateway-Prozesses fand ich keinen Aufruf von `unload` in `gateway/` (gelesen): ein Daemon-Thread endet dann mit dem Prozess. | gelesen; ausgeführt (k13, `tests/contract/test_hermes_host.py`: `manager.unload("claude_code_sessions")` ruft den Rückruf, der Thread endet, die offene Task ist abgebrochen) |
 
 ## 2. `ctx.spawn_task`
 
@@ -139,8 +139,8 @@ Ein eigener Thread des Plugins muss mit `contextvars.copy_context()` gestartet w
 | Am Pin | ja, `plugins_context.py:185-193`; `agent/plugin_llm.py:467-620` |
 | Synchron | `complete(messages, *, provider, model, temperature, max_tokens, timeout, agent_id, profile, purpose, task)` und `complete_structured(*, instructions, input, json_schema, json_mode, schema_name, system_prompt, …)` |
 | Async | `acomplete`, `acomplete_structured`. Ausgeführt: `complete` ist keine Coroutine-Funktion, `acomplete` schon. |
-| Ergebnis | `PluginLlmCompleteResult` / `PluginLlmStructuredResult` |
-| Modellwahl | Default ist das aktive Hauptmodell des Nutzers über `agent.auxiliary_client.call_llm`. Ein eigener Schlüssel geht ohne Freigabe-Flag: `task=<key>`, registriert mit `ctx.register_auxiliary_task(key, *, display_name, description, defaults=None, inherit_from=None)` (`plugins_context.py:717-739`). Defaults sind Provider `auto`, Modell `""`, Timeout 60 (`hermes_cli/plugins_aux_tasks.py`); der Nutzer stellt `auxiliary.<key>` ein. |
+| Ergebnis | `PluginLlmCompleteResult` / `PluginLlmStructuredResult`; der Antworttext ist `.text` (`agent/plugin_llm.py:61-69`: `text`, `provider`, `model`, `agent_id`, `usage`, `audit`). `complete` steht in `:486-498`. |
+| Modellwahl | Default ist das aktive Hauptmodell des Nutzers über `agent.auxiliary_client.call_llm`. Ein eigener Schlüssel geht ohne Freigabe-Flag: `task=<key>`, registriert mit `ctx.register_auxiliary_task(key, *, display_name, description, defaults=None, inherit_from=None)` (`plugins_context.py:717-739`). Der Schlüssel darf nur Buchstaben, Ziffern und `_` enthalten, kein eingebauter Task sein und keinem anderen Plugin gehören; dasselbe Plugin darf ihn neu registrieren (`hermes_cli/plugins_aux_tasks.py:16-39`). `task=` lässt `_check_task` nur für einen vom Plugin selbst registrierten Schlüssel durch, sonst `PluginLlmTrustError` (`agent/plugin_llm.py:184-236`; Eigentum über `get_plugin_auxiliary_tasks`, `:194-196`). Defaults sind Provider `auto`, Modell `""`, Timeout 60 (`hermes_cli/plugins_aux_tasks.py`); der Nutzer stellt `auxiliary.<key>` ein. |
 | Grenzen | Eigene `provider`/`model` brauchen `plugins.entries.<id>.llm.allow_provider_override` / `allow_model_override`, optional die Listen `allowed_models` / `allowed_providers` (`agent/plugin_llm.py:121-180`). |
 
 ## 5. Telegram: Rückfrage und Hinweise
@@ -178,6 +178,31 @@ Nichts davon wurde unter Windows ausgeführt.
 - **`ctx.llm`:** synchron `complete`/`complete_structured`, async `acomplete`/`acomplete_structured`. Das Modell ist das Hauptmodell oder ein eigener `register_auxiliary_task`-Schlüssel (§4).
 - **`spawn_task`:** nimmt eine Coroutine, kein Callable, und braucht eine laufende Schleife. Aus einem Werkzeug-Handler ist es nicht nutzbar (§2).
 - **Skill:** `ctx.register_skill(name, path, description="", frontmatter=None)` mit `path` auf die `SKILL.md`; heißt danach `claude_code_sessions:<name>` (§1).
+- **k13, `HermesHost` (`claude_code_sessions/hermes_host.py`):** benutzt genau `get_config`,
+  `state`, `on_unload`, `inject_message(text, role="user", session_key=…)`, `llm.complete(…, task=…)`
+  mit `.text` und `register_auxiliary_task` (Schlüssel `claude_code_sessions_judge`), Belege in §1, §3
+  und §4. `inject_message` mit Rolle `user` reicht den Text unverändert weiter; eine andere Rolle
+  bekäme ein `[role] `-Präfix (`hermes_cli/plugins_injection.py:17`). Läuft eine klassische CLI-REPL im
+  Prozess, nimmt sie jede Nachricht ohne `origin` an, auch mit fremdem Schlüssel
+  (`plugins_injection.py:19-23`, Bedingung in Zeile 20). Ausgeführt am Pin mit einem echten `PluginContext`
+  (`tests/contract/test_hermes_host.py`); ohne laufendes Gateway, mit einem Rekorder anstelle von
+  `inject_plugin_message` und einem festen `sync_caller` für `ctx.llm`.
+- **k13, Profil-Kontext des Schleifen-Threads (W1):** `register` läuft unter
+  `_plugin_home_scope(self.owner_home)` (`hermes_cli/plugins_loader.py:603-606`), das den Home-Pfad als
+  ContextVar bindet (`set_hermes_home_override`, `plugins_loader.py:191-197`), in einem Lade-Thread, der mit
+  `contextvars.copy_context().run` startet (`plugins_loader.py:140-142`). `get_hermes_home()` liest diese
+  Bindung zuerst (`hermes_constants.py:208-215`), `ctx.state` legt `state.json` darunter ab
+  (`hermes_cli/plugins_state.py:140-143`). Der eigene Schleifen-Thread erbt den Kontext nicht: `HermesHost`
+  kopiert ihn beim Bau (`contextvars.copy_context()`) und plant jede Coroutine darin ein
+  (`run_coroutine_threadsafe` übernimmt den Kontext des Aufrufers, `asyncio.to_thread` kopiert ihn weiter).
+  Ausgeführt am Pin (`tests/contract/test_hermes_host.py`, Profil-Zustand).
+- **k13, Prozessende trotz blockierendem Aufruf (G1):** Die Arbeiter des Standard-`ThreadPoolExecutor`
+  werden beim Beenden des Interpreters gejoint; ein hängender `asyncio.to_thread`-Aufruf hielte den
+  Prozess offen. Hermes hat dafür `DaemonThreadPoolExecutor` (`agent/daemon_pool.py:1-9`, `:23`), der aber
+  CPython-Interna nachbildet (`:38-39`, `concurrent.futures.thread._worker`). `HermesHost` setzt deshalb als
+  Standard-Executor seiner Schleife eine eigene Unterklasse, die je Aufruf einen Daemon-Thread startet
+  (`set_default_executor` verlangt einen `ThreadPoolExecutor`). Ausgeführt unter Python 3.14 der
+  Pin-venv (`tests/unit/test_hermes_host_unit.py`, Prozessende unter 4 s).
 
 ## 9. Gate
 

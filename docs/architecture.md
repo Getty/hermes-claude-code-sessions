@@ -174,8 +174,11 @@ Einträge werden ebenfalls gezeigt.
 6. Das Plugin prüft im Stream den tatsächlichen `tool_use` (Empfänger, Text) und das
    `tool_result` (`"success":true`); sonst Fehler an Hermes, nie „gesendet" auf Verdacht.
 7. Warten auf eine Peer-Nachricht im Stream: Ereignis `type: "user"` mit
-   `origin.kind == "peer"`, `origin.name`, `origin.body`, `origin.msg_id`, `origin.from`. Oder auf
-   die Untätig-Meldung (`[Cross-session idle notice] …`) der Zielsitzung.
+   `origin.kind == "peer"`, `origin.name`, `origin.body`, `origin.msg_id`, `origin.from`. Die
+   Untätig-Meldung (`[Cross-session idle notice] …`) der Zielsitzung erscheint in Claude Code
+   2.1.339 nicht im Stream des Boten, nur in seinem Transkript (k10). Ob die Zielsitzung ohne
+   Antwort untätig wurde, erfährt das Plugin deshalb vom Watcher (§6.5): Er fragt ihren Zustand
+   per `claude agents --json` (`state`/`status`) ab **[Entscheidung, Hub 2026-12-08]**.
 8. Antwort an Hermes, stdin schließen, Bote endet. Nach der Frist endet er ohnehin; spätere
    Antworten liest Hermes aus dem Transkript der Zielsitzung (§6.7).
 
@@ -236,7 +239,9 @@ Nachfrage zu warten. Hermes bietet dafür, laut Referenz und noch ungeprüft (§
 Hintergrundaufgabe unter Aufsicht des Hosts (`ctx.spawn_task`) und das Einspeisen einer
 Nachricht in eine bestimmte Unterhaltung (`ctx.inject_message(..., session_key=...)`, für
 Gateway-Unterhaltungen nur mit ausdrücklicher Erlaubnis). Ein eigenes Werkzeug „an Telegram
-senden" baut das Plugin nicht.
+senden" baut das Plugin nicht. *Überholt durch die Entscheidung nach dem Gate (unten):
+`ctx.spawn_task` ist aus Werkzeug-Handlern nicht nutzbar; an seine Stelle tritt ein
+plugin-eigener Thread.*
 
 Ziel **[Vorschlag]**: Ereignisse gehen in die Unterhaltung, aus der der Auftrag kam (beim Start
 gespeichert). Freigabe-Zweifel gehen an Telegram **[Entscheidung]**: mindestens der Hinweis, dass
@@ -244,13 +249,27 @@ eine Entscheidung wartet; besser die Frage selbst mit Antwort-Auswahl (Knöpfe w
 „ablehnen", „für diese Sitzung erlauben"), deren Antwort an den wartenden Hook geht. Welcher
 Host-Weg das trägt, prüft §9: Wecken der Telegram-Unterhaltung, die dann mit Hermes' Rückfrage-
 Werkzeug (Toolset `clarify`) Knöpfe zeigt, oder ein Benachrichtigungs- bzw. Ausgabeweg des
-Gateways. Geht nur der Hinweis, ist das der erste Bau, die Knöpfe folgen.
+Gateways. Geht nur der Hinweis, ist das der erste Bau, die Knöpfe folgen. *Nach dem Gate
+zurückgestellt: v1 zielt auf Desktop, ein Zweifel weckt die Ursprungsunterhaltung mit einer Zeile
+und steht in den offenen Ereignissen; Telegram-Knöpfe sind Karte k21.*
 
 Ersatz, wenn sich Hermes am Ziel nicht wecken lässt (Schnittstelle fehlt, kein dauerhafter
 Schlüssel) **[Vorschlag]**: Das Plugin sammelt Ereignisse als offenen Stand; ein Werkzeug „was
 liegt an" liefert ihn, und die Skill lässt Hermes es zu Beginn jeder Unterhaltung aufrufen.
 Freigaben laufen dann nach der Frist in die normale Abfrage (§6.4 Stufe 3). Das ist eine bekannte
 Grenze, kein Fehler; ein eigener Sendeweg an Telegram wird dafür nicht gebaut.
+
+Nach dem Gate (k4, `docs/hermes-interfaces.md` §9) entschieden **[Entscheidung, Hub
+2026-12-08; der Maintainer kann sie umstoßen]**:
+
+- Hintergrundarbeit läuft in einem plugin-eigenen Thread mit eigener asyncio-Schleife, einer pro
+  Prozess, gestartet beim ersten Bedarf (erster Start, Bote oder Abfrage) und beendet über
+  `ctx.on_unload`. `ctx.spawn_task` ist aus einem Werkzeug-Handler nicht nutzbar, ein async
+  Gateway-Hook startet im reinen Desktop-Betrieb nie.
+- Geweckt werden nur lebende bzw. angesehene Desktop-Unterhaltungen; alles andere geht in die
+  offenen Ereignisse (`claude_inbox list`), die die Skill zu Beginn einer Unterhaltung liest.
+- Das Backend des Maintainers läuft nativ unter Windows. v1 zielt auf Desktop; Telegram nur, wo
+  der belegte Weg im selben Prozess trägt, sonst eigene Karte.
 
 ### 6.6 Einträge wählen und direkt öffnen
 
@@ -359,7 +378,8 @@ gestoppt und entfernt):
   `--replay-user-messages` erscheint sie roh im Stream mit `origin.kind: "peer"`, `body`,
   `msg_id` (ohne den Schalter nur als Zusammenfassung des Modells). Ein `UserPromptSubmit`-Hook
   sieht sie ebenfalls roh.
-- `notify_when_idle` aus dem Boten liefert die Untätig-Meldung.
+- `notify_when_idle` aus dem Boten liefert die Untätig-Meldung (im Transkript des Boten, nicht
+  in seinem stream-json-Ausgabestrom; im Bau von k10 gemessen).
 - Ein `PermissionRequest`-Hook einer `--bg`-Sitzung hält die Abfrage (`status: waiting`,
   `waitingFor: "permission prompt"`, `state: blocked`) und nimmt eine Antwort von außen an.
 - `--bg` verweigert nicht vertraute Ordner; ohne MCP-Festlegung hing eine Sitzung am MCP-Dialog;

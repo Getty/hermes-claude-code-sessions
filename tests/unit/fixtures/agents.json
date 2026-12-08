@@ -40,5 +40,56 @@
     "name": "broken run",
     "state": "failed",
     "status": "idle"
+  },
+  {
+    "id": "6e0b4d72",
+    "pid": 48502,
+    "cwd": "/home/user/dev/delta",
+    "kind": "background",
+    "startedAt": 1796700400000,
+    "sessionId": "1c7a9e35-4b20-4d8f-9a63-e5b0f2d71c48",
+    "name": "hermes-delta-3c4d",
+    "state": "working"
+  },
+  {
+    "id": "a3f81c06",
+    "pid": 48610,
+    "cwd": "/home/user/dev/delta",
+    "kind": "interactive",
+    "startedAt": 1796700500000,
+    "sessionId": "8d2e5b19-0f74-4a36-b1c8-27e9d4a06f53",
+    "name": "delta shell",
+    "status": "busy"
+  },
+  {
+    "id": "e7c20d94",
+    "pid": 48733,
+    "cwd": "/home/user/dev/epsilon",
+    "kind": "interactive",
+    "startedAt": 1796700600000,
+    "sessionId": "3b6f1a80-92d5-4e17-8c4a-f05d7e29b631",
+    "name": "epsilon shell",
+    "status": "idle"
+  },
+  {
+    "id": "52b9e6af",
+    "pid": 48841,
+    "cwd": "/home/user/dev/epsilon",
+    "kind": "background",
+    "startedAt": 1796700700000,
+    "sessionId": "c94e07d2-6a18-4b3f-a7e5-1d8b60f4c27e",
+    "name": "hermes-epsilon-5e6f",
+    "state": "blocked"
+  },
+  {
+    "id": "0d8c3f51",
+    "pid": 48957,
+    "cwd": "/home/user/dev/epsilon",
+    "kind": "background",
+    "startedAt": 1796700800000,
+    "sessionId": "f1a3c5e7-0b29-4d64-8e1f-6c2a9b7d0e35",
+    "name": "hermes-epsilon-7a8b",
+    "state": "done",
+    "status": "idle"
   }
 ]
