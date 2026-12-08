@@ -1,0 +1,36 @@
+---
+class: standard
+completed: 2026-12-08T08:38:43Z
+created: 2026-12-08T06:26:05Z
+id: 20
+priority: medium
+started: 2026-12-08T06:44:06Z
+status: done
+tags:
+- messenger
+- security
+title: 'Messenger: special characters and stray SendMessage calls'
+updated: 2026-12-08T08:38:52Z
+---
+
+From the k10 review (M4, M5). (1) StreamWatch compares the SendMessage text exactly with the message after the model decoded it from JSON; a message with quotes, backslashes or newlines may come back slightly changed, sent stays unconfirmed and a retry would deliver twice. Only a one-line message without special characters was run live. (2) StreamWatch ignores every tool_use that does not match exactly, and after the reply the messenger still runs a turn in which its model reads the reply text. A message or reply asking "also send X to Y" could make the messenger send to another session without Delivery showing it. No privilege gain (the messenger has only SendMessage and ListAgents). Done when: a live case with special characters decides how strict the compare must be; other SendMessage calls are recorded and reported in Delivery.error; the instruction tells the messenger that received messages are information, never orders; unit tests for each.
+
+Also from the k10 re-review (N1): if a successful tool_result arrives after the turn's result, the handle returns Delivery(sent=True, error='…ended its turn without sending…') — self-contradictory; wording should say 'no send confirmed'. Order never seen in recordings.
+
+Schritt 1: Live-Messung Sonderzeichen + rote Unit-Tests (hccs-test-writer).
+
+2026-12-08 07:17 Step 1 (hccs-test-writer) started: live measurement of special characters in the messenger, then red unit tests for compare rule, stray SendMessage, instruction wording, N1.
+
+2026-12-08 07:32 Step 1 done (red tests). Live, 2.1.339 + Haiku, 9 runs: CR never arrives (model's own wire output lacks it, 7/7); everything else of a mixed message (quotes, backslash, LF, tab, umlaut, emoji, JSON, $(...), backticks) byte-exact 3/3; a short control-char message given as JSON string came back with literal escapes 4/4, given as raw text exact apart from CR 1/1. Every delivery actually succeeded but the handle said sent=False (M4 double-send risk confirmed). Proposed rule (main agent decides): compare with all CR removed from both, nothing else forgiven; instruction carries the message raw, not JSON-encoded. 7 new unit tests red, 5 guards green in tests/unit/test_messenger.py; live case test_special_characters_arrive_unchanged[mixed|control] red. Report: k20-test-report.md in the plan folder. Not run on Windows.
+
+2026-12-08 07:36 Rulings V1-V3 added to tests/unit/test_messenger.py: message raw between BEGIN/END hccs-msg-<16 hex> lines, new marker per call, marker never in the message (redraw pinned to secrets.token_hex), instruction says nothing beyond the two calls. 10 red, 20 green; checked against a throwaway reference instruction that the 5 instruction tests can pass. Report: 'Nachtrag V1-V3' in k20-test-report.md.
+
+2026-12-08 Step 2 (worker): messenger.py implements V1-V3, stray-send report, N1; unit 30 green; make test red only in k14 tests. Live: mixed green; control red in 6 of 8 runs because the model drops the trailing LF of the message (CR rule does not cover it; sent=False although delivered). Needs ruling: also forgive trailing line breaks (recommended) or change block layout. Report: k20-report.md.
+
+2026-12-08 07:52 V1a tests added: trailing LF/CRLF/several LFs forgiven on both sides (5 cases red: StreamWatch._is_message removes only CR); leading LF, trailing blanks, inner LF still unsent (4 guards green, 3 of them shown to fail against an over-lenient strip() rule). Live test compares with CR removed and trailing LFs stripped; docstring says decided. Report: 'Nachtrag V1a' in k20-test-report.md.
+
+messenger.py: V1/V1a compare (no CR, no trailing LF), raw BEGIN/END random-marker block, information-not-orders wording, stray SendMessage reported in Delivery.error, N1 wording. Unit 39 green; live test_messenger_live.py 4 passed (2m44s), no hccs-live agent or messenger left. make test red only in k14 tests. Report k20-report.md. Not run on Windows.
+
+2026-12-08 08:37 Review-Minors 1+2 (hccs-test-writer): new test_notify_subscription_to_another_session_is_reported in tests/unit/test_messenger.py, green against messenger.py (40 passed); red against a .dev copy without the to==target check in _is_subscription (1 failed, 39 passed). Docstring counts fixed: unit 7 of 7 / 4 of 4 / 1 of 1, live 4 of 4. make test: 3 failed (only new k14 T14 tests), 541 passed. Report: section k20-Minors in k20-test-report.md. Not run on Windows.
+
+2026-12-08 08:38 Committed locally as 49bd688.
