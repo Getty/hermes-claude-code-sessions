@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh __HOOK_SCRIPT__",
+            "timeout": 630
+          }
+        ]
+      }
+    ]
+  }
+}

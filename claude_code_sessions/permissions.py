@@ -1,0 +1,172 @@
+"""Permission requests of the sessions Hermes starts: hook install, pending requests, answers.
+
+The hook (remote_files/permission-hook.sh) runs on the machine, files each request as
+`spool/<id>.req` under HOOK_DIR and waits for `spool/<id>.ans`, which it prints as its decision
+(docs/architecture.md 6.4). Everything here goes through `remote.run`, each as a constant
+`bash -c '<script>' _ arg...`: values reach the script as arguments, file contents over stdin,
+never as interpolated text.
+"""
+from __future__ import annotations
+
+import json
+import re
+import shlex
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+from .remote import Remote, run
+
+HOOK_DIR = "~/.local/state/hermes-claude-code-sessions"
+
+_FILES = Path(__file__).resolve().parent / "remote_files"
+_SCRIPT_PLACEHOLDER = "__HOOK_SCRIPT__"
+_ID = re.compile(r"[A-Za-z0-9._-]+")
+_NOT_PENDING_RC = 3
+
+# Each script runs under umask 077 (requests can hold secrets: directories 0700, files 0600)
+# and starts by expanding a leading ~/ of $1 on the machine.
+_HOOK_DIR = 'umask 077; d=$1; case $d in "~/"*) d=$HOME/${d#"~/"} ;; esac\n'
+
+# $1 = HOOK_DIR, $2 = file name, stdin = content. Writes atomically, makes spool/, prints the
+# absolute HOOK_DIR as the last line.
+_WRITE = _HOOK_DIR + r"""
+case $d in /*) ;; *) echo "HOME is not an absolute path: $d" >&2; exit 1 ;; esac
+mkdir -p "$d/spool" || exit 1
+t=$d/.$2.tmp.$$
+if cat >"$t" && mv -f "$t" "$d/$2"; then printf '%s\n' "$d"; else rm -f "$t"; exit 1; fi
+"""
+
+# $1 = HOOK_DIR. Per request, each field closed by a NUL: id, content of <id>.req.
+_PENDING = _HOOK_DIR + r"""
+[ -d "$d/spool" ] || exit 0
+for f in "$d"/spool/*.req; do
+  [ -f "$f" ] || continue
+  n=${f##*/}
+  printf '%s\0' "${n%.req}"
+  cat -- "$f" 2>/dev/null
+  printf '\0'
+done
+exit 0
+"""
+
+# $1 = HOOK_DIR, $2 = id, stdin = the answer. Exit 3 when no <id>.req waits; nothing is written.
+_ANSWER = _HOOK_DIR + r"""
+s=$d/spool
+[ -f "$s/$2.req" ] || exit 3
+t=$s/.$2.ans.tmp.$$
+cat >"$t" && mv -f "$t" "$s/$2.ans" || { rm -f "$t"; exit 1; }
+"""
+
+
+class HookError(Exception):
+    """A hook script on the machine exited non-zero; the text carries its stderr."""
+
+
+class NotPending(Exception):
+    """`answer` found no open request with this id (answered, timed out or never there)."""
+
+    def __init__(self, host: str, id: str):
+        self.host = host
+        self.id = id
+        super().__init__("keine offene Abfrage %s" % id)
+
+
+@dataclass
+class PermissionRequest:
+    id: str
+    session_id: str
+    cwd: str
+    tool_name: str
+    tool_input: dict
+    suggestions: list
+
+
+def _bash(remote: Remote, script: str, *args: str, stdin: str | None = None):
+    return run(remote, ["bash", "-c", script, "_", *args], stdin=stdin)
+
+
+def _failed(remote: Remote, what: str, done) -> HookError:
+    return HookError("%s on %s failed (exit %d): %s" % (what, remote.host, done.rc,
+                                                        (done.err or done.out).strip()))
+
+
+def _package_version() -> str:
+    text = (Path(__file__).resolve().parent / "plugin.yaml").read_text(encoding="utf-8")
+    return re.search(r"^version:\s*['\"]?([^'\"\s]+)", text, re.M).group(1)
+
+
+def _write(remote: Remote, name: str, content: str) -> str:
+    done = _bash(remote, _WRITE, HOOK_DIR, name, stdin=content)
+    lines = done.out.strip().splitlines()
+    if done.rc != 0 or not lines or not lines[-1].startswith("/"):
+        raise _failed(remote, "writing %s/%s" % (HOOK_DIR, name), done)
+    return lines[-1]
+
+
+def install(remote: Remote) -> str:
+    """Put hook script, settings and VERSION under HOOK_DIR; return the settings' absolute path.
+
+    Idempotent; spool/ and its contents stay. VERSION goes last, so it marks a complete install.
+    """
+    hook_dir = _write(remote, "permission-hook.sh",
+                      (_FILES / "permission-hook.sh").read_text(encoding="utf-8"))
+    settings = json.loads((_FILES / "hook-settings.json").read_text(encoding="utf-8"))
+    for group in settings["hooks"]["PermissionRequest"]:
+        for hook in group["hooks"]:
+            hook["command"] = hook["command"].replace(
+                _SCRIPT_PLACEHOLDER, shlex.quote(hook_dir + "/permission-hook.sh"))
+    _write(remote, "hook-settings.json", json.dumps(settings, indent=2) + "\n")
+    _write(remote, "VERSION", _package_version() + "\n")
+    return hook_dir + "/hook-settings.json"
+
+
+def _request(id: str, body) -> PermissionRequest | None:
+    if not _ID.fullmatch(id) or not isinstance(body, dict):
+        return None
+    tool_input = body.get("tool_input")
+    suggestions = body.get("permission_suggestions")
+    return PermissionRequest(
+        id=id, session_id=str(body.get("session_id") or ""), cwd=str(body.get("cwd") or ""),
+        tool_name=str(body.get("tool_name") or ""),
+        tool_input=tool_input if isinstance(tool_input, dict) else {},
+        suggestions=suggestions if isinstance(suggestions, list) else [])
+
+
+def pending(remote: Remote) -> list[PermissionRequest]:
+    """The requests waiting on the machine, oldest first; unreadable files are skipped."""
+    done = _bash(remote, _PENDING, HOOK_DIR)
+    if done.rc != 0:
+        raise _failed(remote, "listing %s/spool" % HOOK_DIR, done)
+    fields = done.out.split("\0")
+    found = []
+    for id, text in zip(fields[0::2], fields[1::2]):
+        try:
+            body = json.loads(text)
+        except ValueError:  # half written or vanished between listing and reading
+            continue
+        request = _request(id, body)
+        if request is not None:
+            found.append((str(body.get("received_at") or ""), id, request))
+    return [request for _at, _id, request in sorted(found, key=lambda t: t[:2])]
+
+
+def answer(remote: Remote, id: str, behavior: Literal["allow", "deny"], message: str = "") -> None:
+    """Write the decision for request `id`; the waiting hook prints it to Claude Code.
+
+    A deny carries `message` when it is not empty; an allow ignores it. Raises NotPending when no
+    request `id` waits; the check and the write are one remote call.
+    """
+    if not isinstance(id, str) or not _ID.fullmatch(id) or id in (".", ".."):
+        raise ValueError("invalid request id: %r" % (id,))
+    if behavior not in ("allow", "deny"):
+        raise ValueError("invalid behavior: %r" % (behavior,))
+    decision = {"behavior": behavior}
+    if behavior == "deny" and message:
+        decision["message"] = message
+    body = {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}}
+    done = _bash(remote, _ANSWER, HOOK_DIR, id, stdin=json.dumps(body) + "\n")
+    if done.rc == _NOT_PENDING_RC:
+        raise NotPending(remote.host, id)
+    if done.rc != 0:
+        raise _failed(remote, "answering %s" % id, done)
