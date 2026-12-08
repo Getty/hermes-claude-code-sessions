@@ -1,0 +1,27 @@
+---
+class: standard
+completed: 2026-12-08T06:21:59Z
+created: 2026-12-08T05:17:01Z
+depends_on:
+- 5
+id: 11
+priority: high
+started: 2026-12-08T06:21:59Z
+status: done
+title: Freigabe-Hook auf dem Rechner
+updated: 2026-12-08T06:22:04Z
+---
+
+Aufgabe 10 des Hub-Auftrags. remote_files/permission-hook.sh, hook-settings.json, permissions.py; lokale und Live-Tests. Prüfung: make test, make test-live.
+
+Schritt 1 (hccs-test-writer): rote Tests tests/unit/test_permission_hook.py, Live-Test tests/live/test_permission_live.py.
+
+Schritt 1 (hccs-test-writer): rote Tests tests/unit/test_permission_hook.py (39, rot: Modul permissions und permission-hook.sh fehlen) und tests/live/test_permission_live.py (gesammelt, nicht ausgefuehrt). Offen: answer auf unbekannte id.
+
+2026-12-08 06:03 Schritt 2 (hccs-worker): baue permission-hook.sh, hook-settings.json, permissions.py gegen tests/unit/test_permission_hook.py (vorher 43 rot).
+
+2026-12-08 06:09 Schritt 2 (hccs-worker) fertig: remote_files/permission-hook.sh (POSIX sh), remote_files/hook-settings.json (Vorlage, timeout 630), permissions.py (install/pending/answer, NotPending 'keine offene Abfrage <id>', Pruefung+Schreiben in einem Remote-Aufruf). Check: pytest tests/unit/test_permission_hook.py tests/contract -> 44 passed; make test -> 7 failed (nur test_messenger.py, k10, Modul fehlt), 245 passed. Live-Test nicht ausgefuehrt (nach Review). Offen: Wettlauf Frist/Antwort kann eine verwaiste .ans hinterlassen (Bericht task-10-report.md). Hermes v0.23.6 a6d60eda, keine Hermes-Schnittstelle beruehrt; nicht unter Windows ausgefuehrt.
+
+2026-12-08 06:18 Fix-Runde 1 (M4, hccs-worker): umask 077 im Hook und im gemeinsamen Praefix der Remote-Skripte in permissions.py. pytest test_permission_hook.py + contract -> 50 passed; make test -> 258 passed. Bericht: Abschnitt 'Fix-Runde 1' in task-10-report.md.
+
+Committed as 5205b75; unit and contract tests green (50 passed). Not exercised on Windows. Checked against the pinned Hermes v0.23.6.
