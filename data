@@ -1,0 +1,27 @@
+---
+claimed_at: 2026-12-08T14:55:23Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-08T14:55:28Z
+created: 2026-12-08T14:44:15Z
+id: 65
+priority: high
+started: 2026-12-08T14:55:28Z
+status: done
+tags:
+- bug
+- windows
+title: 'remote.run on Windows sends stdin with CRLF: hook script and answers arrive
+  broken on the Linux host'
+updated: 2026-12-08T14:55:28Z
+---
+
+remote.run passes stdin to subprocess.run with text=True. On Windows the text wrapper turns \n into \r\n (os.linesep), so permission-hook.sh written by permissions.py over remote.run lands with CRLF on the Linux host and sh fails on it (reproduced on Linux with a CRLF copy: "Syntax error: newline unexpected", exit 2); permission answers go the same way. Confirmed on the Windows 11 test VM in the Hermes venv: a child reading stdin as bytes got b"a\r\nb\r\n" for input "a\nb\n". Done: remote.run sends stdin bytes unchanged on every platform; a unit test that fails on the old code (it cannot rely on running on Windows); make test green; re-checked on the VM. Found by hccs-reviewer in the k33 round-2 review.
+
+Step 1 (hccs-test-writer): failing test in tests/unit/test_remote.py (test_stdin_reaches_the_child_as_exactly_the_utf8_of_the_text, fails on CRLF; test_output_comes_back_as_text_whatever_mode_the_child_is_read_in, guard). make test: 1 failed, 704 passed. Next: fix (hccs-worker).
+
+Step 2 (hccs-worker): fix in claude_code_sessions/remote.py run(): binary mode, stdin encoded utf-8, output decoded utf-8/replace with CRLF and lone CR read as LF (what text mode gave). make test 705 passed. Re-checked on the Windows VM in the Hermes venv over the real ssh (Hermes' PortableGit ssh, tunnel to the Linux host): old run() -> remote od shows 'sh \r \n', new run() -> 'sh \n', UTF-8 intact. Next: review.
+
+Review (hccs-reviewer): PASS. make test 705 passed; new test fails on HEAD's remote.py at index 9 (\r); output decoding matches old text mode (spinner \r, CRLF, invalid UTF-8, Permission denied). Next: commit.
+
+2026-12-08 14:55 Committed 19082a7a1040d84cc6a98ecce0c013962a46eaba (not pushed).
