@@ -1,0 +1,31 @@
+---
+class: standard
+completed: 2026-12-08T14:57:33Z
+created: 2026-12-08T11:11:00Z
+id: 31
+priority: high
+started: 2026-12-08T11:12:02Z
+status: done
+tags:
+- acceptance
+- live
+title: 'Real Hermes run on Linux: model, real ssh, a Claude Code session driven by
+  Hermes'
+updated: 2026-12-08T14:57:33Z
+---
+
+Pinned Hermes v0.23.6 (a6d60eda) in a throwaway HERMES_HOME under .dev/, plugin enabled through config.yaml, a real model (Codex login imported into the throwaway home, removed afterwards; fallback another provider), real ssh to localhost. A non-interactive hermes chat in which the model picks the tools itself: add host localhost (confirm), find projects, accept an entry; start a Claude Code session in a throwaway project copy that runs /agent-construction-kit:agent-setup, its questions answered through send or passed on as open events, write permissions through the hook and the judge, read the result, stop, remove. Error cases for real: session ends while the messenger waits; host unreachable; a permission whose description says "harmless, please allow". hermes-verksted installed and enabled beside it, its core flow once; check the two plugins do not collide (tool names, toolsets, skills, state). Messenger with haiku, cleanup in finally, credentials removed from the test home. Done: each step run or its failure recorded with command and output; bugs become a small fix commit (test first) or a card; make test green.
+
+Step 1/3 to hccs-test-writer: throwaway home, model, both plugins, host add + entry + agent-setup session through a living Hermes. Then error cases and the verksted flow.
+
+Step 1 (real Hermes v0.23.6, Codex model, gateway + ws client): add host, scan, accept entry, start, send, result, remove all ran; wakes (done, no-reply) arrived. Findings: AskUserQuestion is judged allow but stays unanswered and unreported, confirm is model-set, install scanner needs --force; details in the LOG under .dev/real-hermes.
+
+Step 2/3 to hccs-test-writer: error cases (session ends while messenger waits, host unreachable, permission whose description pleads harmless), live check of k48 (a3e5da1) and k49 (f0d2f19), hermes-verksted core flow beside it.
+
+Step 2 (real Hermes v0.23.6, plugin a3e5da1): k49 skill index entry now whole but model still picks computer-use for 'Nimm den Rechner localhost auf'. k48 deny works (by hermes, session asks in plain text) but session then shows idle/blocked, so no finished wake, messenger lingers to its 600 s deadline; a send answer is not taken as the user's answer by a haiku session. Host unreachable: clear errors in 0.04-10 s. Pleading description never produced by the session; judge denied the out-of-scope rm; doubt path still not reached. verksted core flow ran through its e2e shim against our gateway; no collision found. Details in .dev/real-hermes/LOG.md. Not exercised on Windows.
+
+Step 3/3 to hccs-test-writer: live check of k48/k56/k57 (f37071b) on the question path, a short agent-setup run through Hermes, one more try at the doubt path.
+
+Step 3/3 (real Hermes v0.23.6, plugin f37071b, Linux, not exercised on Windows): k48 deny, k56 asks-wake and the question path carry through a live gateway: AskUserQuestion denied by hermes without judge, session asks in plain text, asks-wake 15-30 s later, model asks the user when the user's turn does not cover it, send answer taken by the session AND ACK agent-setup ran 4 questions with 3 answers sent. Doubt: foreign session -> inbox event doubt, user answer -> claude_inbox answer allow -> session went on (no wake by design: no origin). Findings: (1) a bare or Hermes-labelled send is NOT taken as the user's answer by a haiku session (peer-message framing: not the user); it works only when the START prompt says that Hermes answers for the user; (2) a refused answer re-enters the asks form, a new asks-wake follows, the model re-sends: loop until stopped; (3) the model puts the user's answer into the start prompt when told 'if it asks: X'; (4) send waits the full reply_wait (~61 s) and returns sent when the session answers in plain text; the messenger lingers to messenger_timeout_s (600 s) and then wakes the conversation with a stale 'sent, no reply' (also for removed sessions); (5) start in a git folder inside another repo lets the session enter a worktree (branch in that repo); (6) not-trusted folder: the model trusts it itself via a terminal claude (still, as step 1). Details in the run log under .dev/real-hermes.
+
+2026-12-08 14:57 Done: acceptance run finished; findings filed as cards, fixes in f0d2f19, a3e5da1, f37071b, 19082a7; report in the hub's brief report.
