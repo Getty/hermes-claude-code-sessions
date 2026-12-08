@@ -1,0 +1,43 @@
+---
+block_reason: 'Two pre-existing tests contradict the k38 ruling (see note): test_blocked_is_not_finished
+  and test_blocked_session_with_the_phrase_in_its_prompt_is_not_reported[waiting_for_set].
+  Needs main''s call: narrow those tests (hccs-test-writer) or change the rule (e.g.
+  three listings).'
+blocked: true
+claimed_at: 2026-12-08T12:18:47Z
+claimed_by: hccs-release-manager
+class: standard
+completed: 2026-12-08T12:17:59Z
+created: 2026-12-08T11:24:11Z
+id: 38
+priority: high
+started: 2026-12-08T12:17:59Z
+status: done
+tags:
+- bug
+- watcher
+- permissions
+title: Session left at Claude Code's own permission prompt after the hook expired
+  is not reported
+updated: 2026-12-08T12:18:47Z
+---
+
+Review finding S5. After the permission hook gives up (600 s) the session waits at Claude Code's normal permission prompt (blocked, waitingFor permission prompt) with no request in the spool; an answer then gets not_pending and nobody says the session hangs. Done: the watcher reports such a tracked session as hanging (needs claude attach), answer on not_pending says the same, tests, make test green.
+
+Step 1/4: failing tests (hccs-test-writer). Main's ruling: while the hook holds a request the session is also blocked + waitingFor 'permission prompt' (architecture 10), so the state alone does not tell. A tracked working session counts as hanging at Claude Code's own prompt when two consecutive listings show it blocked with waitingFor 'permission prompt' and the spool holds no pending request of its session UUID at both. Reported once (kind stuck, wake origin else inbox), text names claude attach <short id> on <host>; it stays working (its finish is still reported); the mark is cleared once it leaves that state, so a later hang is reported again. answer on not_pending says the same (claude attach <short id> on <host>).
+
+Step 1 (failing tests): tests/unit/test_watcher.py (section k38/S5, 9 tests+param) and tests/unit/test_tools.py::test_inbox_answer_not_pending_note_says_how_to_reach_a_session_still_waiting. 7 red (no hang report / note lacks claude attach), green guards: one sighting, pending request of that session, other waitingFor. make test: 7 failed, 712 passed. Doubt event carries host and session (short id, may be empty when unknown), request_id, tool_name, tool_input, reason. Not exercised on Windows.
+
+Step 2/4: fix (hccs-worker) against the 7 red tests of step 1 (3 guards).
+
+Step 2 (fix, hccs-worker): implemented per ruling. watcher.py: Watcher keeps _at_prompt/_sightings/_hang_reported (lines 249-253); _list calls _note_prompts after _observe (313); _note_prompts (399) remembers working tracked sessions the listing shows blocked + waiting_for 'permission prompt', drops sightings/marks of sessions that left the state, resets sightings if the previous listing was never held against the spool; _hanging (412) on the first pending read after a listing counts a sighting when the spool holds no request of the record's session_id, reports at 2 consecutive, once; _requests (445) delivers kind stuck via _deliver right after pending (no extra ssh). Session stays working. tools.py _inbox_answer: not_pending note names 600 s and 'claude attach <session> auf <host>' (id-less wording if session empty). Docstring and shipped skill (not_pending line) updated. make test: 2 failed, 717 passed - all 7 red tests of step 1 green, guards green, but two OLDER tests now contradict the ruling: test_blocked_is_not_finished ([A_WORK],[A_BLOCKED],[A_BLOCKED],[] with empty spool asserts nothing woken) and test_blocked_session_with_the_phrase_in_its_prompt_is_not_reported[waiting_for_set] (STUCK_WAITING twice, empty spool, asserts only 'finished'). Both show exactly the ruled hang (two consecutive listings blocked at the permission prompt, no request of its UUID). Not exercised on Windows.
+
+Main: worker's code follows the ruling; test_blocked_is_not_finished and test_blocked_session_with_the_phrase_in_its_prompt_is_not_reported[waiting_for_set] build exactly the new hang (two listings blocked at the prompt, empty spool) and assert silence. Their claims (blocked is not finished; no MCP-stuck false alarm) stay; their setup is narrowed by hccs-test-writer. Step 1c.
+
+Step 1c: narrowed setup of two older tests in tests/unit/test_watcher.py (test_blocked_is_not_finished: hook holds A's request, doubt; test_blocked_session_with_the_phrase_in_its_prompt_is_not_reported: hang report set aside, asserts no MCP report). make test: 719 passed. Not exercised on Windows.
+
+Step 3/4 review (main): PASS. watcher._note_prompts/_hanging: two consecutive listings blocked at 'permission prompt' with no spool request of the UUID, read with the existing spool poll (no extra ssh); kind stuck via _deliver, stays working, mark cleared on leaving the state (in memory: after a restart a still-hanging session is reported again). answer not_pending note names claude attach <short id> auf <host>. Two older tests narrowed (claims kept). make test 719 passed in 112 s, exit 0. Not exercised on Windows. Step 4/4: commit.
+
+Committed as c360e72. make test 719 passed. Not exercised on Windows.
+
+amended: cf55518 (message only)
