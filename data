@@ -1,0 +1,14 @@
+---
+class: standard
+created: 2026-12-08T14:29:43Z
+id: 63
+priority: medium
+status: backlog
+tags:
+- messenger
+- watcher
+title: Messenger lingers to its deadline when the session answers in plain text
+updated: 2026-12-08T14:29:43Z
+---
+
+Real Hermes run (k31, step 3): the session answered a send in plain text instead of SendMessage; the messenger stayed alive until messenger_timeout_s (600 s), then the watcher woke the conversation with a stale "sent, no reply" for a session already removed. _check_messengers counts only done/failed as finished (k56 review note). Done: a messenger ends when its target answered in its transcript, went idle/asks or is gone; no wake for a removed session; test, make test green.
