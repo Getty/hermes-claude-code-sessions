@@ -1,0 +1,14 @@
+---
+class: standard
+created: 2026-12-08T15:28:10Z
+id: 67
+priority: low
+status: backlog
+tags:
+- docs
+title: Architecture and watcher docstring do not describe the k48 deny and the k56
+  asking report
+updated: 2026-12-08T15:28:10Z
+---
+
+docs/architecture.md does not describe k48 (AskUserQuestion denied without the judge, session asked to ask in plain text) nor k56/k57 (a Hermes-started session blocked/idle without its own permission request is reported once as waiting for an answer), and not how it is told apart from k38 stuck (waitingFor None vs "permission prompt"). The module docstring of claude_code_sessions/watcher.py does not mention the k56 report either. Found while merging review-fixes (k66); gap already on main before the merge.
