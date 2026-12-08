@@ -1,0 +1,21 @@
+---
+class: standard
+completed: 2026-12-08T14:56:46Z
+created: 2026-12-08T11:11:10Z
+id: 33
+priority: high
+started: 2026-12-08T13:56:23Z
+status: done
+tags:
+- docs
+- windows
+title: 'docs/windows-handoff.md: step-by-step guide for the maintainer on Hermes Desktop
+  under Windows'
+updated: 2026-12-08T14:56:46Z
+---
+
+German, short: install the plugin into Hermes Desktop on Windows from GitHub, ssh key and host entry for the Linux host, the first three sentences to Hermes, what to expect, how to abort and clean up, where findings go. Pattern: hermes-verksted docs/windows-handoff.md. Written by the main agent (docs/ is main in OWNERS), based on the two real runs.
+
+Review (hccs-reviewer) round 1: BACK, 7 corrections (ssh check quoting, unpack instead of plugins install in the verksted home, gateway stop and restart with a tool check, the real reason to avoid the Desktop dialog, sha floor f37071b, Git-ssh wording, k50 known). make test 703 passed. Corrections applied, round 2 next.
+
+2026-12-08 14:56 Done: committed in 79f6711 (docs only; reviewed round 2, make test 705 passed at that time; no Changes entry, maintainer doc).
