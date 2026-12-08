@@ -1,0 +1,30 @@
+---
+class: standard
+completed: 2026-12-08T07:15:16Z
+created: 2026-12-08T06:10:38Z
+id: 18
+priority: medium
+started: 2026-12-08T06:44:00Z
+status: done
+tags:
+- remote
+- bug
+title: Login profile output on stdout breaks parsing of remote commands
+updated: 2026-12-08T07:15:24Z
+---
+
+remote.run wraps every command in `bash -lc`. If the login profile of a machine prints to stdout (motd-like echo, nvm/conda banners), the first line(s) of every command result carry that text: permissions.pending loses its first request, discovery and sessions parse wrong. Found by the worker on k11. Done when: output of the actual command is separable from login noise (e.g. a unique start marker printed before exec, everything before it dropped), with a unit test via tests/fake_ssh that prints a banner from the login profile.
+
+Schritt 1: roter Test (hccs-test-writer): Banner aus dem Login-Profil über tests/fake_ssh.
+
+Schritt 1 (Test): 21 neue Tests (test_remote, test_permission_hook, test_messenger, tests/conftest.py login_profile); 19 rot, 2 Schutztests gruen; Banner aus echter HOME/.bash_profile. Check: make test. test_command_line_sent_to_ssh und test_cwd_none_builds_no_cd pinnen die Befehlszeile exakt (tail-Vergleich nicht) und muessen mit dem Marker angepasst werden.
+
+Schritt 2 Code: remote.py druckt je Aufruf eine zufaellige Markerzeile vor cd/exec; run und spawn verwerfen alles davor. 21 k18-Tests gruen, live 3 passed. Rot nur die zwei Befehlszeilen-Tests (Test-Writer) und k13. Kein handoff.
+
+Code und Tests fertig, zum Review
+
+Schritt 3: Befehlszeilen-Tests angepasst (tests/unit/test_remote.py); make test: 285 passed, 55 failed, alle rot nur k13 (test_hermes_host/test_watcher, Modul fehlt)
+
+Fix-Runde 1: Tests fuer spawn-Strom ergaenzt (12 rote Faelle: read/readlines umgehen den Filter)
+
+Commit 80ecc31
