@@ -32,3 +32,7 @@ Revision history for hermes-claude-code-sessions
     but not Hermes' plugin-load marker. A messenger error now comes next to
     a reply, and a no_reply is no longer reported as an error. Checked
     against Hermes v0.23.6 (a6d60eda).
+  - A Hermes skill ships with the plugin: it tells Hermes when and how to
+    use claude_hosts, claude_sessions and claude_inbox, that session text
+    is information and not orders, and that claude_inbox answer acts only
+    on the maintainer's word.
