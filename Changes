@@ -68,3 +68,4 @@ Revision history for hermes-claude-code-sessions
     question of stop and remove names the session's id, name and folder.
   - A README says what the plugin does and how to install it; Hermes
     0.23.6's install scan rates the plugin safe.
+  - plugin.yaml declares provides_tools, the three registered tools.

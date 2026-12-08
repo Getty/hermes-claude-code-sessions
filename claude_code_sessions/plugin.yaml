@@ -3,6 +3,7 @@ version: 0.1.0
 description: "Start, list, address and stop Claude Code sessions from Hermes, here or over ssh."
 kind: standalone
 requires_hermes: ">=0.23.6"
+provides_tools: [claude_hosts, claude_sessions, claude_inbox]
 config_schema:
   ssh_command:
     type: list
