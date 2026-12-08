@@ -1,0 +1,26 @@
+---
+class: standard
+completed: 2026-12-08T09:33:33Z
+created: 2026-12-08T06:16:18Z
+id: 19
+priority: medium
+started: 2026-12-08T08:59:04Z
+status: done
+tags:
+- permissions
+- bug
+title: 'Permission spool hygiene: stale requests and answers'
+updated: 2026-12-08T09:33:38Z
+---
+
+From the k11 review (M1, M3). (1) If the permission hook is killed with SIGKILL its trap does not run: spool/<id>.req stays, pending() lists it forever and answer() on it "succeeds" without effect. (2) If the hook times out in the moment between answer() checking .req and writing .ans, an orphan .ans stays. (3) An HCCS_HOOK_TIMEOUT of oversized digits passes the digit check; dash then fails the numeric test on every loop and the hook never ends by itself (only the settings timeout of 630 s ends it). Done when: the hook removes a stale .ans before filing its request, pending()/install remove .req older than the deadline, the timeout value is bounded, each with a unit test. Open question to check first: which signal Claude Code 2.1.339 sends a hook on claude stop and on the settings timeout.
+
+Schritt 1: rote Tests (hccs-test-writer) nach den Festlegungen H1–H6 des Hauptagenten: veraltet = Spool-Datei älter als 11 min (mtime, über dem Settings-Timeout 630 s); Aufräumen in pending/answer/install; Hook entfernt verwaistes .ans vor dem Ablegen; HCCS_HOOK_TIMEOUT nur 1–600. Signal-Frage wird nicht gemessen.
+
+2026-12-08 09:02 Step 1 (test writer): baseline make test 563 passed; writing red tests for H1-H4 in tests/unit/test_permission_hook.py
+
+2026-12-08 09:19 Step 1 done (failing tests): 41 new tests in tests/unit/test_permission_hook.py, spool hygiene section. 23 red for the intended reason (stale files not removed by pending/answer/install, answer on stale request does not raise NotPending, hook prints orphan .ans, HCCS_HOOK_TIMEOUT 0/000/601/0601/999/oversized not bounded, dash and bash). 18 green already, guarding the H4 parsing rewrite (garbage gives 600; 1, 5, 0005, 009, 599 honoured). A throwaway sketch made all 41 green; the full suite in the copy gave 604 passed. make test on the real tree: 23 failed, 581 passed. GNU and busybox find -mmin +11 checked; BSD not checked; H5 not measured. Next step: hccs-worker builds H1-H4. Report: .superpowers/sdd/2026-12-08-hccs-umsetzung/k19-test-report.md. Not exercised on Windows.
+
+Step 2 (worker): H1-H4 built in permission-hook.sh and permissions.py; make test twice: 604 passed. Report: .superpowers/sdd/2026-12-08-hccs-umsetzung/k19-report.md. Not exercised on Windows.
+
+Committed as d2618c2 (hccs-reviewer READY, make test 604 passed; not exercised on Windows)
