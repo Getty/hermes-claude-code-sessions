@@ -1,0 +1,25 @@
+---
+class: standard
+completed: 2026-12-08T14:57:45Z
+created: 2026-12-08T11:11:05Z
+id: 32
+priority: high
+started: 2026-12-08T13:01:13Z
+status: done
+tags:
+- acceptance
+- windows
+title: 'Plugin in Hermes under Windows: CLI backend on a Windows 11 VM against a Linux
+  host'
+updated: 2026-12-08T14:57:45Z
+---
+
+Follow-up to the Linux real-Hermes run, part of k24 without the Desktop GUI. Hermes installed with the official install.ps1 for a test user with its own HERMES_HOME; plugin from the repo state (copy), hermes-verksted beside it. Check: plugin loads, tools and skill appear, ssh from PATH (Windows OpenSSH vs Git ssh), quoting Windows to Linux, paths with backslashes, hosts file location, hook install on the Linux host from Windows. A flow like host add, entry accept, start over a reverse tunnel. A model only without copying credentials; otherwise call the tools through Hermes registry and say so. Nothing outside the test user profile changed; home and plugin stay for reruns, credentials removed.
+
+Step 1 to hccs-test-writer: install Hermes at the pin with install.ps1 for the test user, both plugins, checks, a host-add/start flow over a reverse tunnel, tools called through the registry (no model on the VM).
+
+Step 1 (Windows acceptance, Hermes v0.23.6 a6d60eda, plugin HEAD a3e5da18; details in a git-ignored local log). install.ps1 -Commit pin -NonInteractive -SkipBrowser -SkipComputerUse: exit 0, ~18 min, hermes --version v0.23.6, no git version skew. Both plugins installed by 'plugins install ... --ref <sha> --force --no-enable', enabled via plugins.enabled; both load, 3 tools + toolset + skill + verksted, no name clash. Flow over a reverse tunnel, tools called through Hermes' registry (no model, no judge): host add (hook installed from Windows), scan, accept entry, start with quoting traps (transcript == prompt byte for byte, spaces/umlauts/quotes/$HOME/backticks/&/%PATH% survive), send (PONG), result, stop, remove by id: all ok. Findings: (1) in a Hermes process the bare 'ssh' resolves to Hermes' own PortableGit ssh (pm.activate puts tools\git\usr\bin first), not Windows OpenSSH; works with ssh config alias. (2) ssh_command in config.yaml: single backslashes in double-quoted YAML break the whole config (Hermes falls back to defaults); use doubled backslashes or forward slashes. (3) a session whose project forces a worktree changes cwd; list then shows no entry and result/send/stop/remove by entry answer no_session (host+session id still works). (4) stopped sessions are not listed; remove needs host+session id. (5) no scan verdict printed with --force; CAUTION (16 findings) only in agent.log. (6) hosts file is at <HERMES_HOME>/claude-code-sessions.yaml. (7) an extra 'enabled:' key under plugins in config.yaml makes the file unparseable. Not exercised: Desktop GUI, console-window flash (not observable over ssh), judge/permission flow, gateway wake (allow_gateway_injection not set). Windows OpenSSH with pipes hangs in an sshd-launched session, works in the interactive session (harness limit).
+
+Step 1 done: installer at the pin, both plugins load, host add / start / send / result / stop / remove over a reverse tunnel with tools called through Hermes' registry (no model). Quoting byte-exact. Findings became cards; guide material collected.
+
+2026-12-08 14:57 Done: acceptance run finished; findings filed as cards, fixes in f0d2f19, a3e5da1, f37071b, 19082a7; report in the hub's brief report.
