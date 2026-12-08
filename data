@@ -1,0 +1,15 @@
+---
+class: standard
+created: 2026-12-08T21:42:41Z
+id: 75
+priority: high
+status: backlog
+tags:
+- messenger
+- send
+- live
+title: A send that returns no_session must not reach a later session in the same folder
+updated: 2026-12-08T21:42:41Z
+---
+
+Live run k69 step 17 (Linux, plugin 5a66909, haiku): claude_sessions send returned no_session (the addressed session was gone), yet its framed interpreted text was delivered about 5 minutes later to a new session started in the same folder (queue-operation in that session transcript, messenger claude -p). The session ignored it as out of flow. A message Hermes was told did not go out must not land anywhere: find where the messenger queues it (SendMessage to a name that a later session takes over? messenger process left running?) and make the no_session path leave nothing behind. Check: make test plus a live repro on Linux.
