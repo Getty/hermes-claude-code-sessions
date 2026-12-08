@@ -27,7 +27,20 @@ Decisions of the test writer (not of the maintainer):
   the starting.
 - Second case: the target is told never to answer and is not allowed SendMessage; it is stopped
   after 15 s, then the handle must have closed by timeout_s (+10 s slack) with reply None.
+- k20, third case (a measurement as much as a test), for two messages: "mixed" has double and single
+  quotes, backslashes, a literal "\\n", LF and CRLF line breaks, a tab, umlauts, emoji, a
+  JSON-looking part, `$(...)` and backticks; "control" is short and mostly control characters (lone
+  CR, CRLF, tab, trailing blanks and newline). Every run writes message, sent text(s), their exact
+  differences and the raw stream to .dev/k20-measure/ (git-ignored; real ids stay there).
+  Measured on 2.1.339 with Haiku (k20 test report): the model never carries a CR (its own wire
+  output already lacks it), and with the message given as a JSON string it sent "control" with the
+  escapes left literal (`\\n` as two characters) in 4 of 4 runs; in the worker's later runs it
+  dropped the message's trailing LF in 6 of 8. The test asserts the rule the main agent decided
+  (k20-rulings.md, V1 and V1a): the sent text equals the message once every CR is removed from
+  both and trailing line breaks are stripped from both; nothing else is forgiven; and the delivery
+  reports it sent and answered.
 """
+import difflib
 import json
 import os
 import re
@@ -239,3 +252,80 @@ def test_target_stopped_while_waiting_closes_after_timeout(wrapper, recorded):
         assert delivery.reply is None
         assert hook_events(recorded) == [], "messenger not isolated: %r" % hook_events(recorded)[:3]
         assert_messenger_gone(remote, wrapper["pidfile"])
+
+
+# k20: every character class the messenger's model has to carry through unchanged.
+SPECIAL_MESSAGES = {
+    "mixed": (
+        'Sonderzeichen-Test: "doppelt" und \'einfach\', Backslash \\ und \\n (wörtlich), '
+        "Zeile zwei\nZeile drei mit CRLF\r\nZeile vier\tnach einem Tab, Umlaute äöüß, Emoji 🚀👍, "
+        'JSON {"to": "x", "message": "y\\"z", "n": [1, 2]}, $(echo nein) und `date`. Ende.'
+    ),
+    "control": "Probe: CR allein\rweiter, CRLF\r\nweiter, Tab\tweiter,  Leerzeichen am Ende  \n",
+}
+MEASURE_DIR = ROOT / ".dev" / "k20-measure"
+
+
+def differences(want, got):
+    """Where `got` differs from `want`, character by character, as readable lines."""
+    ops = difflib.SequenceMatcher(None, want, got, autojunk=False).get_opcodes()
+    return ["%s want[%d:%d]=%r got[%d:%d]=%r" % (op, i1, i2, want[i1:i2], j1, j2, got[j1:j2])
+            for op, i1, i2, j1, j2 in ops if op != "equal"]
+
+
+def as_compared(text):
+    """The text as the compare rule sees it (V1, V1a): without CRs and without trailing line breaks."""
+    return text.replace("\r", "").rstrip("\n")
+
+
+def send_calls(events):
+    """(to, message) of every SendMessage tool_use in the stream, in order."""
+    calls = []
+    for ev in events:
+        content = (ev.get("message") or {}).get("content") if isinstance(ev.get("message"), dict) else None
+        if ev.get("type") != "assistant" or not isinstance(content, list):
+            continue
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") == "SendMessage":
+                args = block.get("input") or {}
+                calls.append({"to": args.get("to"), "message": args.get("message"),
+                              "notify_when_idle": args.get("notify_when_idle"), "content": args.get("content")})
+    return calls
+
+
+@pytest.mark.parametrize("kind", sorted(SPECIAL_MESSAGES))
+def test_special_characters_arrive_unchanged(wrapper, recorded, kind):
+    from claude_code_sessions import messenger
+
+    message = SPECIAL_MESSAGES[kind]
+    remote = make_remote()
+    with target_session(remote, PONG_PROMPT, "SendMessage,ListAgents") as (session_id, name):
+        handle = messenger.start_delivery(remote, name, message, command=wrapper["command"], timeout_s=90)
+        try:
+            delivery = handle.wait(REPLY_WAIT_S)
+        finally:
+            wrapper["pids"].extend(messenger_pids(wrapper["pidfile"]))
+            closed = handle.close()
+
+        calls = send_calls(recorded)
+        carried = [c for c in calls if c["to"] == name and c["message"]]
+        MEASURE_DIR.mkdir(parents=True, exist_ok=True)
+        stamp = "%s-%s" % (time.strftime("%Y%m%dT%H%M%S"), kind)
+        (MEASURE_DIR / ("%s-stream.jsonl" % stamp)).write_text(
+            "".join(json.dumps(e, ensure_ascii=False) + "\n" for e in recorded), encoding="utf-8")
+        (MEASURE_DIR / ("%s-measure.json" % stamp)).write_text(json.dumps({
+            "message": message, "send_calls": calls,
+            "differences": [differences(message, c["message"]) for c in carried],
+            "delivery": repr(closed)}, ensure_ascii=False, indent=1), encoding="utf-8")
+
+        # cleanup first, so a differing text does not hide a messenger left running
+        assert hook_events(recorded) == [], "messenger not isolated: %r" % hook_events(recorded)[:3]
+        assert_messenger_gone(remote, wrapper["pidfile"])
+        assert carried, "no SendMessage with a message to %s; calls: %r" % (name, calls)
+        assert len(carried) == 1, "the message was sent %d times: %r" % (len(carried), carried)
+        sent_text = carried[0]["message"]
+        assert as_compared(sent_text) == as_compared(message), (
+            "sent text differs beyond CR and trailing line breaks: %s" % differences(message, sent_text))
+        assert delivery is not None, "no reply within %ss; stream: %r" % (REPLY_WAIT_S, recorded[-5:])
+        assert (delivery.sent, delivery.error) == (True, None), delivery
+        assert delivery.reply is not None and "PONG" in delivery.reply.body

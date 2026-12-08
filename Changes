@@ -17,3 +17,8 @@ Revision history for hermes-claude-code-sessions
     polls `claude agents --json` on its own thread, records replies,
     finished runs, missing replies, doubts and errors in an inbox (the
     last 200), and wakes only a conversation that is live or being viewed.
+  - Deliver a message to a session over a `claude -p` stream-json run: the
+    message sits raw between BEGIN/END hccs-msg-<16hex> marker lines, the
+    check that it arrived forgives CRs and trailing line breaks, and stray
+    SendMessage calls (notify_when_idle subscriptions to other sessions
+    included) are reported in Delivery.error.
