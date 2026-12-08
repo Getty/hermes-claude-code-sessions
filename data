@@ -1,0 +1,33 @@
+---
+claimed_at: 2026-12-08T05:50:31Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-08T05:50:31Z
+created: 2026-12-08T05:16:34Z
+depends_on:
+- 3
+id: 6
+priority: high
+started: 2026-12-08T05:50:31Z
+status: done
+title: 'Verzeichnis: YAML-Datei der Rechner und Einträge'
+updated: 2026-12-08T05:50:31Z
+---
+
+Aufgabe 5 des Hub-Auftrags. claude_code_sessions/registry.py, tests/unit/test_registry.py. ruamel round-trip, atomar, lehnt kaputte Datei ab ohne zu überschreiben. Prüfung: make test.
+
+Schritt 1 (hccs-test-writer): rote Tests tests/unit/test_registry.py.
+
+2026-12-08 05:42 Step 1 done (hccs-test-writer): tests/unit/test_registry.py red, 28 failed on missing claude_code_sessions.registry. YAML format (hosts/entries/settings) is in the test docstring; report in task-5-test-report.md. Next: worker builds registry.py.
+
+Schritt 2 (hccs-worker): claude_code_sessions/registry.py bis test_registry.py grün.
+
+2026-12-08 05:44 registry.py done: test_registry.py + tests/contract 29 passed, make test 42 passed (pin v0.23.6, not exercised on Windows). Report: task-5-report.md
+
+Review bestanden mit Befunden. Fix-Runde 1: Kommentar-only-Datei behält Kommentare, Dateirechte bleiben, Eintragsname nach alias-Muster, model nicht mit '-'. Bekannte Grenzen (vermerkt, nicht behoben): Symlink wird ersetzt, CRLF→LF, keine Schreibsperre (letzter Schreiber gewinnt).
+
+2026-12-08 05:46 Fix round 1 tests added: 14 new red (comment-only file, file mode 0644, entry name pattern, model pattern), 36 green. See task-5-test-report.md.
+
+2026-12-08 05:47 Fix-Runde 1: comment-only file, file mode, entry name and model patterns; 51 passed (registry+contract), make test 96 passed. Known limits (symlink, CRLF, lock) in task-5-report.md
+
+Committed 50aa8fa; tests/unit/test_registry.py + tests/contract: 51 passed. Not exercised on Windows.
