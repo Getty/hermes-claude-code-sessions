@@ -64,3 +64,5 @@ Revision history for hermes-claude-code-sessions
   - A session left at Claude Code's own permission prompt after the hook
     gave up is reported once (kind stuck, needs claude attach); answering
     such a request that no longer waits says the same.
+  - Stopping a session Hermes did not start needs confirm; the confirm
+    question of stop and remove names the session's id, name and folder.

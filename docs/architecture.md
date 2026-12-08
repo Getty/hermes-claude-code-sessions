@@ -397,8 +397,11 @@ Windows; alle Hermes-Schnittstellen.
 ## 11 Bestätigung durch den Maintainer [Vorschlag]
 
 Nur nach ausdrücklicher Bestätigung: Sitzung entfernen (`rm` löscht auch ihren Worktree), Start im
-Modus `bypassPermissions`, Rechner aufnehmen (legt Hook-Dateien dort ab), Einträge übernehmen.
-Frei: auflisten, schreiben, Ergebnis lesen, stoppen, normal starten, wenn ein Auftrag es verlangt.
+Modus `bypassPermissions`, Rechner aufnehmen (legt Hook-Dateien dort ab), Einträge übernehmen,
+eine Sitzung stoppen, die Hermes nicht gestartet hat (k39). Die Rückfrage zu `stop` und `remove`
+nennt Kennung, Namen und Ordner der Sitzung.
+Frei: auflisten, schreiben, Ergebnis lesen, eine von Hermes gestartete Sitzung stoppen, normal
+starten, wenn ein Auftrag es verlangt.
 
 ## 12 Dem Bauenden überlassen
 

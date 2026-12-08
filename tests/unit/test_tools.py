@@ -749,7 +749,18 @@ def test_result_without_session_is_no_session(env):
     assert env.calls("transcript.read_result") == []
 
 
+def track_record(env, host, short_id, path="/srv/dev/alpha", working=True):
+    """A session Hermes tracks on `host`, put into the watcher state (the tools only read it)."""
+    from claude_code_sessions import watcher
+    all_tracked = env.hermes.state.get(watcher._SESSIONS_KEY, None) or {}
+    all_tracked.setdefault(host, {})[short_id] = {
+        "entry": {"name": "alpha", "host": host, "path": path, "description": "d"},
+        "task": "t", "origin": "", "session_id": None, "working": working}
+    env.hermes.state.set(watcher._SESSIONS_KEY, all_tracked)
+
+
 def test_stop_needs_no_confirm(env):
+    track_record(env, "box1", S_A.id)  # k39: a session Hermes tracks is stopped without asking
     out = env.call("claude_sessions", action="stop", host="box1", session=S_A.id)
     assert out["status"] == "ok", out
     [(args, _kw)] = env.calls("sessions.stop")
@@ -787,6 +798,154 @@ def test_stop_and_remove_unknown_name_is_not_found_and_touches_nothing(env, acti
     out = env.call("claude_sessions", action=action, host="box1", session="no-such-session", confirm=True)
     assert out["status"] == "not_found", out
     assert env.calls("sessions.stop") == [] and env.calls("sessions.remove") == []
+
+
+# --- k39 (S4): stop asks for a session Hermes did not start; remove shows which session goes ---
+
+
+def stopped_or_removed(env):
+    return env.calls("sessions.stop") + env.calls("sessions.remove")
+
+
+@pytest.mark.parametrize("working", [True, False])
+def test_stop_of_a_tracked_session_needs_no_confirm(env, working):
+    env.sessions["box1"] = [S_A]
+    track_record(env, "box1", S_A.id, working=working)
+
+    out = env.call("claude_sessions", action="stop", host="box1", session=S_A.id)
+
+    assert out["status"] == "ok", out
+    [(args, _kw)] = env.calls("sessions.stop")
+    assert (args[0].host, args[1]) == ("box1", S_A.id)
+
+
+def test_stop_of_a_tracked_session_by_entry_needs_no_confirm(env):
+    env.sessions["box1"] = [S_A]
+    track_record(env, "box1", S_A.id)
+
+    out = env.call("claude_sessions", action="stop", entry="alpha")
+
+    assert out["status"] == "ok", out
+    assert [a[1] for a, _k in env.calls("sessions.stop")] == [S_A.id]
+
+
+def test_a_record_on_another_host_does_not_make_a_session_tracked(env):
+    env.sessions["box1"] = [S_A]
+    track_record(env, "box2", S_A.id)
+
+    out = env.call("claude_sessions", action="stop", host="box1", session=S_A.id)
+
+    assert out["status"] == "confirm_needed", out
+    assert stopped_or_removed(env) == []
+
+
+def test_stop_of_an_untracked_session_without_confirm_shows_it_and_stops_nothing(env):
+    env.sessions["box1"] = [S_OUT]
+
+    out = env.call("claude_sessions", action="stop", host="box1", session=S_OUT.id)
+
+    assert out["status"] == "confirm_needed", out
+    assert (out["host"], out["id"], out["name"], out["cwd"]) == ("box1", S_OUT.id, S_OUT.name, S_OUT.cwd)
+    assert isinstance(out["description"], str) and out["description"]
+    assert stopped_or_removed(env) == [], "claude stop ran without the confirm"
+
+
+def test_stop_of_an_untracked_session_by_entry_asks_too(env):
+    env.sessions["box1"] = [S_A]
+
+    out = env.call("claude_sessions", action="stop", entry="alpha")
+
+    assert out["status"] == "confirm_needed", out
+    assert out["id"] == S_A.id and out["cwd"] == S_A.cwd
+    assert stopped_or_removed(env) == []
+
+
+@pytest.mark.parametrize("handle", ["name", "uuid"])
+def test_stop_of_an_untracked_session_by_name_or_uuid_asks_with_the_short_id(env, handle):
+    env.sessions["box1"] = [S_OUT]
+    wanted = {"name": S_OUT.name, "uuid": S_OUT.session_id}[handle]
+
+    out = env.call("claude_sessions", action="stop", host="box1", session=wanted)
+
+    assert out["status"] == "confirm_needed", out
+    assert out["id"] == S_OUT.id and out["name"] == S_OUT.name
+    assert stopped_or_removed(env) == []
+
+
+def test_stop_of_an_untracked_session_with_confirm_stops_it(env):
+    env.sessions["box1"] = [S_OUT]
+
+    out = env.call("claude_sessions", action="stop", host="box1", session=S_OUT.id, confirm=True)
+
+    assert out["status"] == "ok", out
+    [(args, _kw)] = env.calls("sessions.stop")
+    assert (args[0].host, args[1]) == ("box1", S_OUT.id)
+
+
+@pytest.mark.parametrize("confirm", ["yes", 1, "true"])
+def test_stop_of_an_untracked_session_with_a_look_alike_confirm_stops_nothing(env, confirm):
+    env.sessions["box1"] = [S_OUT]
+
+    out = env.call("claude_sessions", action="stop", host="box1", session=S_OUT.id, confirm=confirm)
+
+    assert out["status"] == "confirm_needed", out
+    assert env.calls("sessions.stop") == []
+
+
+def test_stop_of_an_untracked_session_the_host_does_not_list_is_not_found(env):
+    env.sessions["box1"] = [S_A]
+
+    out = env.call("claude_sessions", action="stop", host="box1", session="deadbeef")
+
+    assert out["status"] == "not_found", out
+    assert env.calls("sessions.stop") == []
+
+
+def test_remove_without_confirm_names_the_session_from_the_listing(env):
+    env.sessions["box1"] = [S_OUT]
+
+    out = env.call("claude_sessions", action="remove", host="box1", session=S_OUT.id)
+
+    assert out["status"] == "confirm_needed", out
+    assert (out["host"], out["id"], out["name"], out["cwd"]) == ("box1", S_OUT.id, S_OUT.name, S_OUT.cwd)
+    assert "worktree" in json.dumps(out).lower()
+    assert env.calls("sessions.remove") == []
+
+
+def test_remove_of_a_tracked_session_still_needs_confirm(env):
+    env.sessions["box1"] = [S_A]
+    track_record(env, "box1", S_A.id)
+
+    out = env.call("claude_sessions", action="remove", host="box1", session=S_A.id)
+
+    assert out["status"] == "confirm_needed", out
+    assert (out["id"], out["name"], out["cwd"]) == (S_A.id, S_A.name, S_A.cwd)
+    assert env.calls("sessions.remove") == []
+
+
+def test_remove_of_an_unlisted_tracked_session_takes_cwd_from_the_entry(env):
+    env.sessions["box1"] = []  # stopped: no longer listed (k27)
+    track_record(env, "box1", S_A.id, path="/srv/dev/alpha")
+
+    out = env.call("claude_sessions", action="remove", host="box1", session=S_A.id)
+
+    assert out["status"] == "confirm_needed", out
+    assert (out["host"], out["id"], out["name"], out["cwd"]) == ("box1", S_A.id, None, "/srv/dev/alpha")
+    assert env.calls("sessions.remove") == []
+
+
+def test_remove_of_an_unlisted_untracked_session_is_no_error(env):
+    env.sessions["box1"] = []
+
+    out = env.call("claude_sessions", action="remove", host="box1", session="deadbeef")
+
+    assert out["status"] == "confirm_needed", out
+    assert (out["host"], out["id"], out["name"], out["cwd"]) == ("box1", "deadbeef", None, None)
+    assert env.calls("sessions.remove") == []
+
+    again = env.call("claude_sessions", action="remove", host="box1", session="deadbeef", confirm=True)
+    assert again["status"] == "ok", again
+    assert [a[1] for a, _k in env.calls("sessions.remove")] == ["deadbeef"]
 
 
 # k14 finding 2: only the boolean True confirms; truthy look-alikes do not.
@@ -1056,7 +1215,8 @@ BROKEN = "hosts:\n  box1: [unclosed\n"
                 e.raises.__setitem__("transcript.read_result", TranscriptError("cannot read transcript"))),
      "transcript"),
     ("claude_sessions", {"action": "stop", "host": "box1", "session": S_A.id},
-     lambda e: e.raises.__setitem__("sessions.stop", SessionError("claude stop failed on box1")), "stop"),
+     lambda e: (track_record(e, "box1", S_A.id),
+                e.raises.__setitem__("sessions.stop", SessionError("claude stop failed on box1"))), "stop"),
     ("claude_sessions", {"action": "open", "project": "a/b"}, None, "a/b"),
     ("claude_hosts", {"action": "list"}, lambda e: e.path.write_text(BROKEN, encoding="utf-8"), "line"),
     ("claude_hosts", {"action": "accept_entries", "entries": NEW_ENTRIES, "confirm": True},
