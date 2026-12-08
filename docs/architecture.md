@@ -1,0 +1,383 @@
+# hermes-claude-code-sessions: Entwurf
+
+Ergebnis von Karte k1. Stand: 8. Dezember 2026. Die Claude-Code-Fakten sind gegen Claude Code
+2.1.339 unter Linux ausprobiert (Spikes, siehe §10); die Hermes-Schnittstellen sind **noch nicht**
+gegen eine Hermes-Revision geprüft (§9). Nichts davon ist unter Windows geprüft.
+
+Markierung: **[Entscheidung]** hat der Maintainer getroffen, **[Vorschlag]** ist eine Festlegung
+des Entwurfs, die er beim Lesen korrigieren kann, **[Bauende]** bleibt dem Bauenden überlassen.
+
+## 1 Wozu
+
+Hermes wird die eine Oberfläche, über die der Maintainer seine ganze Arbeit anstößt; Hermes ist
+der Manager und Kommunikator. Die eigentliche Arbeit machen Claude-Code-Sitzungen, jede in ihrem
+Projektordner mit dem dort eingerichteten Agenten-Team, ihren Skills und ihrem Board. Das Plugin
+gibt Hermes die Hände dafür: wissen, welche Claude-Arbeitsplätze es auf welchen Rechnern gibt,
+dort Sitzungen starten, ihnen schreiben, Antworten und Freigabe-Abfragen zurückbekommen, sie
+stoppen. Vorbild für das Verhalten ist Skill `claude-cross-session`.
+
+Ziel-Aufbau **[Entscheidung]**: Hermes läuft als Hermes Desktop auf Windows; die Claude-Sitzungen
+laufen auf den Linux-Rechnern des Maintainers; Hermes erreicht sie per ssh.
+
+## 2 Ziele, Nicht-Ziele, Anti-Ziele
+
+**Ziele**
+
+- Ein Verzeichnis der Claude-Arbeitsplätze (Rechner, Ordner, Beschreibung), aus dem Hermes nach
+  der Beschreibung selbst wählt, wohin ein Auftrag gehört.
+- Sitzungen starten, auflisten, ansprechen, stoppen, entfernen; Ergebnis lesen.
+- Einer laufenden Sitzung schreiben und ihre Antwort bekommen.
+- Freigabe-Abfragen gestarteter Sitzungen landen bei Hermes; Hermes beantwortet die meisten selbst
+  und fragt bei Zweifel den Maintainer.
+- Neue Rechner per Zuruf aufnehmen; vorhandene Claude-Projekte dort finden.
+- Ordner mit `CLAUDE.md` auf Zuruf direkt öffnen, auch ohne Eintrag.
+
+**Nicht-Ziele (dieser Entwurf)**
+
+- Claude Code auf einem Rechner installieren, anmelden, Anbieter-Wrapper installieren,
+  agent-construction-kit dort ausführen: Ausblick §8, eigener Entwurf und eigene Karte.
+- Ein Editor- oder Terminal-Ersatz: `claude attach` bleibt der Weg in eine Sitzung hinein.
+- Rechnerübergreifende Erreichbarkeit über Remote Control.
+- Das Claude Agent SDK (§4).
+
+**Anti-Ziele**: Das wäre ein Fehlschlag, auch wenn es technisch läuft:
+
+- Hermes hängt still, weil eine Sitzung auf einen Dialog oder eine Freigabe wartet, die niemand
+  sieht.
+- Hermes startet ungefragt eine neue Sitzung, wo der Maintainer den Stand einer laufenden wissen
+  wollte.
+- Eine Zeichenkette aus dem Modell wird auf einem Linux-Rechner als beliebiger Befehl ausgeführt.
+- Laufende Kosten auf Rechnern, auf denen gerade nichts geschieht.
+- Eine Nachricht einer Claude-Sitzung gilt als Zustimmung des Maintainers.
+
+## 3 Rahmen
+
+- Sprache Python, das Plugin läuft im Hermes-Prozess; keine eigene Laufzeit daneben. Auf den
+  Linux-Rechnern wird nichts installiert außer dem, was Claude Code ohnehin braucht, und einem
+  kleinen Hook-Skript (§6.4).
+- ssh vom Windows-Rechner aus; Zugänge kommen aus der normalen ssh-Konfiguration des Nutzers
+  (`~/.ssh/config`, Agent, Schlüssel). Das Plugin speichert keine Zugangsdaten **[Vorschlag]**.
+- Auf den Linux-Rechnern gilt die Claude-Code-Infrastruktur: `claude --bg`, `claude agents`,
+  Sitzungs-Sockets pro Rechner und Nutzer, `SendMessage` zwischen Sitzungen desselben Rechners.
+- Hermes-Schnittstellen bewegen sich: jede wird vor dem Bau gegen die gepinnte Revision geprüft (§9).
+- Das Repository ist öffentlich: keine Hostnamen, Schlüssel oder persönlichen Pfade in Code,
+  Tests, Karten.
+
+## 4 Wege, die erwogen wurden
+
+Starten, Auflisten, Stoppen, Entfernen und Logs sind CLI-Befehle (`claude --bg`,
+`claude agents --json`, `claude stop|rm|logs`) und brauchen per ssh nichts weiter. Offen war, wie
+Hermes einer laufenden Sitzung schreibt: `SendMessage` gibt es nur als Werkzeug innerhalb einer
+Claude-Sitzung, nicht als CLI-Befehl (geprüft in 2.1.339), und die Antwort geht an den Absender
+zurück, der also eine erreichbare Claude-Sitzung sein muss.
+
+| Weg | Was | Abgewogen |
+|---|---|---|
+| `--resume` | `claude --bg --resume <id> "Nachricht"` | erreicht nur gestoppte Sitzungen; bei laufenden startet eine Kopie |
+| Dauerhaftes Postamt | eine `claude -p`-Sitzung pro Rechner, von Hermes über ssh offen gehalten, ruft für Hermes `SendMessage` auf | trägt (Spike), läuft aber auch, wenn nichts zu tun ist |
+| Postamt als Dienst auf dem Rechner | wie oben, als eigener Dienst mit Puffer | Python, Paket und Dienst auf jedem Rechner; mehr Teile als das Ziel verlangt |
+| Sitzungen als SDK-Sitzungen | Hermes führt seine Sitzungen selbst über das Agent SDK | nicht mit `attach` zu öffnen, sterben mit der Leitung; für fremde Sitzungen braucht es trotzdem einen Absender |
+| **Bote pro Nachricht** | pro Nachricht eine frische `claude -p`-Sitzung, die sendet, auf die Antwort wartet und sich beendet | **gewählt [Entscheidung]**: kostet nur, wenn gesprochen wird; Arbeitssitzungen bleiben normale `--bg`-Sitzungen |
+
+Das Claude Agent SDK ist dasselbe wie der Bote, als Python-Paket verpackt (es startet die CLI mit
+stream-json). Es kann eingebaute Werkzeuge wie `SendMessage` nicht ohne Modell aufrufen und
+brächte ein eigenes CLI-Binary nach Windows. Der Bote spricht das stream-json-Protokoll selbst
+**[Vorschlag]**; wer das SDK doch nimmt, prüft vorher, dass sein Parser das Feld `origin` der
+Peer-Nachricht behält.
+
+## 5 Begriffe und Verzeichnis
+
+- **Rechner**: ein ssh-Ziel (Host-Alias aus der ssh-Konfiguration).
+- **Eintrag** (Arbeitsplatz): Rechner + Ordner + Beschreibung, dazu Voreinstellungen (§5.1).
+- **Sitzung**: eine Claude-Code-Sitzung auf einem Rechner. Zu einem Eintrag gehören null bis
+  viele gleichzeitig laufende Sitzungen **[Entscheidung]**; Zuordnung über `cwd` aus
+  `claude agents --json`.
+- **Bote**: kurzlebige `claude -p`-Sitzung, die eine Nachricht überbringt und auf die Antwort
+  wartet (§6.3).
+
+### 5.1 Inhalt
+
+Pro Rechner:
+
+- Host-Alias.
+- **Suchwurzeln** für das Finden von Projekten, Vorgabe `~/dev` **[Vorschlag]**.
+- **Erlaubte Befehle**: `claude` und die gefundenen `claude_with_*` (§7.1).
+- Standardbefehl des Rechners.
+
+Pro Eintrag:
+
+- Name, Rechner, Ordner, Beschreibung (für Hermes' Auswahl).
+- Befehl (aus der Liste des Rechners), Freigabemodus (`auto`, `manual`, `acceptEdits`,
+  `bypassPermissions`, … wie `--permission-mode` **[Entscheidung]**), optional Modell.
+
+Allgemein: Frist des Boten, Frist der Freigabe-Hooks, Benachrichtigungsziel (§6.5).
+
+### 5.2 Wer schreibt
+
+Hermes nimmt über die Werkzeuge des Plugins Rechner und Einträge auf und ändert sie
+**[Entscheidung]**. Der Konfigurations-Claude des Maintainers auf Windows darf dieselbe Datei von
+Hand bearbeiten. Daraus **[Vorschlag]**: eine eigene, von Hand lesbare YAML-Datei im aktiven
+Hermes-Profil; das Plugin liest sie bei jedem Aufruf neu, schreibt nur über eigene Werkzeuge,
+prüft vor dem Schreiben, erhält Kommentare und lehnt ab statt zu raten, wenn die Datei ungültig
+ist. Genauer Ort und Bibliothek: **[Bauende]**, nach §9.
+
+## 6 Abläufe
+
+### 6.1 Starten
+
+1. Eintrag oder Ordner auflösen (§6.6); Befehl aus Parameter oder Eintrag, nur aus der
+   Erlaubnisliste des Rechners **[Entscheidung]**.
+2. Per ssh im Ordner: `<befehl> --bg -n <name> --permission-mode <modus> --settings <hook-settings> -- "<auftrag>"`.
+   Den Namen vergibt das Plugin (vorhersagbar, eindeutig, aus dem Eintrag abgeleitet), damit die
+   Sitzung später per `SendMessage` unter genau diesem Namen erreichbar ist.
+3. Die kurze ID aus der Ausgabe ist der Griff für `stop`, `rm`, `logs`, `attach`.
+
+Zwei bekannte Fallen, die nicht still enden dürfen:
+
+- `--bg` lehnt Ordner ab, die nie als vertrauenswürdig bestätigt wurden („Workspace not
+  trusted …"). Das Plugin meldet das mit dem Hinweis, den Ordner einmal interaktiv zu öffnen.
+- Eine neue Sitzung kann am Dialog „N new MCP servers found in this project" hängen und zeigt dann
+  `state: working`, ist aber nicht erreichbar. Das Plugin erkennt das (z. B. über `claude logs`
+  oder eine ausbleibende Erreichbarkeit) und meldet es. Ob es pro Eintrag eine Option gibt, MCP
+  ausdrücklich festzulegen: **[Bauende]**.
+
+### 6.2 Auflisten und Zustand
+
+`claude agents --json` per ssh. Beobachtete Felder (2.1.339): `id`, `cwd`, `kind`, `startedAt`,
+`sessionId`, `name`, `state` (`working`, `blocked`, `done`, `failed`), und **nicht immer**
+`pid`, `status` (`busy`, `idle`, `waiting`), `waitingFor` (z. B. `"permission prompt"`). Das
+Plugin verträgt fehlende Felder. Zuordnung zu Einträgen über `cwd`; Sitzungen außerhalb aller
+Einträge werden ebenfalls gezeigt.
+
+### 6.3 Schreiben: Bote pro Nachricht [Entscheidung]
+
+1. Per ssh `claude agents --json`: Läuft im Ordner des Eintrags eine Sitzung?
+2. **Nein**: nichts starten. Ergebnis an Hermes: „Auf <Rechner> läuft für <Eintrag> keine
+   Sitzung." Hermes entscheidet je nach Anliegen: bei einem Auftrag nachfragen oder starten; bei
+   einer Standfrage nicht blind neu starten, sondern das Ergebnis der letzten Sitzung lesen (§6.7).
+   Die Skill des Plugins sagt Hermes das.
+3. **Ja, mehrere**: Hermes wählt, an welche (Parameter); ohne Angabe fragt das Werkzeug zurück.
+4. **Ja**: Bote starten, auf demselben Rechner per ssh, als
+   `claude -p --input-format stream-json --output-format stream-json --verbose --replay-user-messages`
+   mit kleinem Modell, `--permission-mode dontAsk`, `--allowedTools SendMessage,ListAgents`,
+   ohne MCP-Server und ohne die globalen Hooks und Plugins des Nutzers (Isolation per `--bare`
+   oder `--setting-sources`: im Bau ausprobieren). Der Bote nutzt den **Botenbefehl des
+   Rechners**: Vorgabe `claude`. `claude` ist praktisch immer da, denn jeder `claude_with_*`
+   startet es; es kann aber ohne Anmeldung bei einem Claude-Konto sein, wenn der Rechner nur über
+   einen anderen Anbieter läuft. Dann wird der Botenbefehl auf den Standard-Starter des Rechners
+   gestellt **[Vorschlag]**. Beim Aufnehmen des Rechners prüft das Plugin, dass der Botenbefehl
+   antwortet. Ob `SendMessage` über einen Starter eines anderen Anbieters gleich
+   funktioniert, ist nicht geprüft; der Bau prüft das, bevor er einen Starter als Botenbefehl
+   zulässt.
+5. Auftrag an den Boten: `SendMessage` an den Namen der Zielsitzung mit der Nachricht, danach
+   `notify_when_idle` auf dieselbe Sitzung.
+6. Das Plugin prüft im Stream den tatsächlichen `tool_use` (Empfänger, Text) und das
+   `tool_result` (`"success":true`); sonst Fehler an Hermes, nie „gesendet" auf Verdacht.
+7. Warten auf eine Peer-Nachricht im Stream: Ereignis `type: "user"` mit
+   `origin.kind == "peer"`, `origin.name`, `origin.body`, `origin.msg_id`, `origin.from`. Oder auf
+   die Untätig-Meldung (`[Cross-session idle notice] …`) der Zielsitzung.
+8. Antwort an Hermes, stdin schließen, Bote endet. Nach der Frist endet er ohnehin; spätere
+   Antworten liest Hermes aus dem Transkript der Zielsitzung (§6.7).
+
+Ob das Werkzeug bis zur Antwort blockiert oder nach bestätigtem Senden zurückkehrt und die Antwort
+später nachreicht (§6.5): **[Vorschlag]** kurz warten (einstellbar, Vorgabe etwa eine Minute),
+danach zurückkehren und die Antwort nachreichen, falls Hermes das kann (§9).
+
+Bekannte Grenzen: Eine Arbeitssitzung kann Hermes von sich aus nur erreichen, solange ein Bote
+offen ist. Fragen, die eine Sitzung am Ende ihres Auftrags stellt, sieht Hermes in ihrem Ergebnis.
+Jeder Bote ist ein Modellschritt pro Nachricht und Antwort (im Spike ca. 2–4 s und unter einem
+Cent auf Haiku).
+
+### 6.4 Freigaben
+
+Grundsatz **[Entscheidung]**: Die Regeln leben in den Claude-Projekten, nicht in Hermes. Die
+Hauptagenten (etwa perl-developer, agent-developer) und ihre Teams kennen die Regeln ihres
+Projekts und beantworten eine Frage, bevor sie zur Abfrage wird: über die Projekt-Einstellungen,
+den Freigabemodus, die Projektregeln. Das Plugin legt keine eigenen Regel-Listen an. Hermes ist
+die Rückfallebene und prüft dabei gegen den Gesamtauftrag.
+
+Stufen:
+
+1. Freigabemodus pro Eintrag **[Entscheidung]**. Mit `auto` entscheidet der Klassifizierer von
+   Claude Code das meiste selbst; mit `bypassPermissions` wird nichts gefragt.
+2. Was trotzdem fragt, landet bei Hermes, aber **nicht in der Unterhaltung des Maintainers**
+   **[Entscheidung]**: Hermes' Sitzung soll sich nicht mit Projekt-Einzelheiten füllen. Das Plugin
+   lässt die Abfrage getrennt beurteilen, mit Gesamtauftrag, Eintrag, Werkzeug und Eingabe; die
+   Begründung, die die Claude-Sitzung selbst mitschickt, zählt nicht als Grund. Weg dafür
+   **[Vorschlag]**: ein Hilfs-Modellaufruf des Hosts (`ctx.llm` laut Referenz, §9) mit drei
+   möglichen Ergebnissen: erlauben, ablehnen, Zweifel. Nur Zweifel erreichen den Maintainer (§6.5);
+   in die Unterhaltung kommt höchstens eine Zeile.
+3. Antwortet niemand innerhalb der Frist, endet der Hook ohne Entscheidung; die Sitzung zeigt die
+   normale Abfrage (`state: blocked`), und Hermes meldet: „<Sitzung> auf <Rechner> wartet auf eine
+   Freigabe; `claude attach <id>`."
+
+Kommt eine Art Abfrage wiederholt bei Hermes an, ist das ein Hinweis, die Regel im Projekt
+nachzutragen; Hermes schlägt das dem Maintainer vor, statt sie selbst zu behalten **[Vorschlag]**.
+
+Mechanik (im Spike bestätigt): Sitzungen, die das Plugin startet, bekommen per `--settings` einen
+`PermissionRequest`-Hook. Er bekommt Werkzeug, Eingabe und Vorschläge als JSON, legt die Abfrage
+auf dem Rechner ab und wartet auf eine Antwort; die Antwort
+`{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}`
+(oder `deny`) lässt die Sitzung weiterlaufen. Hook-Skript und Settings-Datei legt das Plugin beim
+Aufnehmen des Rechners an einen festen Ort unter dem Home-Verzeichnis des Rechners, mit Version
+**[Vorschlag]**. Ohne zusätzliche Installation: POSIX-Shell oder vorhandenes `python3`
+**[Bauende]**. Wie Hermes neue Abfragen bemerkt (Abfrage im Hintergrund, solange auf dem Rechner
+Hermes-Sitzungen laufen, oder eine offene ssh-Leitung, die wartet): **[Bauende]**, mit den
+Vorgaben „merkt es innerhalb von Sekunden" und „kostet nichts, wenn nichts läuft".
+
+Jede Entscheidung, die Hermes allein trifft, wird mit Sitzung, Werkzeug, Eingabe und Begründung
+protokolliert und ist abrufbar **[Vorschlag]**. Sitzungen, die der Maintainer selbst gestartet
+hat, haben den Hook nicht; ihre Freigaben bleiben bei ihnen.
+
+### 6.5 Rückmeldungen an den Maintainer
+
+Antworten, die nachkommen, Fertig-Meldungen und Freigabe-Zweifel wecken Hermes, statt auf
+Nachfrage zu warten. Hermes bietet dafür, laut Referenz und noch ungeprüft (§9), eine
+Hintergrundaufgabe unter Aufsicht des Hosts (`ctx.spawn_task`) und das Einspeisen einer
+Nachricht in eine bestimmte Unterhaltung (`ctx.inject_message(..., session_key=...)`, für
+Gateway-Unterhaltungen nur mit ausdrücklicher Erlaubnis). Ein eigenes Werkzeug „an Telegram
+senden" baut das Plugin nicht.
+
+Ziel **[Vorschlag]**: Ereignisse gehen in die Unterhaltung, aus der der Auftrag kam (beim Start
+gespeichert). Freigabe-Zweifel gehen an Telegram **[Entscheidung]**: mindestens der Hinweis, dass
+eine Entscheidung wartet; besser die Frage selbst mit Antwort-Auswahl (Knöpfe wie „erlauben",
+„ablehnen", „für diese Sitzung erlauben"), deren Antwort an den wartenden Hook geht. Welcher
+Host-Weg das trägt, prüft §9: Wecken der Telegram-Unterhaltung, die dann mit Hermes' Rückfrage-
+Werkzeug (Toolset `clarify`) Knöpfe zeigt, oder ein Benachrichtigungs- bzw. Ausgabeweg des
+Gateways. Geht nur der Hinweis, ist das der erste Bau, die Knöpfe folgen.
+
+Ersatz, wenn sich Hermes am Ziel nicht wecken lässt (Schnittstelle fehlt, kein dauerhafter
+Schlüssel) **[Vorschlag]**: Das Plugin sammelt Ereignisse als offenen Stand; ein Werkzeug „was
+liegt an" liefert ihn, und die Skill lässt Hermes es zu Beginn jeder Unterhaltung aufrufen.
+Freigaben laufen dann nach der Frist in die normale Abfrage (§6.4 Stufe 3). Das ist eine bekannte
+Grenze, kein Fehler; ein eigener Sendeweg an Telegram wird dafür nicht gebaut.
+
+### 6.6 Einträge wählen und direkt öffnen
+
+- Hermes wählt einen Eintrag nach seiner Beschreibung.
+- „Öffne Projekt X direkt" **[Entscheidung]**: Ordner mit diesem Namen unter den Suchwurzeln der
+  Rechner, der eine `CLAUDE.md` enthält; bei mehreren Treffern fragt Hermes zurück. Danach wie
+  ein Eintrag, nur ohne Beschreibung; von sich aus wählt Hermes solche Ordner nie. Die Skill legt
+  Hermes nahe, bei solchen Projekten die Plugin-Werkzeuge zu nehmen.
+
+### 6.7 Ergebnis lesen
+
+Was eine Sitzung zuletzt gesagt hat, liest das Plugin aus ihrem Transkript auf dem Rechner (Pfad
+aus `sessionId` und `cwd`, wie Claude Code ihn anlegt) und gibt die letzten Antworten des
+Assistenten zurück **[Vorschlag]**. `claude logs` ist Terminalausgabe mit Steuerzeichen und
+taugt dafür nicht.
+
+## 7 Rechner aufnehmen
+
+1. Der Maintainer sagt „nimm Rechner X auf". Das Plugin prüft per ssh (ohne Rückfragen, z. B.
+   `BatchMode=yes`), ob es hinkommt.
+2. **Claude ist da** (§7.1): Befehle erkennen, Hook-Dateien ablegen (§6.4), unter den Suchwurzeln
+   nach Ordnern mit `CLAUDE.md` suchen und daraus Einträge vorschlagen. Der Maintainer wählt aus;
+   Beschreibungen schlägt Hermes aus der jeweiligen `CLAUDE.md` vor.
+3. **Claude ist nicht da**: melden; Installation ist Ausblick (§8).
+
+### 7.1 Befehle erkennen [Entscheidung]
+
+Die Starter `claude_with_<name>` macht das agent-construction-kit (`/agent-machine`, Befehl
+`ack-wrappers`; Vorlage in seiner `SETUP-PROVIDER.md`): ein Skript pro Anbieter in `~/.local/bin`
+(oder `~/bin`, wenn `claude` dort liegt), das Adresse und Modelle setzt, den Schlüssel aus der
+Umgebungsvariable oder aus `~/.config/agent-construction-kit/<name>.env` liest und `claude "$@"`
+startet. Ein Starter des Kits trägt eine eigene Freigabe-Einstellung.
+
+Erkennen **[Vorschlag]**: Ist das Kit auf dem Rechner, liefert `ack-doctor` je Starter eine Zeile
+`wrapper:<name>` mit Status (`ok`: vom Kit gemacht, mit seinen Freigaben; `info`: fremde Datei
+dieses Namens; `warn`: ein Starter nach `SETUP-PROVIDER.md`). Sonst, und zur Ergänzung:
+`ssh <host> 'bash -lc "compgen -c claude_with_"'` (Login-Shell, damit `~/.local/bin` bzw. `~/bin`
+im `PATH` stehen), dazu `claude`; gefiltert auf ein strenges Muster wie `^claude_with_[a-z0-9_]+$`
+(wirft Sicherungskopien wie `claude_with_brain.bak-2026-10-03` heraus), jede mit `command -v`
+bestätigt. Das Ergebnis ist die Erlaubnisliste des Rechners. Der Parameter „Befehl" eines
+Werkzeugaufrufs darf nur daraus wählen; der Wert läuft per ssh in einer Shell.
+
+Beim Bau zu klären: wie `--permission-mode` des Plugins mit der Freigabe-Einstellung eines
+Kit-Starters zusammenspielt (der Starter reicht `"$@"` weiter); ob Sitzungen eines Starters
+dieselben Sitzungs-Sockets nutzen wie `claude` (laut Skill `claude-cross-session` ja; im Spike
+nicht geprüft). Schlüssel liest, zeigt oder überträgt das Plugin dabei nie.
+
+## 8 Ausblick: Rechner einrichten (eigener Entwurf, eigene Karte)
+
+Festgehaltene Vorgaben des Maintainers für später:
+
+- Ist auf einem neuen Rechner kein Claude, installiert Hermes Claude Code und sorgt für die
+  Anmeldung, oder installiert einen `claude_with_xxx` für einen anderen Anbieter.
+- Beim ersten Mal fragt Hermes, welcher Anbieter generell genutzt wird, mit dem Hinweis, dass man
+  jederzeit sagen kann: „nimm Rechner X mit dem MiniMax-Key aus ENV XYZ auf".
+- Danach kann Hermes dort mit dem agent-construction-kit ein Agenten-Team einrichten (technisch
+  eine Sitzung mit `/agent-setup`).
+
+Der Weg dafür existiert schon im agent-construction-kit: `SETUP-PROVIDER.md` (Claude Code
+installieren, Schlüsseldatei, Starter) und `/agent-machine` (Rechner prüfen, Starter per
+`ack-wrappers` anlegen, dann `/agent-setup`). Hermes sollte diesen Weg auf dem Rechner anstoßen,
+nicht nachbauen.
+
+Offen für diesen Entwurf: Anmeldung ohne Browser (`claude setup-token` und Weitergabe des Tokens);
+Installationsweg pro Anbieter; und ein Widerspruch, den der Maintainer entscheiden muss: Das Kit
+verlangt, dass ein Agent einen Schlüssel nie liest, schreibt oder auf eine Befehlszeile bringt und
+dass der Mensch ihn selbst in die Schlüsseldatei einträgt. „Nimm Rechner X mit dem MiniMax-Key aus
+ENV XYZ auf" hieße, dass Hermes den Schlüssel vom Windows-Rechner auf den Linux-Rechner bringt.
+
+## 9 Hermes-Revision und zu prüfende Schnittstellen
+
+Pin **[Vorschlag]**: die Revision, die das Hermes Desktop des Maintainers unter Windows
+tatsächlich hat; k2 liest sie dort ab (wie in hermes-verksted `docs/hermes-interfaces.md`
+beschrieben). Bis dahin dient `ad2b705b4995a958b0a795e9097be661e2d1ef63` (Pin von
+hermes-verksted) als Ausgangspunkt. Vor dem Bau prüft `hccs-worker`
+read-only gegen diese Revision und schreibt das Ergebnis nach `docs/hermes-interfaces.md`:
+
+- Registrierung von Werkzeugen und Mitliefern einer Skill im Plugin-Paket.
+- Wo der Python-Teil unter Hermes Desktop läuft (lokales Gateway oder Backend) und ob dort eine
+  Hintergrundaufgabe (`ctx.spawn_task`) über Minuten leben darf.
+- `ctx.inject_message` mit `session_key` und `allow_gateway_injection`: ob es eine Telegram- oder
+  Desktop-Unterhaltung wecken kann und wie der Schlüssel der Ursprungsunterhaltung beim Werkzeugaufruf
+  zu bekommen ist.
+- Plugin-Konfiguration und -Zustand (`ctx.get_config`, `ctx.state`) und das aktive Profil.
+- Ob Hermes Desktop unter Windows `ssh` aus dem `PATH` starten kann (Windows-OpenSSH).
+- `ctx.llm` (Hilfs-Modellaufruf des Hosts) für die getrennte Beurteilung von Freigaben (§6.4).
+- Telegram: ob ein geweckter Telegram-Zug mit dem Rückfrage-Werkzeug (`clarify`) Knöpfe zeigt und
+  wie die Antwort zurück zum Plugin kommt; sonst welcher Benachrichtigungsweg des Gateways einen
+  Hinweis senden kann (§6.5).
+- Aufbau beim Maintainer **[Annahme]**: ein Hermes-Backend auf dem Windows-Rechner bedient
+  Desktop und Telegram, und der Python-Teil des Plugins läuft dort in einem Prozess. Stimmt das
+  nicht (Gateway als eigener Prozess oder auf einem anderen Rechner), meldet k2 das, bevor gebaut
+  wird; dann wird der Zuschnitt der Hintergrundarbeit neu entschieden.
+
+Fehlt eine Schnittstelle, wird das gemeldet und ein unterstützter Ersatz gewählt, nie eine
+erfunden.
+
+## 10 Was belegt ist und was nicht
+
+Ausprobiert unter Linux, Claude Code 2.1.339, Haiku, Wegwerf-Spikes (alle Sitzungen danach
+gestoppt und entfernt):
+
+- Ein `claude -p`-Bote mit stream-json ruft auf Anweisung genau den verlangten `SendMessage` auf;
+  `tool_use` und `tool_result` stehen im Stream.
+- Die Antwort der Zielsitzung weckt den wartenden Boten ohne weitere Eingabe; mit
+  `--replay-user-messages` erscheint sie roh im Stream mit `origin.kind: "peer"`, `body`,
+  `msg_id` (ohne den Schalter nur als Zusammenfassung des Modells). Ein `UserPromptSubmit`-Hook
+  sieht sie ebenfalls roh.
+- `notify_when_idle` aus dem Boten liefert die Untätig-Meldung.
+- Ein `PermissionRequest`-Hook einer `--bg`-Sitzung hält die Abfrage (`status: waiting`,
+  `waitingFor: "permission prompt"`, `state: blocked`) und nimmt eine Antwort von außen an.
+- `--bg` verweigert nicht vertraute Ordner; ohne MCP-Festlegung hing eine Sitzung am MCP-Dialog;
+  der Bote lud die globalen Hooks und Plugins des Nutzers mit.
+
+Nicht ausprobiert: alles über ssh; Isolation des Boten (`--bare`, `--setting-sources`);
+mehrere Boten gleichzeitig an dieselbe Sitzung; Verhalten bei sehr langen Antworten; alles unter
+Windows; alle Hermes-Schnittstellen.
+
+## 11 Bestätigung durch den Maintainer [Vorschlag]
+
+Nur nach ausdrücklicher Bestätigung: Sitzung entfernen (`rm` löscht auch ihren Worktree), Start im
+Modus `bypassPermissions`, Rechner aufnehmen (legt Hook-Dateien dort ab), Einträge übernehmen.
+Frei: auflisten, schreiben, Ergebnis lesen, stoppen, normal starten, wenn ein Auftrag es verlangt.
+
+## 12 Dem Bauenden überlassen
+
+Namen und Zuschnitt der Hermes-Werkzeuge (ein Werkzeug mit Aktionen oder mehrere), Paketname und
+Ordner (bekommt dann seine Zeile in `OWNERS`), Namensschema der Sitzungen, Format der
+Hook-Ablage, Wahl zwischen Abfrage und offener Leitung für Freigaben, Fristen-Vorgaben,
+Teststrategie gegen echte Claude-Sitzungen (sie stoppen und entfernen, was sie starten).
