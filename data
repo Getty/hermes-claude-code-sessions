@@ -1,0 +1,45 @@
+---
+claimed_at: 2026-12-08T15:27:39Z
+claimed_by: hccs-worker
+class: standard
+completed: 2026-12-08T15:27:39Z
+created: 2026-12-08T15:01:18Z
+id: 66
+priority: high
+started: 2026-12-08T15:01:26Z
+status: done
+tags:
+- merge
+- windows
+title: Merge review-fixes (k34-k41) into main
+updated: 2026-12-08T15:27:44Z
+---
+
+Merge branch review-fixes (k34-k41, review findings S1-S7) into main, which has the k33 work since f87c1ac (k48, k49, k56/k57, k65). One merge commit, no rebase.
+
+Points:
+- S1 is fixed twice: 3378de0 (k34) and 19082a7 (k65). Keep the better fix, keep both tests where meaningful.
+- watcher.py: k38 (blocked + waitingFor "permission prompt", no spool request -> stuck) and k56/k57 (blocked/idle, no own permission request -> once "waiting for an answer") touch the same spot. Both must hold without triggering each other; add a test for the boundary if missing.
+- k39 recut tools.py stop/remove, k36/k37 the watcher: main fixes must fit.
+- SKILL.md is capped at 120 lines (tests/unit/test_skill.py).
+- After the merge: docs/windows-handoff.md minimum SHA to the merge commit; install scan rates the plugin safe since k40, so drop --force if hermes plugins install in a throwaway home confirms it.
+
+Check: make test. Steps: resolve (hccs-worker), review (hccs-reviewer), commit (hccs-release-manager), then the docs step.
+
+Step 1/4: hccs-worker resolves the merge (git merge --no-ff --no-commit review-fixes); Changes left to hccs-release-manager (OWNERS).
+
+2026-12-08 15:02 Step 1 (hccs-worker): git merge --no-ff --no-commit review-fixes started on main 79f6711; conflicts in Changes, remote.py, watcher.py, test_remote.py, test_watcher.py. CLAUDE.md and hccs-core SKILL.md merged cleanly.
+
+2026-12-08 15:09 Step 1 resolved (hccs-worker), merge left in progress (MERGE_HEAD), not committed. remote.py: kept the k65 implementation (stdin.encode('utf-8','replace'), as text mode did; k34's strict encode raises UnicodeEncodeError on a lone surrogate, which json.loads can produce) plus k35 _no_window/creationflags in run and spawn. test_remote.py: both sides' tests kept, no true duplicate. watcher.py/test_watcher.py: both sides kept (k56 _pending + k38 prompt state; _pending set before _hanging in _requests). Conditions disjoint by waitingFor: stuck needs 'permission prompt', asks needs none. Existing tests pin only the negative side of each direction (test_blocked_forms_that_are_not_asking_stay_apart[permission_prompt], test_blocked_with_another_waiting_for_is_not_this_hang[None]); a probe showed each run does produce the other report, but no test asserts it: boundary test missing, for hccs-test-writer. Changes left conflicted and unstaged for hccs-release-manager (two S1 entries, one from each side). make test: 765 passed (686 base + 19 main + 60 review-fixes), Hermes pin a6d60eda. Not exercised on Windows.
+
+Step 1 done: merge resolved by hccs-worker, make test 765 passed, Changes left conflicted for hccs-release-manager. S1: kept k65's run() (stdin encoded with errors=replace) plus k35 creationflags. Step 2/5: hccs-test-writer adds the k38/k56 boundary test (both directions positive) and a lone-surrogate test for remote.run stdin.
+
+Step 2 done: hccs-test-writer added test_blocked_without_a_pending_request_is_told_apart_by_waiting_for (2 cases) and test_lone_surrogate_in_stdin_does_not_raise_and_is_replaced; each shown red under a mutation; make test 768 passed. Step 3/5: hccs-reviewer checks the merge.
+
+Step 3 done: hccs-reviewer pass, own make test 768 passed (pin a6d60eda). Step 4 done: hccs-release-manager resolved Changes (one S1 entry) and wrote merge commit eefca00, make test 768 passed. Step 5/5: docs/windows-handoff.md minimum SHA and install-scan check.
+
+2026-12-08 15:24 Step 5 check (hccs-worker, read-only, Hermes pin a6d60eda = v0.23.6): hermes plugins install from a bare clone (file:// URL, #claude_code_sessions, --ref full SHA, --no-enable, no --force, stdin closed) into a fresh throwaway home under .dev/. At eefca00: exit 0, no prompt, agent.log 'plugin scan passed for claude_code_sessions: Allowed (clean scan)'; verdict SAFE, 3 MEDIUM + 12 LOW findings, no HIGH. Landed in <home>/plugins/claude_code_sessions, pinned revision eefca00. At 79f6711 for comparison: exit 1, Verdict CAUTION (HIGH exfiltration sessions.py:97 printenv HOME), BLOCKED non-interactively. --force is not needed at eefca00 with the pin. First install into the fresh home took 23 s and prepared the isolated runtime (downloaded Python 3.14.9 + uv, uv cache, installs env; about 600 MB in the home); home maintenance also auto-installed the default catalog plugin hermes-mobile-app-connector over the network. Remove + reinstall in the same home: 6 s, no runtime preparation, sizes unchanged. Dev venv and the pinned checkout unchanged. Not exercised on Windows. Throwaway home and bare clone not removed (removal refused), left under .dev/ for the main agent.
+
+Step 5: docs/windows-handoff.md min SHA eefca00, install without --force (worker: real CLI at pin in throwaway home, SAFE, exit 0; 79f6711 CAUTION/blocked). hccs-reviewer pass with two nits, both applied. Next: commit by hccs-release-manager, then done.
+
+Committed: merge eefca00, docs commit e92a9c5 (docs/windows-handoff.md: minimum SHA eefca00, install without --force). Not pushed.
