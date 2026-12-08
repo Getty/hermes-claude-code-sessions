@@ -37,9 +37,16 @@ t=$d/.$2.tmp.$$
 if cat >"$t" && mv -f "$t" "$d/$2"; then printf '%s\n' "$d"; else rm -f "$t"; exit 1; fi
 """
 
+# Spool files older than 11 minutes (mtime) have no hook waiting for them any more: Claude Code
+# ends a hook after 630 s at the latest. A failed removal aborts nothing. `-mmin` is in GNU find,
+# busybox find and BSD find.
+_CLEAN = (r"""find "$d/spool" -type f \( -name '*.req' -o -name '*.ans' -o -name '*.req.tmp' \) """
+          r"""-mmin +11 -exec rm -f {} + 2>/dev/null || :""" + "\n")
+
 # $1 = HOOK_DIR. Per request, each field closed by a NUL: id, content of <id>.req.
 _PENDING = _HOOK_DIR + r"""
 [ -d "$d/spool" ] || exit 0
+""" + _CLEAN + r"""
 for f in "$d"/spool/*.req; do
   [ -f "$f" ] || continue
   n=${f##*/}
@@ -53,10 +60,14 @@ exit 0
 # $1 = HOOK_DIR, $2 = id, stdin = the answer. Exit 3 when no <id>.req waits; nothing is written.
 _ANSWER = _HOOK_DIR + r"""
 s=$d/spool
+""" + _CLEAN + r"""
 [ -f "$s/$2.req" ] || exit 3
 t=$s/.$2.ans.tmp.$$
 cat >"$t" && mv -f "$t" "$s/$2.ans" || { rm -f "$t"; exit 1; }
 """
+
+# $1 = HOOK_DIR. Used by install after the writes; always exits 0.
+_INSTALL_CLEAN = _HOOK_DIR + _CLEAN + "exit 0\n"
 
 
 class HookError(Exception):
@@ -118,6 +129,7 @@ def install(remote: Remote) -> str:
                 _SCRIPT_PLACEHOLDER, shlex.quote(hook_dir + "/permission-hook.sh"))
     _write(remote, "hook-settings.json", json.dumps(settings, indent=2) + "\n")
     _write(remote, "VERSION", _package_version() + "\n")
+    _bash(remote, _INSTALL_CLEAN, HOOK_DIR)  # best effort: its result is not looked at
     return hook_dir + "/hook-settings.json"
 
 

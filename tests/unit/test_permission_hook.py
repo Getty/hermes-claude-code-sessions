@@ -29,6 +29,7 @@ Decisions of the test writer (not of the maintainer):
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -107,10 +108,10 @@ def package_version():
 
 # ---- the hook script -------------------------------------------------------------------------
 
-def start_hook(home, payload=None, timeout="2"):
+def start_hook(home, payload=None, timeout="2", argv=None, env=None):
     assert HOOK.is_file(), "missing %s" % HOOK
-    env = dict(os.environ, HOME=str(home), HCCS_HOOK_TIMEOUT=timeout)
-    proc = subprocess.Popen(["sh", str(HOOK)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    env = dict(os.environ, HOME=str(home), HCCS_HOOK_TIMEOUT=timeout, **(env or {}))
+    proc = subprocess.Popen(argv or ["sh", str(HOOK)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True, env=env)
     proc.stdin.write(json.dumps(HOOK_INPUT if payload is None else payload))
     proc.stdin.close()
@@ -553,3 +554,264 @@ def test_answer_writes_ans_with_0600(home, loose_umask):
 
     assert oct(mode(spool(home) / "priv-1.ans")) == oct(0o600)
     assert oct(mode(spool(home))) == oct(0o700)
+
+
+# ---- spool hygiene (k19, rulings H1-H4 of the main agent) -------------------------------------
+#
+# H1: a spool file (*.req, *.ans, *.req.tmp) is stale when its mtime lies more than 11 minutes
+# back, beyond the settings timeout of 630 s after which no hook waits for it any more.
+# H2: pending removes stale files before listing, answer before it checks for <id>.req (a stale
+# request then counts as not pending), install after writing; a failed removal aborts nothing.
+# H3: the hook removes an existing <id>.ans before it files its request.
+# H4: HCCS_HOOK_TIMEOUT counts only as a whole number 1 to 600 (at most three digits once leading
+# zeros are stripped); anything else, oversized digit strings too, gives 600.
+#
+# Decisions of the test writer: "stale" is tested at 12 minutes and two days, "fresh" at 0 and 10
+# minutes, clear of the 11-minute edge, where find implementations round differently. Files of
+# other names stay, stale or not. The hook tests run under dash and bash.
+
+STALE = 12 * 60
+SPOOL_KINDS = (".req", ".ans", ".req.tmp")
+ORPHAN = {"hookSpecificOutput": {"hookEventName": "PermissionRequest",
+                                 "decision": {"behavior": "deny", "message": "verwaiste Antwort"}}}
+
+
+def age(path, seconds):
+    t = time.time() - seconds
+    os.utime(path, (t, t))
+
+
+def put_spool_file(home, name, seconds_old, text=None):
+    spool(home).mkdir(parents=True, exist_ok=True)
+    path = spool(home) / name
+    path.write_text(json.dumps(dict(HOOK_INPUT, received_at="2026-12-08T10:00:00Z"))
+                    if text is None else text)
+    age(path, seconds_old)
+    return path
+
+
+def spool_names(home):
+    return sorted(p.name for p in spool(home).iterdir())
+
+
+def put_mixed_spool(home):
+    """Stale and fresh files of every kind plus a stale foreign file; return the names to keep."""
+    keep = ["notes.txt"]
+    for kind in SPOOL_KINDS:
+        put_spool_file(home, "old" + kind, STALE)
+        put_spool_file(home, "ancient" + kind, 2 * 24 * 3600)
+        put_spool_file(home, "new" + kind, 0)
+        put_spool_file(home, "ten" + kind, 10 * 60)
+        keep += ["new" + kind, "ten" + kind]
+    put_spool_file(home, "notes.txt", STALE, text="not ours")
+    return keep
+
+
+def call_pending(home):
+    permissions_mod().pending(make_remote())
+    return []
+
+
+def call_answer(home):
+    put_req(home, "live-1", "2026-12-08T10:00:01Z")
+    permissions_mod().answer(make_remote(), "live-1", "allow")
+    return ["live-1.ans", "live-1.req"]
+
+
+def call_install(home):
+    permissions_mod().install(make_remote())
+    return []
+
+
+CALLERS = pytest.mark.parametrize("call", [call_pending, call_answer, call_install],
+                                  ids=["pending", "answer", "install"])
+
+
+@CALLERS
+def test_stale_spool_files_are_removed_fresh_ones_stay(home, call):
+    keep = put_mixed_spool(home)
+
+    extra = call(home)
+
+    assert spool_names(home) == sorted(keep + extra)
+
+
+def test_pending_does_not_list_stale_requests(home):
+    put_spool_file(home, "old-1.req", STALE)
+    put_spool_file(home, "new-1.req", 0)
+
+    found = permissions_mod().pending(make_remote())
+
+    assert [r.id for r in found] == ["new-1"]
+
+
+@pytest.mark.parametrize("behavior", ["allow", "deny"])
+def test_answer_on_stale_request_raises_not_pending_and_writes_nothing(home, tmp_path, behavior):
+    put_spool_file(home, "old-1.req", STALE)
+
+    with pytest.raises(permissions_mod().NotPending, match="keine offene Abfrage old-1"):
+        permissions_mod().answer(make_remote(), "old-1", behavior, "x")
+
+    assert spool_names(home) == [], "the stale request is removed, no answer is written"
+    assert ssh_calls(tmp_path) == 1, "cleanup, check and write stay one remote call"
+
+
+@pytest.fixture
+def unremovable_stale_file(home):
+    """A stale .req in a read-only directory of the spool: removing it fails (unless root)."""
+    locked = spool(home) / "locked"
+    locked.mkdir(parents=True)
+    put_spool_file(home, "locked/stuck.req", STALE)
+    locked.chmod(0o500)
+    yield locked
+    locked.chmod(0o700)
+
+
+@CALLERS
+def test_failed_cleanup_aborts_nothing(home, unremovable_stale_file, call):
+    put_spool_file(home, "old.req", STALE)
+    put_spool_file(home, "new.req", 0)
+
+    extra = call(home)  # must not raise
+
+    assert spool_names(home) == sorted(["locked", "new.req"] + extra)
+
+
+# ---- the hook drops an orphan answer of its own id (H3) ---------------------------------------
+
+SHELLS = pytest.mark.parametrize("shell", ["dash", "bash"])
+
+
+def shell_path(shell):
+    path = shutil.which(shell)
+    if path is None:
+        pytest.skip("%s is not installed" % shell)
+    return path
+
+
+@SHELLS
+def test_hook_removes_orphan_answer_of_its_id_before_filing(home, tmp_path, shell):
+    # Couples to the id scheme "<UTC %Y%m%d%H%M%S>-<pid of the hook shell>": a gate holds the
+    # wrapper until orphans for every id the hook can pick in the next seconds lie in the spool;
+    # `exec` keeps the pid, so $$ in the hook is proc.pid.
+    gate = tmp_path / "gate"
+    argv = ["sh", "-c", 'while [ ! -e "$1" ]; do sleep 0.02; done; exec "$2" "$3"', "_",
+            str(gate), shell_path(shell), str(HOOK)]
+    proc = start_hook(home, timeout="30", argv=argv)
+    now = time.time()
+    predicted = {time.strftime("%Y%m%d%H%M%S", time.gmtime(now + s)) + "-%d" % proc.pid
+                 for s in range(-1, 10)}
+    for id in predicted:
+        put_spool_file(home, id + ".ans", 0, text=json.dumps(ORPHAN))
+    gate.touch()
+
+    deadline = time.time() + 5
+    reqs = []
+    while time.time() < deadline and proc.poll() is None and not reqs:
+        reqs = sorted(spool(home).glob("*.req"))
+        time.sleep(0.02)
+    if proc.poll() is not None:
+        rc, out, err = finish(proc)
+        raise AssertionError("the hook ended without waiting (rc %s), printing %r; stderr %r"
+                             % (rc, out, err))
+    assert len(reqs) == 1, "no .req within 5s"
+    [req] = reqs
+    assert req.stem in predicted, "the id scheme changed (%s); this test predicts it" % req.stem
+    assert not req.with_suffix(".ans").exists()
+
+    hermes_answers(req, ALLOW)
+    rc, out, _err = finish(proc)
+
+    assert rc == 0
+    assert json.loads(out) == ALLOW
+
+
+# ---- HCCS_HOOK_TIMEOUT is 1..600, otherwise 600 (H4) ------------------------------------------
+
+class FakeClock:
+    """`date +%s` for the hook, read from a file; every other `date` call goes to the real one.
+
+    Couples to the hook measuring its wait with `date +%s`. Each `+%s` call is logged, so the test
+    knows when the hook has looked at the clock.
+    """
+
+    T0 = 1_800_000_000
+
+    def __init__(self, tmp_path):
+        self.now = tmp_path / "clock"
+        self.log = tmp_path / "clock.calls"
+        bindir = tmp_path / "fakebin"
+        bindir.mkdir()
+        real = shutil.which("date")
+        script = bindir / "date"
+        script.write_text('#!/bin/sh\n'
+                          'if [ "$1" = "+%%s" ] && [ -n "$FAKE_CLOCK" ]; then\n'
+                          '  echo x >>"$FAKE_CLOCK_LOG"; cat "$FAKE_CLOCK"; exit 0\n'
+                          'fi\n'
+                          'exec %s "$@"\n' % real)
+        script.chmod(0o755)
+        self.env = {"PATH": "%s:%s" % (bindir, os.environ["PATH"]),
+                    "FAKE_CLOCK": str(self.now), "FAKE_CLOCK_LOG": str(self.log)}
+        self.set(0)
+
+    def set(self, seconds):
+        tmp = self.now.with_suffix(".tmp")
+        tmp.write_text("%d\n" % (self.T0 + seconds))
+        tmp.rename(self.now)
+
+    def calls(self):
+        return len(self.log.read_text().splitlines()) if self.log.exists() else 0
+
+    def await_looks(self, proc, count, seconds=5):
+        """Wait until the hook read the clock `count` more times, or ended."""
+        target = self.calls() + count
+        deadline = time.time() + seconds
+        while time.time() < deadline and proc.poll() is None:
+            if self.calls() >= target:
+                return
+            time.sleep(0.02)
+        if proc.poll() is None:
+            raise AssertionError("the hook did not read `date +%%s` within %ss" % seconds)
+
+
+def assert_limit(home, tmp_path, shell, value, limit):
+    """The hook waits at limit-1 s and has ended without output at limit+1 s."""
+    clock = FakeClock(tmp_path)
+    proc = start_hook(home, timeout=value, argv=[shell_path(shell), str(HOOK)], env=clock.env)
+    try:
+        wait_for_reqs(home)
+        clock.await_looks(proc, 2)  # the start time is taken
+
+        clock.set(limit - 1)
+        clock.await_looks(proc, 2)  # one full check with the new time
+        assert proc.poll() is None, (
+            "HCCS_HOOK_TIMEOUT=%r: the hook ended at +%d s; the limit should be %d s"
+            % (value, limit - 1, limit))
+
+        clock.set(limit + 1)
+        try:
+            out, _err = proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            raise AssertionError("HCCS_HOOK_TIMEOUT=%r: the hook still waits at +%d s; the limit "
+                                 "should be %d s" % (value, limit + 1, limit)) from None
+        assert (proc.returncode, out) == (0, "")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.communicate()
+
+
+@SHELLS
+@pytest.mark.parametrize("value", [
+    "0", "000", "601", "0601", "999", "99999999999999999999", "abc", "12abc", "-5", "",
+], ids=["zero", "zeros", "601", "0601", "999", "oversized", "abc", "12abc", "minus5", "empty"])
+def test_hook_timeout_outside_1_to_600_gives_600(home, tmp_path, shell, value):
+    assert_limit(home, tmp_path, shell, value, 600)
+
+
+@SHELLS
+@pytest.mark.parametrize("value,limit", [
+    ("1", 1), ("5", 5), ("0005", 5), ("009", 9), ("599", 599),
+], ids=["1", "5", "0005", "009", "599"])
+def test_hook_timeout_in_range_is_honoured(home, tmp_path, shell, value, limit):
+    assert_limit(home, tmp_path, shell, value, limit)

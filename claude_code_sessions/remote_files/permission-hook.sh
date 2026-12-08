@@ -9,7 +9,12 @@
 
 spool=$HOME/.local/state/hermes-claude-code-sessions/spool
 limit=${HCCS_HOOK_TIMEOUT:-600}
+# Only a whole number 1..600 counts (so the hook ends before the settings timeout of 630 s):
+# strip leading zeros (no octal), then at most three digits and a range check; else 600.
 case $limit in '' | *[!0-9]*) limit=600 ;; esac
+limit=${limit#"${limit%%[!0]*}"}
+case $limit in '' | ????*) limit=600 ;; esac
+[ "$limit" -ge 1 ] && [ "$limit" -le 600 ] 2>/dev/null || limit=600
 
 input=$(cat) || exit 0
 input=${input#"${input%%[![:space:]]*}"}
@@ -26,6 +31,7 @@ tmp=$spool/$id.req.tmp
 
 umask 077  # tool_input can hold secrets: spool 0700, files 0600
 mkdir -p "$spool" 2>/dev/null || exit 0
+rm -f "$ans"  # an orphan answer of a killed predecessor with the same id (pid reuse)
 trap 'rm -f "$tmp" "$req" "$ans"' EXIT
 trap 'exit 0' HUP INT TERM
 

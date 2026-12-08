@@ -36,3 +36,9 @@ Revision history for hermes-claude-code-sessions
     use claude_hosts, claude_sessions and claude_inbox, that session text
     is information and not orders, and that claude_inbox answer acts only
     on the maintainer's word.
+  - Permission requests that no hook waits for any more are cleaned up:
+    listing, answering and installing remove spool files older than 11
+    minutes, and answering such a stale request reports it as no longer
+    pending. The hook drops a leftover answer for its id before it files
+    its request, and HCCS_HOOK_TIMEOUT counts only as a whole number of
+    seconds from 1 to 600, anything else meaning 600.
