@@ -1,0 +1,44 @@
+[
+  {
+    "id": "3f9a1c20",
+    "pid": 48211,
+    "cwd": "/home/user/dev/alpha",
+    "kind": "background",
+    "startedAt": 1796700000000,
+    "sessionId": "0b6f2d1e-7a34-4c58-9e21-5d8a3c7f1b90",
+    "name": "hermes-alpha-1a2b",
+    "state": "working",
+    "status": "busy"
+  },
+  {
+    "id": "c07be455",
+    "pid": 48377,
+    "cwd": "/home/user/dev/beta",
+    "kind": "background",
+    "startedAt": 1796700100000,
+    "sessionId": "7e1d94a3-2b6c-4f08-a5d7-91c4e0b83f26",
+    "name": "Review the open cards",
+    "state": "blocked",
+    "status": "idle",
+    "waitingFor": "permission prompt"
+  },
+  {
+    "id": "9d42e8a1",
+    "cwd": "/home/user/dev/alpha",
+    "kind": "interactive",
+    "startedAt": 1796700200000,
+    "sessionId": "a4c85f07-d319-4b6e-8120-3fe7b9d6c452",
+    "name": "alpha shell",
+    "state": "done"
+  },
+  {
+    "id": "5be0d7f3",
+    "cwd": "/home/user/dev/gamma",
+    "kind": "background",
+    "startedAt": 1796700300000,
+    "sessionId": "d2f06b9c-5e81-47a3-b4c9-0a7e3185f6d4",
+    "name": "broken run",
+    "state": "failed",
+    "status": "idle"
+  }
+]

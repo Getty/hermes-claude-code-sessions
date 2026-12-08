@@ -3,3 +3,6 @@ Revision history for hermes-claude-code-sessions
 {{$NEXT}}
   - Discover the Claude commands (claude, claude_with_*) and the project
     folders holding a CLAUDE.md on a machine, and find a project by name.
+  - List the Claude Code sessions of a project entry, start one in the
+    background and stop or remove one by its short id; a folder Claude
+    does not trust yet is reported instead of started.

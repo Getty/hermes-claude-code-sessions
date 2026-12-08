@@ -1,0 +1,139 @@
+"""Sessions on a remote host: list, address by folder, start, stop, remove.
+
+Everything goes through the ssh layer (`remote.run`); nothing here starts a process itself.
+`command` and `permission_mode` are not checked against the allow list here (the tool layer
+does that), but `permission_mode` must be a known mode.
+"""
+from __future__ import annotations
+
+import json
+import re
+import secrets
+from dataclasses import dataclass
+
+from . import remote as _remote
+from .registry import PERMISSION_MODES, Entry
+from .remote import Remote
+
+_ID = re.compile(r"[0-9a-f]{8}")  # the short id `claude agents --json` reports and `--bg` prints
+_BACKGROUNDED = re.compile(r"backgrounded\s*\S?\s*([0-9a-f]{8})")
+
+
+class SessionError(Exception):
+    """`claude` ran on the host and exited non-zero; the text carries its stderr."""
+
+
+class StartError(SessionError):
+    """Starting failed: kind is "untrusted" (folder never trusted) or "failed"."""
+
+    def __init__(self, kind: str, text: str):
+        self.kind = kind
+        super().__init__(text)
+
+
+@dataclass
+class SessionInfo:
+    id: str
+    session_id: str | None = None
+    cwd: str | None = None
+    kind: str | None = None
+    name: str | None = None
+    state: str | None = None
+    status: str | None = None
+    waiting_for: str | None = None
+    pid: int | None = None
+
+
+def parse_agents(text: str) -> list[SessionInfo]:
+    data = json.loads(text)
+    if not isinstance(data, list):
+        raise ValueError("claude agents --json: expected a list")
+    out = []
+    for item in data:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            continue
+        pid = item.get("pid")
+        out.append(SessionInfo(
+            id=item["id"], session_id=item.get("sessionId"), cwd=item.get("cwd"),
+            kind=item.get("kind"), name=item.get("name"), state=item.get("state"),
+            status=item.get("status"), waiting_for=item.get("waitingFor"),
+            pid=pid if isinstance(pid, int) else None))
+    return out
+
+
+def _check_id(id: str) -> None:
+    if not isinstance(id, str) or not _ID.fullmatch(id):
+        raise ValueError("invalid session id: %r" % (id,))
+
+
+def _output(done: _remote.Completed) -> str:
+    return (done.err or done.out).strip()
+
+
+def list_sessions(remote: Remote) -> list[SessionInfo]:
+    done = _remote.run(remote, ["claude", "agents", "--json"])
+    if done.rc != 0:
+        raise SessionError("claude agents --json failed on %s: %s" % (remote.host, _output(done)))
+    return parse_agents(done.out)
+
+
+def _norm(path: str) -> str:
+    return path.rstrip("/") or "/"
+
+
+def sessions_for(entry: Entry, sessions: list[SessionInfo], home: str | None = None) -> list[SessionInfo]:
+    path = entry.path
+    if path == "~" or path.startswith("~/"):
+        if not home:
+            return []
+        path = _norm(home) + path[1:]
+    want = _norm(path)
+    return [s for s in sessions if s.cwd is not None and _norm(s.cwd) == want]
+
+
+def new_session_name(entry_name: str) -> str:
+    return "hermes-%s-%s" % (entry_name, secrets.token_hex(2))
+
+
+def start_argv(command: str, *, name: str, permission_mode: str, hook_settings: str,
+               prompt: str, model: str | None) -> list[str]:
+    return [command, "--bg", "-n", name, "--permission-mode", permission_mode,
+            "--settings", hook_settings, *(["--model", model] if model else []), "--", prompt]
+
+
+def start(remote: Remote, entry: Entry, prompt: str, *, command: str, permission_mode: str,
+          name: str, hook_settings: str) -> str:
+    if permission_mode not in PERMISSION_MODES:
+        raise ValueError("invalid permission_mode: %r" % (permission_mode,))
+    argv = start_argv(command, name=name, permission_mode=permission_mode,
+                      hook_settings=hook_settings, prompt=prompt, model=entry.model)
+    done = _remote.run(remote, argv, cwd=entry.path)
+    text = (done.err + "\n" + done.out).strip()
+    if "Workspace not trusted" in text:
+        raise StartError("untrusted", "%s Open the folder once interactively with claude to trust it."
+                         % _output(done))
+    if done.rc != 0:
+        raise StartError("failed", "%s exited %d: %s" % (command, done.rc, _output(done)))
+    found = _BACKGROUNDED.search(done.out)
+    if not found:
+        raise StartError("failed", "no session id in the output of %s: %s" % (command, done.out.strip()))
+    return found.group(1)
+
+
+def _manage(remote: Remote, verb: str, id: str) -> None:
+    _check_id(id)
+    done = _remote.run(remote, ["claude", verb, id])
+    if done.rc != 0:
+        raise SessionError("claude %s %s failed on %s: %s" % (verb, id, remote.host, _output(done)))
+
+
+def stop(remote: Remote, id: str) -> None:
+    _manage(remote, "stop", id)
+
+
+def remove(remote: Remote, id: str) -> None:
+    _manage(remote, "rm", id)
+
+
+def looks_stuck_on_mcp_dialog(logs_text: str) -> bool:
+    return "new MCP servers found" in logs_text
