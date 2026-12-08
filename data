@@ -1,0 +1,40 @@
+---
+claimed_at: 2026-12-08T23:26:08Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-08T23:26:08Z
+created: 2026-12-08T21:45:48Z
+id: 76
+priority: high
+started: 2026-12-08T21:46:41Z
+status: done
+tags:
+- windows
+- remote
+- hosts
+title: 'Windows target: detect it at add and run every call through one constant PowerShell
+  bootstrap into Git-Bash'
+updated: 2026-12-08T23:26:08Z
+---
+
+Design: docs/architecture.md 7.2 points 1-3. claude_hosts add detects a Windows host with a probe harmless under sh, cmd.exe and PowerShell, finds Git for Windows (HKLM then HKCU SOFTWARE\GitForWindows InstallPath -> <...>\bin\bash.exe) and records os + bash path on the host (no record = POSIX as today). Every remote call on a Windows host is the constant command powershell -NoProfile -NonInteractive -EncodedCommand <bootstrap>; exe, args (Windows rules), cwd and a marker travel as the first stdin line in base64; rc comes back in a trailer line. The program is the recorded Git-Bash with -lc <script> <args>, so the existing sh scripts stay. Prior art: the read-only survey scripts under .dev/scratch/win-survey/ (transport2.py, checks2.py), tested on the Windows test VM. Missing Git for Windows: clear error. Check: make test, then live on the Windows test VM with DefaultShell Git-Bash and the default (cmd.exe): add, the quoting trap, a 12000+ char prompt, exit codes.
+
+Interface (main agent): registry.Host gains os ("posix"|"windows", default posix, written to YAML only for windows; old files load as posix) and bash (Git-Bash path, windows only). remote.Remote gains os/bash. Windows run/spawn: the ssh command after -- is one constant BOOTSTRAP command (only [A-Za-z0-9 +/=-]); stdin starts with a header line (base64 exe, args by Windows rules, cwd, marker) then the caller stdin; out drops login output and the trailer "<marker> rc=<n>", rc comes from the trailer; spawn stdout hides the trailer. Detection: a probe harmless under sh, cmd.exe and PowerShell; on Windows Git for Windows from HKLM then HKCU SOFTWARE\GitForWindows InstallPath + \bin\bash.exe; none -> clear error. claude_hosts add detects and records; Deps.remote builds the Remote with the host os/bash. Current step: 1 failing tests (hccs-test-writer).
+
+Step 1 done (hccs-test-writer): new tests/winboot.py (inverse of list2cmdline, header decode), tests/fake_ssh_windows (bootstrap side of the protocol), unit/test_remote_windows.py, unit/test_detect_os.py, changes in test_registry.py/test_tools.py. make test (main agent): 43 failed / 1046 passed, all missing feature. Names fixed: Host.os/bash; Remote(os, bash); remote.WINDOWS_COMMAND; header "<b64 exe> <b64 args> <b64 cwd|-> <marker>"; trailer "\n<marker> rc=<n>"; missing trailer -> RemoteError unreachable; discovery.detect_os -> HostOs(os, bash), discovery.PROBE_COMMAND (uname -s), discovery.GitForWindowsMissing; reg query HKLM then HKCU run directly through the bootstrap; tools.remote_factory(hermes) used for Deps.remote. Current step: 2 build + live check on the Windows test VM (hccs-worker).
+
+Step 2 done (hccs-worker): remote.py WINDOWS_COMMAND (2982 chars, PowerShell bootstrap, progress off, no module-loading cmdlets), Git-Bash gets only -lc BASH_READER; the real script follows on stdin up to a NUL, then the caller stdin (live: Git-Bash splits its command line by its own rules, 19 args in, 8 out). run_raw (probe), run_native (reg query). discovery.detect_os/HostOs/GitForWindowsMissing, PROBE_COMMAND uname -s. registry Host.os/bash, tools.remote_factory, __init__ uses it. make test 1089 passed. Live on the Windows test VM, DefaultShell Git-Bash and cmd.exe (value deleted, restored to C:\Program Files\Git\bin\bash.exe, read back identical): detect, quoting trap 19/19, 20000-char arg, 54 KB stdin, rc 0/5/255, claude --version/agents, spawn streaming, trust_folder, claude --bg haiku 14272-char prompt (sha match), stop/rm: all OK. Not live: PowerShell/pwsh DefaultShell, full add flow, messenger. Main agent: architecture 7.2 point 3 updated (reader on stdin). Current step: 3 review (hccs-reviewer).
+
+Step 3 review round 1 (hccs-reviewer): make test 1089 passed, posix command byte-identical to 5a66909, 6 mutations caught; back (return 1 of 2): F1 the card check asks for add live, only detect ran; F2 spawn holdback: dropping the line after an empty line survives all tests (code is right, no test); F3 reg.exe output is likely OEM code page, decoded as UTF-8: a Git path with a non-ASCII profile name breaks (unverified); F4 nits: empty InstallPath -> " \bin\bash.exe", InstallPath "C:\" -> "C:bin\bash.exe", REG_EXPAND_SZ not expanded; F5 NUL in an argument -> bash syntax error on Windows, ValueError on posix. Bootstrap: removing $ProgressPreference survives all tests. Decision (main agent): tests first (hccs-test-writer) for F2, F4 (empty -> GitForWindowsMissing, root joins to C:\bin\bash.exe), F5 (ValueError like posix), a static bootstrap test (progress off, no Verb-Noun cmdlets); then hccs-worker: green, F3 fixed and checked live with an HKCU test value holding an umlaut (removed afterwards), REG_EXPAND_SZ rejected or expanded (worker states which), and claude_hosts add run live on the VM through the plugin handler with a throwaway registry (scan proposals are k77). Current step: 4 failing tests (hccs-test-writer).
+
+Step 4 done (hccs-test-writer): 8 failed / 1099 passed: F4 empty InstallPath (3 shells) and drive-root join, F5 NUL in arg/cwd for run/spawn (posix raises ValueError embedded null byte). F2 empty-line tests and the static bootstrap tests pass now and catch their mutations (7 spawn tests on the holdback mutation; progress line removal). Current step: 5 fix + F3 live + add live (hccs-worker).
+
+Step 5 done (hccs-worker): F4/F5 green; F3 bootstrap sets [Console]::OutputEncoding to UTF-8 before starting a program (3174 chars), live: HKCU test value "C:\Users\Jürgen Groß\Git" read back exact (old bootstrap gave CP437 bytes), test key deleted; REG_EXPAND_SZ rejected (counts as missing, live checked); discovery.git_bash_at(windows, key) split out. add live via the plugin handler (DefaultShell Git-Bash, throwaway registry): confirm_needed without confirm; with confirm ok in 23.9 s: windows + Git-Bash path, commands [claude], hook files in C:\Users\<user>\.local\state\hermes-claude-code-sessions (byte-identical to the pre-existing survey files), messenger_ok, host saved with os/bash; scan [] (no ~/dev on the VM; k77). make test 1107 passed. Main agent: architecture 7.2 point 1 notes REG_SZ only and the UTF-8 code page. Current step: 6 two unit tests (encoding line, REG_EXPAND_SZ) (hccs-test-writer), then review round 2.
+
+Step 6 done (hccs-test-writer): bootstrap UTF-8 output test, two REG_EXPAND_SZ tests (fake_ssh_windows got FAKE_GIT_HKLM_TYPE/HKCU_TYPE); mutations caught; make test 1110 passed. Current step: 7 review round 2 (hccs-reviewer).
+
+Step 7 review round 2 (hccs-reviewer): code pass, make test 1110 passed, round-1 F1-F5 closed (F1 for Git-Bash), 4 own mutations caught. Open for the card check: add + the umlaut reg read live under DefaultShell cmd.exe with the final bootstrap (step 2 ran cmd before the encoding line). Follow-ups for a new card: uname "Windows_NT" (busybox/uutils) taken as posix; bash path never checked to exist; WOW6432Node/scoop/portable Git have no key; ~ resolved by PowerShell $HOME in the bootstrap vs Git-Bash $HOME elsewhere (k77 picks one). Main agent: architecture 7.2 nits fixed. Current step: 8 live check under cmd.exe (hccs-worker), no code change.
+
+Step 8 live under DefaultShell cmd.exe (hccs-worker, final bootstrap): detect_os, umlaut reg read via git_bash_at (exact), quoting trap 19/19, 20000-char arg, 57 KB stdin, rc 5/0/255, add without/with confirm (os/bash saved, messenger_ok), spawn streaming: all OK. DefaultShell before/after C:\Program Files\Git\bin\bash.exe, no CommandOption, read back identical. Hook files byte-identical; messenger-probe transcript deleted. Card check met. Current step: 9 commit (hccs-release-manager).
+
+Committed 5a1c7b0 (hccs-release-manager): make test 1110 passed, not pushed. Paths on Windows hosts follow in k77.
