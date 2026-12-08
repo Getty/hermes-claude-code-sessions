@@ -1,0 +1,44 @@
+---
+class: standard
+completed: 2026-12-08T14:57:12Z
+created: 2026-12-08T13:00:32Z
+id: 56
+priority: high
+started: 2026-12-08T14:57:12Z
+status: done
+tags:
+- watcher
+- live
+title: A session that ends its turn with a question is never reported
+updated: 2026-12-08T14:57:12Z
+---
+
+Real Hermes run (k31, step 2): after k48 a session asks in plain text and ends its turn; claude agents then shows status idle, state blocked (not done) for minutes. The watcher treats only done/failed as finished, so no wake and no inbox event: Hermes never learns the session asks. Provisional decision (main agent): a tracked session that is blocked and idle with no pending permission request of its own is reported once as waiting for input (wake to the origin conversation, else inbox), with the tail of its last reply as for a finished session; the mark clears when it leaves that state. Overlaps the k38 condition (blocked at the permission prompt), keep them apart. Done: fixture from a live recording, failing test, fix, make test green, verified live.
+
+Step 1/4: live recording + failing tests (hccs-test-writer).
+
+2026-12-08 13:07 Step 1/4 done by test-writer. Live recording (Claude Code 2.1.339, haiku, throwaway folder under .dev/scratch): after the turn that asked in plain text, claude agents --json showed status idle, state blocked, NO waitingFor (stable over 60 s); a finished session in the same run: status idle, state done, no waitingFor. So waitingFor does not separate input needed from a permission prompt by presence alone: the existing fixture's permission prompt has waitingFor 'permission prompt', the MCP dialog form (k26) has blocked with no status; discriminator in the tests: blocked + status idle + no waitingFor + no pending spool request of the session. Fixture tests/unit/fixtures/agents-asks.json. Tests in tests/unit/test_watcher.py (section k56): 5 fail now (asking session not reported: once with the question, inbox fallback, not twice in consecutive polls, again after busy, later done still reported); 4 guards pass (fixture form, own pending request, permission-prompt form, MCP-dialog form). The worker reads the last reply via transcript.read_result (patched in the tests); the report is found by 'claude_sessions send' in its header line. make test: 6 failed, 695 passed (5 here, 1 for k57). Both recorded sessions stopped and removed, not listed any more. Not exercised on Windows.
+
+Step 2/4: fix (hccs-worker).
+
+2026-12-08 13:14 Step 2/4 fix (hccs-worker): watcher.py only. _asks(info): state blocked, status idle, no waitingFor. Watcher keeps the session UUIDs of the last successful spool read (self._pending, None before the first read: no report then). New Watcher._asking(listing) after the stuck loop in _list: a tracked, working session in that form whose UUID has no pending request gets the mark 'asked' in its record and is reported once; the mark drops when the session leaves the form (busy, done, gone), so a later question is reported again. Record stays working, so its later done still gets the finished wake. Report: kind 'asks', wake to origin else inbox, W2 header 'Session X on H (entry E) waits for an answer; its last reply follows. Answer it with claude_sessions send.' plus the last reply from transcript.read_result quoted (read failure: logged, header says the reply is not at hand, no quote). Permission-prompt form (waitingFor set) and MCP-dialog form (no status) stay apart; guard tests pass. Mutation check: dropping the own-pending-request condition fails the guard test. make test: 701 passed. Shipped skill not changed (inbox kinds are not named there except doubt; the event text says how to answer). Not exercised on Windows, not verified live.
+
+2026-12-08 13:14 Fix in claude_code_sessions/watcher.py (asking sessions reported once, kind asks); make test 701 passed against pinned Hermes v0.23.6; not verified live, not exercised on Windows.
+
+2026-12-08 13:17 Step 3 (test-writer): failing test test_asking_message_keeps_the_tail_of_a_long_last_reply in tests/unit/test_watcher.py: 5,085-char last reply ending in the question; asserts the question is quoted, the first line is not, a front-cut mark and <= 2040 chars. Fails now because _quote keeps the head (question cut away, first line quoted). Other quoting stays covered by test_long_reply_is_cut_to_2000_characters (head kept). make test: 1 failed, 701 passed. Not exercised on Windows.
+
+2026-12-08 13:19 Follow-up (hccs-worker, main agent decision): the asking message keeps the TAIL of the last reply. _quote got an option tail=False; with tail=True a text over MAX_QUOTE keeps its last 2,000 characters behind a front mark '[cut, N characters in all] '; only the asking message passes tail=True, every other quote keeps the head (test_long_reply_is_cut_to_2000_characters green). test_asking_message_keeps_the_tail_of_a_long_last_reply failed before, passes now. make test: 702 passed against pinned Hermes v0.23.6. Not verified live, not exercised on Windows.
+
+Review (hccs-reviewer): back. make test 702 passed. Header 'Answer it with claude_sessions send.' invites Hermes' model to answer by itself while the session (k57) takes it as the user's. Untested: the working condition. Main agent decision: header says answer only what the user's instructions cover, otherwise put the question to the user; k57 text says Hermes answers on the user's behalf.
+
+Test-writer (review round): tests/unit/test_watcher.py only. Asking header must name user + instructions (red); k57 denial must say 'on the user's behalf' (red); new test_session_reported_stuck_is_not_reported_as_asking_when_its_form_changes covers the working check in _asking (red when removed, verified by mutation, restored). Waiting for worker.
+
+2026-12-08 13:34 After review 1 (hccs-worker, main agent decision): asking header now 'Session X on H (entry E) waits for an answer to a question; its last reply follows. Answer it with claude_sessions send only where the user's own instructions already cover it, otherwise put the question to the user and send the user's answer.' Only the text changed. make test: 703 passed against pinned Hermes v0.23.6. Not verified live, not exercised on Windows.
+
+Review round 2 (hccs-reviewer): pass. make test 703 passed. Header answers only where the user's own instructions cover the question, otherwise asks the user. Mutations caught. Live check follows on k31.
+
+2026-12-08 13:41 Committed in f37071b (one commit for k56 and k57, Changes updated). Left in review: Done needs the live check that follows on k31. make test: 703 passed. Not exercised on Windows.
+
+live: passed (real Hermes v0.23.6, plugin f37071b): a session asking in plain text (blocked+idle, no waitingFor) was reported once per form, 15-30 s after the question, as a wake to the origin conversation with the tail of its last reply; where the user's turn covered it the model sent the answer, otherwise it put the question to the user (clarify + text) and sent the user's answer later (7 wakes, 2 sessions kinds, none lost). Caveats: when the session refuses the answer it leaves and re-enters the form, a new wake follows and the model re-sends (loop seen 3x until the session was stopped); if the model sent before the wake, the quoted tail is the later reply, not the question.
+
+2026-12-08 14:57 Done: committed in f37071b, live-checked (see card notes).
