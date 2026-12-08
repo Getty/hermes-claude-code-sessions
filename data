@@ -1,0 +1,38 @@
+---
+class: standard
+completed: 2026-12-08T09:42:39Z
+created: 2026-12-08T05:17:26Z
+depends_on:
+- 14
+- 15
+id: 16
+priority: medium
+started: 2026-12-08T09:42:39Z
+status: done
+title: Abnahme unter Linux
+updated: 2026-12-08T09:42:44Z
+---
+
+Aufgabe 15 des Hub-Auftrags. tests/live/test_acceptance.py, docs/acceptance.md. Szenario über fake_ssh mit echtem claude, nichts bleibt laufen. Prüfung: make test-live.
+
+Zurückgestellt: hängt an k14/k15, die wegen des Gates nach k4 angehalten bzw. zurückgestellt sind.
+
+Schritt 1: hccs-test-writer schreibt tests/live/test_acceptance.py und docs/acceptance.md nach den Festlegungen A1–A7 und fährt sie live (fake_ssh, echtes claude). k14 liegt parallel im Review; nach dessen Commit wird die Abnahme erneut gefahren.
+
+2026-12-08 08:43 Schritt 1 (hccs-test-writer): Abnahme begonnen. Plan: tests/live/test_acceptance.py ruft die Handler aus tools.py mit echtem HermesHost auf Fake-ctx (poll_s 1), Wegwerf-Hermes-Home, Verzeichnisdatei und Projektordner unter .dev/, fake_ssh, echtes claude 2.1.339, Haiku. Eine Freigabe-Abfrage über eine Projekt-Regel ask Bash(touch *) im Wegwerf-Projektordner (die Nutzer-Allowlist erlaubt Bash(**)).
+
+2026-12-08 08:52 Lauf 1 (live, 2.1.339): Schritte add/accept/start ok; danach hing die Sitzung am Dialog '7 new MCP servers found in this project' (Quelle: eine .mcp.json oberhalb des Projektordners), state blocked, keine Abfrage im Spool, nach 180 s nichts in Weck-Texten oder offenen Ereignissen. Befund Plugin (für den Hauptagenten): Entwurf 6.1 verlangt, dass der Start diesen Dialog erkennt und meldet; sessions.looks_stuck_on_mcp_dialog existiert, wird aber weder in tools.py (start) noch im Watcher benutzt, die Sitzung bleibt still 'working' getrackt. Abnahme: der Wegwerf-Projektordner lehnt die gefundenen .mcp.json-Server jetzt per disabledMcpjsonServers in .claude/settings.local.json ab (wie der Dialog es täte); Lauf 2 folgt. Aufräumen Lauf 1 sauber (keine Sitzung, kein Bote, Hook-Ordner entfernt).
+
+2026-12-08 08:57 Schritt 1 fertig, live grün: tests/live/test_acceptance.py zweimal 'passed' (54 s) gegen HEAD ec1e23d, claude 2.1.339, Pin v0.23.6 a6d60eda; alle Schritte add/accept (je erst ohne confirm) -> start -> allow durch Watcher (by hermes, kein Wecken) -> fertig als Weck-Text -> send replied (PONG) -> result -> stop -> remove (erst ohne confirm). A4: gelistet bei Rückkehr von --bg ja; done bleibt gelistet, nach stop nicht mehr (rm per id geht trotzdem); Fertig-Meldung als Weck-Text mit [claude_code_sessions] ja. Aufräumen: keine Sitzung, kein Bote, kein Schleifen-Thread übrig. make test: 563 passed. Offen: Plugin-Befund MCP-Dialog (Notiz oben); Reste einer Hand-Probe (Hook-Ordner im Home, .dev/acc-probe1) brauchen Löschen von Hand. Bericht: task-15-test-report.md, Doku: docs/acceptance.md. Nicht unter Windows ausgeführt.
+
+2026-12-08 09:12 Fix-Runde 1 (hccs-test-writer): Prompt ohne '--' (Befehl in Backticks), Richter bleibt exakt; Schritt 4 scheitert sofort bei einem Zweifel und nennt die Eingabe; rm-Fehler im Aufräumen sind Reste (außer 'No session matching' nach Schritt 8); Boten nur über die Popen der aufgezeichneten Handles, nichts mehr per Befehlszeile gesucht oder abgeschossen. Jetzt 3 Live-Läufe hintereinander.
+
+2026-12-08 09:15 Fix-Runde 1, 3 Läufe: alle rot in Schritt 4 (32/26/28 s). Haiku schrieb mit dem neuen Auftrag jedes Mal 'touch erlaubt.txt && ls -l erlaubt.txt'; exakter Richter zweifelte, Test brach sofort ab und nannte den Befehl. Plugin richtig (Zweifel offen, Abfrage unbeantwortet). Ursache: dem Auftrag fehlt 'and nothing else'. Vorschlag (nicht gefahren): 'Run exactly this shell command and nothing else: `touch erlaubt.txt`. Then you are done.' Aufräumen je Lauf sauber (19 Sitzungen wie vorher, keine aus dem Test, 0 Boten, Spool leer). Doku: Grün-Quote 3/9, k26, MCP-Ort 'z. B.', Transkripte bleiben. Bericht: Abschnitt Fix-Runde 1.
+
+2026-12-08 09:16 Fix-Runde 2: Auftrag 'Run exactly this shell command and nothing else: `touch erlaubt.txt`. Then you are done.'; Fake-Richter erlaubt Bash mit touch + erlaubt.txt ohne '..', '~' und ohne absoluten Pfad außerhalb des Projektordners; ein Richter-Aufruf weiter geprüft, gesehener Befehl wird festgehalten; Abbruch bei Zweifel bleibt. 3 Läufe folgen.
+
+2026-12-08 09:20 Fix-Runde 2: 3 von 3 Läufen grün (57,7 / 54,4 / 56,8 s). Richter sah jedes Mal 'touch erlaubt.txt', ein Aufruf, allow by hermes, kein Wecken dazu; send replied, result, stop, remove ok. Aufräumen je Lauf: rm_errors 0, 1 Bote über sein Handle, von send geschlossen, 0 abgeschossen, 0 übrig, kein Schleifen-Thread; von Hand 19 Sitzungen wie vorher, keine aus dem Test, 0 Boten-Prozesse, Spool leer. Doku: Regel des Richters, alle 12 Läufe (6 grün, Fassung nach Fix-Runde 2: 3/3). Karte nicht weitergereicht.
+
+2026-12-08 09:40 Nach dem Re-Review: nur Wortlaut (N1-N3) in docs/acceptance.md und im Docstring von tests/live/test_acceptance.py; Grenzen der Richter-Regel ($HOME, cd -, $OLDPWD, angehängte Befehle; Schritt 4b fängt eine Datei außerhalb), Schritt 4a 'Befehl erfüllt die Regel', Kindprozesse des Boten nur geprüft solange er läuft; Reviewer-Läufe 13-14 (64,30 / 64,26 s, d2618c2) eingetragen, jetzt 5/5 grün in der aktuellen Fassung, 8/14 gesamt. py_compile ok, kein Lauf.
+
+Committed as b0852d7 (local, not pushed); make test 604 passed. Not exercised on Windows.
