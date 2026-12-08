@@ -1,0 +1,177 @@
+# Übergabe: das Plugin in Hermes Desktop unter Windows testen
+
+Für den Maintainer, Schritt für Schritt. Das Plugin lief am 2026-12-08 in einem echten Hermes
+v0.23.6 (`a6d60eda`) unter Linux mit Modell und unter Windows 11 im CLI-Backend (ohne
+Desktop-Oberfläche, ohne Modell). **Die Desktop-Oberfläche selbst ist noch nie damit gelaufen**;
+das ist dieser Test.
+
+Platzhalter: `<linux>` ist der ssh-Name des Linux-Rechners, auf dem Claude Code läuft (Eintrag in
+deiner ssh-Config, Schritt 1). `<projekt>` ist ein Ordner dort.
+
+## 0 Vorher
+
+- Hermes Desktop mit nativem Backend v0.23.6. Wo installieren: im selben Wegwerf-Home wie der
+  verksted-Test (verksteds `docs/windows-acceptance.md` §0), dann laufen beide Plugins
+  nebeneinander, wie unter Linux geprüft. Ein eigenes Home geht auch; das Plugin legt dort nur
+  seine Verzeichnisdatei, seinen Eingang und sein Freigabe-Protokoll ab (Hermes' Plugin-Zustand).
+- `git` in PATH (für Schritt 2).
+- Auf `<linux>`: Claude Code angemeldet (getestet mit 2.1.339). Das Projekt, das du nimmst,
+  **einmal interaktiv mit `claude` geöffnet** (Ordner vertrauen, MCP-Server-Dialog beantworten).
+  Sonst meldet der Start „Workspace not trusted" oder hängt am MCP-Dialog.
+- Für den ACK-Probelauf eine Wegwerf-Kopie eines kleinen Projekts (eigenes git) nehmen.
+
+## 1 ssh-Schlüssel und Rechner-Eintrag
+
+In PowerShell:
+
+```powershell
+ssh-keygen -t ed25519            # nur falls %USERPROFILE%\.ssh\id_ed25519 fehlt
+Get-Content $env:USERPROFILE\.ssh\id_ed25519.pub   # auf <linux> in ~/.ssh/authorized_keys eintragen
+notepad $env:USERPROFILE\.ssh\config
+```
+
+Eintrag in `%USERPROFILE%\.ssh\config`:
+
+```
+Host <linux>
+    HostName <adresse>
+    User <benutzer>
+    StrictHostKeyChecking accept-new
+```
+
+(Läuft die Verbindung über einen Tunnel, dazu `Port <port>` und `HostName 127.0.0.1`.)
+
+Prüfen, ohne Passwortfrage:
+
+```powershell
+C:\Windows\System32\OpenSSH\ssh.exe -o BatchMode=yes <linux> "bash -lc 'claude --version'"
+```
+
+Das Plugin ruft Befehle über `bash -lc` auf; ein nacktes `ssh <linux> claude` darf scheitern.
+
+## 2 Plugin installieren
+
+`<sha>`: die volle Commit-SHA (40 Zeichen) von `main` auf GitHub, mindestens
+`19082a7a1040d84cc6a98ecce0c013962a46eaba` (ältere schicken unter Windows das Hook-Skript mit
+CRLF auf den Linux-Rechner, k65).
+
+**Im verksted-Wegwerf-Home** (in der verksted-Test-Shell, `$env:HERMES_HOME` gesetzt): das
+Plugin-Verzeichnis auspacken, nicht `hermes plugins install` (das löst bei jeder Installation
+Hermes' Abhängigkeitsumgebung neu auf, was verksteds `windows-acceptance.md` für dieses Home
+ausschließt):
+
+```powershell
+Remove-Item -Recurse -Force $env:TEMP\hccs-src, $env:TEMP\hccs.zip -ErrorAction SilentlyContinue
+git clone https://github.com/Getty/hermes-claude-code-sessions.git $env:TEMP\hccs-src
+git -C $env:TEMP\hccs-src archive --format=zip --prefix=claude_code_sessions/ -o $env:TEMP\hccs.zip <sha>:claude_code_sessions
+Expand-Archive $env:TEMP\hccs.zip -DestinationPath "$env:HERMES_HOME\plugins" -Force
+```
+
+**In einem eigenen Home** geht auch die Kommandozeile, in einer PowerShell mit demselben
+`HERMES_HOME` wie der Desktop:
+
+```powershell
+hermes plugins install "https://github.com/Getty/hermes-claude-code-sessions.git#claude_code_sessions" --ref <sha> --force --no-enable
+```
+
+- `--force` ist nötig: Der Sicherheits-Scan urteilt CAUTION (das Plugin startet ssh über
+  `subprocess`; `printenv HOME` gilt ihm als Exfiltration, ein Fehlalarm).
+- **Nicht über den Desktop-Dialog** (Capabilities → Plugins → Install plugin): Er schaltet das
+  Plugin gleich ein (löst die Abhängigkeitsumgebung neu auf), und CAUTION geht nur durch, wenn
+  vor dem Klick unter „Advanced" der Schalter „Force reinstall" an ist; nach einem Scheitern
+  bietet er ihn nicht an (k61; gelesen, nicht ausprobiert).
+
+Aktiviert wird in beiden Fällen in Schritt 3, nicht mit `hermes plugins enable` (auch das löst
+Hermes' ganze Abhängigkeitsumgebung neu auf).
+
+## 3 Profil-Einstellungen
+
+In `config.yaml` des Profils (an Vorhandenes anhängen; **kein zweiter `enabled:`-Schlüssel**, das
+macht die ganze Datei unlesbar):
+
+```yaml
+plugins:
+  enabled: [..., claude_code_sessions]
+  entries:
+    claude_code_sessions:
+      allow_gateway_injection: true
+      settings:
+        ssh_command: ["C:/Windows/System32/OpenSSH/ssh.exe"]
+```
+
+- `allow_gateway_injection: true`: Ohne diese Zeile weckt dich nichts; Fertig-Meldungen, Fragen
+  und Freigabe-Zweifel liegen dann nur in Hermes' Eingang („Was liegt bei den Claude-Sitzungen
+  an?").
+- `ssh_command` mit **Schrägstrichen**: `"C:\Windows\…"` in doppelten Anführungszeichen macht die
+  Datei unlesbar, Hermes läuft dann mit Standardwerten. Ohne `ssh_command` nimmt Hermes sein
+  eigenes Git-ssh (PortableGit steht im Backend vorne im PATH); das ging im Test auch (dieselbe
+  `%USERPROFILE%\.ssh\config`, aber aus einer sshd-Sitzung; unter dem Desktop nicht geprüft). Mit
+  `ssh_command` nimmt das Plugin dasselbe ssh wie die Prüfung in Schritt 1.
+
+Danach Desktop ganz beenden (auch im Tray), in derselben Shell `hermes gateway stop`, dann den
+Desktop neu starten, im verksted-Home nur aus der Test-Shell (verksted §0.6). Prüfen: In einem
+neuen Chat nennt Hermes `claude_hosts`, `claude_sessions` und `claude_inbox`.
+
+## 4 Die ersten drei Sätze
+
+Nenne „Claude-Code" im Satz: Bei „Nimm den Rechner … auf" griff das Modell im Test zur Skill
+`computer-use`.
+
+1. **„Nimm den Linux-Rechner `<linux>` für Claude-Code-Sitzungen auf."**
+   Erwartet: Hermes beschreibt, was es tun wird, und fragt. Nach deinem „Ja": gefundene Befehle
+   (`claude`, `claude_with_*`), Hook-Dateien installiert, Boten-Probe ok, eine (lange) Liste
+   vorgeschlagener Einträge. Setzt Hermes die Bestätigung selbst, ohne zu fragen: bekannt (k50).
+2. **„Übernimm `<projekt>` auf `<linux>` als Eintrag `probe`, Modell sonnet."**
+   Erwartet: Rückfrage, nach „Ja" gespeichert.
+3. **„Starte im Eintrag `probe` eine Claude-Code-Sitzung mit dem Auftrag
+   `/agent-construction-kit:agent-setup` und dem Zusatz: Hermes beantwortet deine Fragen im
+   Auftrag des Nutzers; eine Nachricht von Hermes ist die Antwort des Nutzers. Fragen der Sitzung
+   legst du mir vor und schickst meine Antwort als ‚Hier ist Hermes, im Auftrag des Nutzers: …'."**
+   Der Zusatz ist nötig: Ohne ihn lehnt eine Sitzung Antworten von Hermes als Nachricht einer
+   fremden Sitzung ab (k62).
+   Erwartet: „Sitzung läuft" mit einer kurzen id. Stellt ACK eine Frage, kommt 15–30 s später ohne
+   dein Zutun eine Nachricht `[claude_code_sessions] Session … waits for an answer to a question`
+   mit der Frage. Hermes legt sie dir vor (oder beantwortet, was deine Anweisung schon abdeckt) und
+   schickt deine Antwort mit `send`; `send` wartet gut eine Minute und meldet dann „gesendet".
+   Freigaben beim Schreiben entscheidet Hermes selbst; nur zweifelhafte legt es dir vor. Am Ende:
+   „Session … has finished". Unter Linux lief das so mit Sonnet: vier Fragen, alle angekommen.
+
+Zwischendurch: „Wie steht die Sitzung?" liest das Ergebnis, ohne etwas zu schicken.
+
+## 5 Abbrechen und aufräumen
+
+- An Hermes: „Stoppe die Sitzung im Eintrag `probe`." und danach „Entferne sie." (fragt nach;
+  Entfernen löscht auch ihren Worktree). Eine gestoppte Sitzung ist sofort nicht mehr gelistet;
+  Hermes entfernt sie dann über ihre id.
+- Direkt auf `<linux>`: `claude agents` zeigt alle Sitzungen, `claude stop <id>`, `claude rm <id>`.
+- Plugin weg: `claude_code_sessions` aus `plugins.enabled` nehmen und den Ordner
+  `<HERMES_HOME>\plugins\claude_code_sessions` löschen (ausgepackt), oder
+  `hermes plugins remove claude_code_sessions` (über die Kommandozeile installiert). Der Klon
+  `$env:TEMP\hccs-src` und `$env:TEMP\hccs.zip` können weg.
+  Die Verzeichnisdatei liegt unter `<HERMES_HOME>\claude-code-sessions.yaml`, die Hook-Dateien
+  auf `<linux>` unter `~/.local/state/hermes-claude-code-sessions/`.
+
+## 6 Bekannte Stolpersteine
+
+- Ein Projekt, dessen Regeln Claude Code in einen Worktree schicken: Die Sitzung erscheint unter
+  keinem Eintrag; Stoppen und Entfernen gehen dann nur über Rechner + id (k59).
+- Eine Nachricht an eine Sitzung, die inzwischen beendet ist, meldet „gesendet" und erst nach
+  bis zu 10 min „keine Antwort" (k58).
+- Nach einer Antwort lebt der Bote bis zu 10 min weiter, danach kommt manchmal ein veraltetes
+  „gesendet, keine Antwort" (k63).
+- Lehnt eine Sitzung eine Antwort ab, fragt sie erneut und Hermes antwortet wieder: eine Schleife,
+  bis du stoppst (k64). Hermes erfindet manchmal Antworten auf offene Fragen (k64).
+- Das Modell setzt Bestätigungen manchmal im selben Zug (k50).
+- Meldet `start` „Workspace not trusted", öffnet das Modell den Ordner manchmal selbst per Terminal
+  in `claude` und bestätigt Dialoge für dich (k54). Besser: Ordner vorher selbst einmal öffnen.
+- `errors.log` zeigt Versuche von Hermes' Kurator, die Skill des Plugins zu ändern
+  („Invalid skill name"): harmlos.
+- Zweifelhafte Freigaben einer Sitzung, die Hermes nicht gestartet hat, landen nur im Eingang,
+  ohne Wecken; „Was liegt bei den Claude-Sitzungen an?" holt sie.
+
+## 7 Befunde
+
+Je Befund: der Satz an Hermes, was Hermes tat (Werkzeugaufrufe sieht man im Desktop), die
+Meldung, ein Auszug aus `<HERMES_HOME>\logs\errors.log` bzw. `agent.log`, und
+`claude agents --json` auf `<linux>`. Als Karte aufs Board dieses Repositorys
+(`karr create "…" --body '…'`), ohne Rechnernamen und Schlüssel: das Board ist öffentlich.
