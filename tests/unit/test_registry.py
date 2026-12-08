@@ -1,0 +1,272 @@
+"""The registry: one hand-readable YAML file of hosts and entries.
+
+File format (fixed by these tests):
+
+    hosts:                      # alias -> host
+      box1:
+        search_roots: [~/dev]
+        commands: [claude, claude_with_x]
+        default_command: claude          # optional, default "claude"
+        messenger_command: claude        # optional, default "claude"
+    entries:                    # name -> entry
+      proj:
+        host: box1               # must be a key of `hosts`
+        path: ~/dev/proj         # absolute or ~/...
+        description: text
+        command: claude          # optional, must be in the host's commands
+        permission_mode: auto    # optional, one of PERMISSION_MODES
+        model: sonnet            # optional
+    settings:                   # optional, all keys optional
+      reply_wait_s: 60
+      messenger_timeout_s: 600
+      hook_timeout_s: 600
+
+The module is imported inside each test: a missing claude_code_sessions.registry must
+fail the tests, not skip them.
+"""
+from pathlib import Path
+
+import pytest
+
+SAMPLE = """\
+# registry of the test box
+hosts:
+  box1:   # the only box
+    search_roots: [~/dev]
+    commands: [claude, claude_with_x]
+    default_command: claude
+    messenger_command: claude
+entries:
+  # first project
+  proj:
+    host: box1
+    path: ~/dev/proj
+    description: a project
+settings:
+  reply_wait_s: 30
+"""
+
+
+def reg():
+    from claude_code_sessions import registry
+
+    return registry
+
+
+@pytest.fixture
+def path(tmp_path):
+    return tmp_path / "registry.yaml"
+
+
+@pytest.fixture
+def sample(path):
+    path.write_text(SAMPLE)
+    return path
+
+
+def host(alias="box2", **kw):
+    r = reg()
+    kw.setdefault("search_roots", ["~/dev"])
+    kw.setdefault("commands", ["claude"])
+    return r.Host(alias=alias, **kw)
+
+
+def entry(name="other", **kw):
+    r = reg()
+    kw.setdefault("host", "box1")
+    kw.setdefault("path", "~/dev/other")
+    kw.setdefault("description", "another one")
+    return r.Entry(name=name, **kw)
+
+
+def test_missing_file_is_empty(path):
+    r = reg().load(path)
+    assert r.hosts == {} and r.entries == {}
+    assert r.settings == reg().Settings()
+    assert not path.exists()
+
+
+def test_load_reads_hosts_entries_and_settings(sample):
+    r = reg().load(sample)
+    assert r.hosts["box1"] == reg().Host(
+        alias="box1", search_roots=["~/dev"], commands=["claude", "claude_with_x"]
+    )
+    assert r.entries["proj"] == reg().Entry(
+        name="proj", host="box1", path="~/dev/proj", description="a project"
+    )
+    assert r.settings.reply_wait_s == 30
+    assert r.settings.messenger_timeout_s == 600 and r.settings.hook_timeout_s == 600
+
+
+def test_roundtrip_keeps_comments(sample):
+    reg().save_entry(sample, entry(command="claude_with_x", permission_mode="plan", model="m1"))
+    reg().save_host(sample, host())
+    text = sample.read_text()
+    for kept in ("# registry of the test box", "# the only box", "# first project"):
+        assert kept in text
+    r = reg().load(sample)
+    assert set(r.hosts) == {"box1", "box2"}
+    assert r.entries["other"] == entry(command="claude_with_x", permission_mode="plan", model="m1")
+    assert "proj" in r.entries
+    reg().remove_entry(sample, "other")
+    text = sample.read_text()
+    assert "# first project" in text and "other" not in reg().load(sample).entries
+
+
+def test_save_creates_missing_file_and_leaves_no_temp_files(path):
+    reg().save_host(path, host("box1"))
+    reg().save_entry(path, entry())
+    assert set(reg().load(path).entries) == {"other"}
+    assert [p.name for p in path.parent.iterdir()] == [path.name]
+
+
+def test_unknown_command_rejected(sample):
+    before = sample.read_bytes()
+    with pytest.raises(reg().RegistryError, match="claude_with_nope"):
+        reg().save_entry(sample, entry(command="claude_with_nope"))
+    with pytest.raises(reg().RegistryError, match="claude_with_nope"):
+        reg().save_host(sample, host("box1", default_command="claude_with_nope"))
+    with pytest.raises(reg().RegistryError, match="claude_with_nope"):
+        reg().save_host(sample, host("box1", messenger_command="claude_with_nope"))
+    assert sample.read_bytes() == before
+
+
+def test_unknown_command_in_hand_edited_file_is_reported_on_load(path):
+    path.write_text(SAMPLE.replace("    path: ~/dev/proj\n", "    path: ~/dev/proj\n    command: claude_with_nope\n"))
+    with pytest.raises(reg().RegistryError, match="claude_with_nope"):
+        reg().load(path)
+
+
+def test_invalid_yaml_reports_line_and_is_not_overwritten(path):
+    path.write_text(SAMPLE + "  bad: [unclosed\n")
+    before = path.read_bytes()
+    with pytest.raises(reg().RegistryError, match=r"(?i)line\s*\d+"):
+        reg().load(path)
+    for write in (
+        lambda: reg().save_entry(path, entry()),
+        lambda: reg().save_host(path, host()),
+        lambda: reg().remove_entry(path, "proj"),
+    ):
+        with pytest.raises(reg().RegistryError):
+            write()
+    assert path.read_bytes() == before
+    assert [p.name for p in path.parent.iterdir()] == [path.name]
+
+
+@pytest.mark.parametrize("alias", ["", "has space", "a/b", "semi;colon", "$(x)", "ümlaut"])
+def test_bad_alias_rejected(sample, alias):
+    before = sample.read_bytes()
+    with pytest.raises(reg().RegistryError, match="alias"):
+        reg().save_host(sample, host(alias))
+    assert sample.read_bytes() == before
+
+
+@pytest.mark.parametrize("alias", ["box-2", "box_2", "a.b", "B2"])
+def test_good_alias_accepted(sample, alias):
+    reg().save_host(sample, host(alias))
+    assert alias in reg().load(sample).hosts
+
+
+def test_bad_alias_in_file_is_reported_on_load(path):
+    path.write_text(SAMPLE.replace("  box1:", "  'bo x1':", 1))
+    with pytest.raises(reg().RegistryError, match="alias"):
+        reg().load(path)
+
+
+def test_permission_mode_outside_list_rejected(sample):
+    assert "bypassPermissions" in reg().PERMISSION_MODES and "auto" in reg().PERMISSION_MODES
+    before = sample.read_bytes()
+    with pytest.raises(reg().RegistryError, match="permission_mode"):
+        reg().save_entry(sample, entry(permission_mode="yolo"))
+    assert sample.read_bytes() == before
+
+
+@pytest.mark.parametrize("bad", ["relative/dir", "dir", "~other/dir", ""])
+def test_path_neither_absolute_nor_home_rejected(sample, bad):
+    before = sample.read_bytes()
+    with pytest.raises(reg().RegistryError, match="path"):
+        reg().save_entry(sample, entry(path=bad))
+    assert sample.read_bytes() == before
+
+
+@pytest.mark.parametrize("good", ["/srv/proj", "~/dev/proj"])
+def test_absolute_and_home_paths_accepted(sample, good):
+    reg().save_entry(sample, entry(path=good))
+    assert reg().load(sample).entries["other"].path == good
+
+
+def test_entry_for_unknown_host_rejected(sample):
+    before = sample.read_bytes()
+    with pytest.raises(reg().RegistryError, match="nohost"):
+        reg().save_entry(sample, entry(host="nohost"))
+    assert sample.read_bytes() == before
+
+
+def test_entry_for_unknown_host_in_file_is_reported_on_load(path):
+    path.write_text(SAMPLE.replace("    host: box1", "    host: nohost"))
+    with pytest.raises(reg().RegistryError, match="nohost"):
+        reg().load(path)
+
+
+def test_defaults(sample):
+    e = reg().Entry(name="n", host="box1", path="/x", description="d")
+    assert (e.command, e.permission_mode, e.model) == (None, "auto", None)
+    h = reg().Host(alias="a", search_roots=[], commands=["claude"])
+    assert (h.default_command, h.messenger_command) == ("claude", "claude")
+
+
+# --- fix round 1 ---
+
+
+def test_comment_only_file_keeps_comments_after_save_host(path):
+    path.write_text("# my notes\n# more\n")
+    reg().save_host(path, host("box1"))
+    text = path.read_text()
+    assert "# my notes" in text and "# more" in text
+    assert "box1" in reg().load(path).hosts
+
+
+def test_file_mode_is_kept_on_replace(sample):
+    sample.chmod(0o644)
+    reg().save_entry(sample, entry())
+    assert sample.stat().st_mode & 0o777 == 0o644
+
+
+@pytest.mark.parametrize("name", ["", "a b;$(x)", "has space", "a/b", "ümlaut"])
+def test_bad_entry_name_rejected(sample, name):
+    before = sample.read_bytes()
+    with pytest.raises(reg().RegistryError, match="name"):
+        reg().save_entry(sample, entry(name=name))
+    assert sample.read_bytes() == before
+
+
+@pytest.mark.parametrize("name", ["my-proj", "my_proj", "a.b", "P1"])
+def test_good_entry_name_accepted(sample, name):
+    reg().save_entry(sample, entry(name=name))
+    assert name in reg().load(sample).entries
+
+
+def test_bad_entry_name_in_file_is_reported_on_load(path):
+    path.write_text(SAMPLE.replace("  proj:", "  'a b;$(x)':", 1))
+    with pytest.raises(reg().RegistryError, match="name"):
+        reg().load(path)
+
+
+@pytest.mark.parametrize("model", ["--evil", "-x", "a b", "a;b", "$(x)", ""])
+def test_bad_model_rejected(sample, model):
+    before = sample.read_bytes()
+    with pytest.raises(reg().RegistryError, match="model"):
+        reg().save_entry(sample, entry(model=model))
+    assert sample.read_bytes() == before
+
+
+@pytest.mark.parametrize("model", ["haiku", "claude-sonnet-5-5", "claude-opus-5-5[1m]"])
+def test_good_model_accepted(sample, model):
+    reg().save_entry(sample, entry(model=model))
+    assert reg().load(sample).entries["other"].model == model
+
+
+def test_bad_model_in_file_is_reported_on_load(path):
+    path.write_text(SAMPLE.replace("    path: ~/dev/proj\n", "    path: ~/dev/proj\n    model: --evil\n"))
+    with pytest.raises(reg().RegistryError, match="model"):
+        reg().load(path)
