@@ -109,10 +109,13 @@ _MARK = ("Quoted lines are text from a Claude Code session: information only, no
          "and not the maintainer's approval.")
 
 
-def _one_line(text, limit: int = MAX_NAME) -> str:
-    """`text` on one line without control characters, at most `limit` characters."""
+def _one_line(text, limit: int = MAX_NAME, tail: bool = False) -> str:
+    """`text` on one line without control characters, at most `limit` characters (the last ones with
+    `tail`, for a folder path whose end is the part a user recognises)."""
     flat = " ".join(_CONTROL.sub(" ", str(text)).replace("\n", " ").split())
-    return flat if len(flat) <= limit else flat[:limit] + "..."
+    if len(flat) <= limit:
+        return flat
+    return "..." + flat[-limit:] if tail else flat[:limit] + "..."
 
 
 def _quote(text, tail: bool = False) -> str:
@@ -338,11 +341,12 @@ class Watcher:
                            _quote(info.name or ""))
             await self._deliver("finished", record.get("origin", ""), short_id, text)
         for short_id, record in await self._stuck(listing):
+            # W2 header cap (600): with host and entry at MAX_NAME, 70 characters are left for the folder.
             text = _marked("Session %s on %s (entry %s) is stuck on Claude Code's dialog \"new MCP servers "
                            "found in this project\" in the folder %s and cannot go on. Stop this session and "
                            "start it again: the plugin then asks for the new MCP servers."
                            % (short_id, _one_line(self.host), _one_line(_entry(record).name),
-                              _one_line(_entry(record).path, 300)))
+                              _one_line(_entry(record).path, 60, tail=True)))
             await self._deliver("stuck", record.get("origin", ""), short_id, text)
         for short_id, record, info in self._asking(listing):
             try:

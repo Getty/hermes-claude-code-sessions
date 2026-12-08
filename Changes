@@ -92,7 +92,10 @@ Revision history for hermes-claude-code-sessions
     quoted words as the normal case, user_said for their literal answer,
     hermes as plain information that is never consent. The quoted words
     are the instruction Hermes relies on, normally the whole original
-    task. Without them the tools refuse and Hermes asks the user. A
+    task, and the tool schema and the refusal say so. Without them the
+    tools refuse and Hermes asks the user. The wake header of a session
+    stuck on the MCP dialog stays within 600 characters and shows the
+    end of a long folder path. A
     started session learns the format from a note in its system prompt,
     written in the user's voice, with a pointer line after the prompt
     (none after a slash command). A session that refuses an answer does

@@ -1998,3 +1998,30 @@ def test_schemas_offer_basis_and_user_words_on_send_and_answer():
         assert props["user_words"]["type"] == "string", name
         assert set(props["basis"]["enum"]) == set(provenance().BASES), name
         assert props["basis"]["type"] == "string", name
+
+
+# k74: the user_words reading of k69 (the instruction Hermes relies on, normally the user's whole
+# original task, verbatim, not just the last turn) in the schema and in the rejection text. The
+# rejection texts of tools.py are German, so the rejection is checked with German key words; the
+# schema descriptions are English.
+def test_schema_describes_user_words_as_the_whole_original_task_verbatim():
+    tools = importlib.import_module("claude_code_sessions.tools")
+    for name in ("claude_sessions", "claude_inbox"):
+        props = tools.SCHEMAS[name]["parameters"]["properties"]
+        text = (props["basis"]["description"] + " " + props["user_words"]["description"]).lower()
+        assert "their task is enough" not in text, name
+        for word in ("instruction", "relies", "whole", "original", "verbatim", "last turn"):
+            assert word in text, "%s: %r is missing from the basis/user_words description: %r" % (name, word, text)
+
+
+@pytest.mark.parametrize("basis", ["interpreted", "user_said"])
+def test_missing_user_words_rejection_carries_the_whole_original_task_reading(basis):
+    """The rejection of a send without user_words (German, like its neighbours) names the whole
+    original task, verbatim, and no longer says that the task is enough."""
+    tools = importlib.import_module("claude_code_sessions.tools")
+    with pytest.raises(Exception) as caught:
+        tools._framed({"basis": basis}, "msg")
+    text = caught.value.result["error"].lower()
+    assert "genügt" not in text and "genuegt" not in text, text
+    for word in ("ganze", "ursprünglich", "wörtlich"):
+        assert word in text, "%r is missing from the rejection: %r" % (word, text)

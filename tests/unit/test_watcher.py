@@ -1659,11 +1659,12 @@ def shown(name):
     return name if len(name) <= 80 else name[:80]
 
 
-def named_run(machine, script, host, entry_name, *, wake_ok=True, **machine_kw):
-    """Run the watcher over `script` for a tracked session of entry `entry_name` on host `host`."""
+def named_run(machine, script, host, entry_name, *, wake_ok=True, path=None, **machine_kw):
+    """Run the watcher over `script` for a tracked session of entry `entry_name` on host `host`
+    (in the folder `path`, when given)."""
     from claude_code_sessions import watcher
     hermes = FakeHermes(wake_ok=wake_ok)
-    entry = replace(ENTRY, name=entry_name, host=host)
+    entry = replace(ENTRY, name=entry_name, host=host, **({"path": path} if path else {}))
     watcher.track(hermes.state, host, A_WORK.id, entry=entry, task=TASK, origin=ORIGIN)
     machine(script, host=host, **machine_kw)
     run_watcher(hermes, remote=Remote(host=host))
@@ -1680,6 +1681,27 @@ def test_asking_wake_header_stays_within_the_cap_with_real_names(machine, last_r
     hermes = named_run(machine, ASKS_SCRIPT, host, entry_name)
     [text] = asking_texts(hermes)
     assert QUESTION in assert_quoted(text, A_WORK.id, host=shown(host))
+
+
+@pytest.fixture
+def unread_reply(monkeypatch):
+    """The transcript read of every session fails: the asks text carries " (question unread)"."""
+    from claude_code_sessions import transcript
+
+    def read_result(remote, session, n=3):
+        raise OSError("transcript not readable")
+
+    monkeypatch.setattr(transcript, "read_result", read_result)
+
+
+@pytest.mark.parametrize("host,entry_name", NAME_SETS)
+def test_asking_wake_header_with_an_unread_question_stays_within_the_cap(machine, unread_reply, host, entry_name):
+    """k74: the longest asks header is the one with the unread-question suffix; with host and entry at
+    MAX_NAME it is exactly at the W2 cap of 600, so one more fixed character would break it."""
+    hermes = named_run(machine, ASKS_SCRIPT, host, entry_name)
+    [text] = asking_texts(hermes)
+    assert "(question unread)" in text.split("\n")[0]
+    assert assert_quoted(text, A_WORK.id, host=shown(host)) == []
 
 
 @pytest.mark.parametrize("host,entry_name", NAME_SETS)
@@ -1703,6 +1725,20 @@ def test_other_wake_headers_stay_within_the_cap_with_real_names(machine, host, e
     hermes = named_run(machine, script, host, entry_name, **kw)
     [text] = [t for _key, t in hermes.woken if pick(t)]
     assert_quoted(text, A_WORK.id, host=shown(host))
+
+
+LONG_FOLDER = "/home/user/dev/" + "d" * 300 + "/projectalpha"
+
+
+@pytest.mark.parametrize("host,entry_name", NAME_SETS)
+def test_mcp_dialog_header_with_a_long_folder_path_stays_within_the_cap(machine, host, entry_name):
+    """k74: the MCP-dialog header names the folder; a path of 300+ characters must not push it over the
+    W2 cap (600), and the folder stays recognisable: its last path component is still in the header."""
+    hermes = named_run(machine, [[STUCK]] * 4 + [[]], host, entry_name, path=LONG_FOLDER,
+                       logs={A_WORK.id: MCP_DIALOG})
+    [text] = [t for _key, t in hermes.woken if "MCP" in t]
+    assert_quoted(text, A_WORK.id, host=shown(host))
+    assert "projectalpha" in text.split("\n")[0], "the folder is no longer recognisable: %r" % text[:700]
 
 
 def finished_texts(hermes):

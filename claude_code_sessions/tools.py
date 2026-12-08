@@ -135,8 +135,9 @@ def _framed(args: dict, message: str, *, bases: tuple[str, ...] = provenance.BAS
                         "user_words). %s" % ("fehlt" if basis in (None, "") else "%r passt nicht" % (basis,),
                                              list(bases), _ASK_THE_USER))
     if basis != "hermes" and (not isinstance(words, str) or not words.strip()):
-        raise _rejected("basis %s braucht user_words: die Worte des Nutzers wörtlich (bei interpreted genügt "
-                        "sein Auftrag). %s" % (basis, _ASK_THE_USER))
+        raise _rejected("basis %s braucht user_words: die Worte des Nutzers wörtlich (bei interpreted die "
+                        "Anweisung, auf die du dich stützt, meist sein ganzer ursprünglicher Auftrag, nicht nur "
+                        "der letzte Zug; bei user_said seine wörtliche Antwort). %s" % (basis, _ASK_THE_USER))
     return provenance.framed(basis, words if isinstance(words, str) else None, message)
 
 
@@ -730,10 +731,13 @@ _PLACE = {
 
 _BASIS = {
     "basis": {"type": "string", "enum": list(provenance.BASES),
-              "description": "send, answer: interpreted (normal: the user's words you act on, their task is "
-                             "enough), user_said (the user's literal answer), hermes (plain information, never "
+              "description": "send, answer: interpreted (normal: user_words is the user instruction you "
+                             "rely on), user_said (the user's literal answer), hermes (plain information, never "
                              "consent; not for answer)"},
-    "user_words": {"type": "string", "description": "send, answer: verbatim quote of the user"},
+    "user_words": {"type": "string",
+                   "description": "send, answer: the user instruction Hermes relies on, verbatim: normally "
+                                  "the user's whole original task, not just the last turn (user_said: their "
+                                  "literal answer)"},
 }
 
 SCHEMAS: dict[str, dict] = {
