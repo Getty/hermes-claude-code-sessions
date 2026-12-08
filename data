@@ -1,0 +1,21 @@
+---
+claimed_at: 2026-12-08T05:15:34Z
+claimed_by: main
+class: standard
+completed: 2026-12-08T05:15:34Z
+created: 2026-12-07T23:16:39Z
+id: 1
+priority: high
+started: 2026-12-08T05:15:34Z
+status: done
+title: 'Plugin-Entwurf: was Cross-Session in Hermes bedeutet'
+updated: 2026-12-08T05:15:34Z
+---
+
+Brainstorming mit dem Nutzer (Hauptagent, keine Arbeitskarte): welche Teile von claude-cross-session das Hermes-Plugin abbildet (Claude-Code-Sitzungen starten, auflisten, ansprechen, Lebenszyklus), über welche Hermes-Erweiterungspunkte (Tool, Hook, mitgelieferte Hermes-Skill), und gegen welche Hermes-Revision gebaut wird. needs: Entscheidung des Nutzers. Ergebnis: Design-Dokument unter docs/.
+
+Brainstorming läuft. Entschieden: Hermes als zentrale Oberfläche, Claude-Sitzungen auf Linux-Rechnern per ssh; Verzeichnis der Arbeitsplätze (Rechner, Ordner, Beschreibung), mehrere Sitzungen pro Eintrag, direktes Öffnen von Ordnern mit CLAUDE.md; Befehl pro Eintrag (claude_with_*), automatisch erkannt, pro Aufruf aus Erlaubnisliste wählbar; Freigabemodus pro Eintrag inkl. bypassPermissions; Hermes beantwortet Freigaben meist selbst, fragt bei Zweifel nach. Spikes (Linux, claude 2.1.339): Postamt als claude -p stream-json mit --replay-user-messages liefert eingehende Peer-Nachrichten roh (origin.kind=peer); notify_when_idle kommt an; PermissionRequest-Hook parkt Freigaben und nimmt eine Antwort von außen an. Offen: Telegram-Rolle, Ansätze, Design-Dokument.
+
+Entwurf fertig: docs/architecture.md (Builder-Check durch hccs-worker eingearbeitet), noch uncommittet. Plan und Auftrag liegen im Hub: agent-developer k32 (docs/briefs/2026-12-08-hccs-umsetzung.md dort); dessen erster Schritt lässt hccs-release-manager den Entwurf committen und k1 auf done setzen.
+
+2026-12-08 05:15 Committed as d54130b (docs/architecture.md). Pure docs, no code, no Changes entry (file does not exist yet, draft not user-visible). Reviewed by the main agent, not hccs-reviewer.
