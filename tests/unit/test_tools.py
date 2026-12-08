@@ -912,6 +912,114 @@ def test_list_actions_start_nothing(env):
         assert env.calls(name) == [], name
 
 
+# --- S2: listing resumes the watchers of sessions the state still tracks as working (k37) -----
+#
+# After a Hermes restart no watcher runs for such sessions until a start/send calls
+# watcher.ensure. `claude_inbox list` and `claude_sessions list` call it for every host that has a
+# tracked record with working true, whatever host the list itself asks about.
+
+
+def tracked(env, **hosts):
+    """Put tracked records into the state: tracked(env, box1={"3f9a1c20": True, ...}) (id -> working)."""
+    from claude_code_sessions import watcher
+    env.hermes.state.set(watcher._SESSIONS_KEY, {
+        host: {sid: {"entry": {}, "task": "t", "origin": "", "session_id": None, "working": working}
+               for sid, working in records.items()}
+        for host, records in hosts.items()})
+
+
+def ensured_hosts(env):
+    return sorted(a[1].host for a, _k in env.calls("watcher.ensure"))
+
+
+@pytest.mark.parametrize("tool, args", [("claude_inbox", {}), ("claude_sessions", {})])
+def test_list_ensures_the_watcher_of_a_host_with_a_working_record(env, tool, args):
+    tracked(env, box1={S_A.id: True})
+
+    out = env.call(tool, action="list", **args)
+
+    assert out["status"] == "ok", out
+    assert ensured_hosts(env) == ["box1"]
+    assert all(a[0] is env.hermes for a, _k in env.calls("watcher.ensure"))
+
+
+@pytest.mark.parametrize("args", [{"host": "box2"}, {"entry": "gamma"}])
+def test_sessions_list_ensures_working_hosts_the_list_does_not_ask_about(env, args):
+    tracked(env, box1={S_A.id: True})
+
+    out = env.call("claude_sessions", action="list", **args)
+
+    assert out["status"] == "ok", out
+    assert [a[0].host for a, _k in env.calls("sessions.list_sessions")] == ["box2"]
+    assert ensured_hosts(env) == ["box1"]
+
+
+def test_list_ensures_every_host_with_working_records_once(env):
+    tracked(env, box1={S_A.id: True, S_B.id: True}, box2={S_OUT.id: True})
+
+    env.call("claude_inbox", action="list")
+
+    assert ensured_hosts(env) == ["box1", "box2"]
+
+
+@pytest.mark.parametrize("tool", ["claude_inbox", "claude_sessions"])
+def test_list_ensures_no_host_whose_records_are_all_not_working(env, tool):
+    tracked(env, box1={S_A.id: False, S_B.id: False}, box2={S_OUT.id: False})
+
+    out = env.call(tool, action="list")
+
+    assert out["status"] == "ok", out
+    assert env.calls("watcher.ensure") == []
+
+
+def test_list_ensures_only_the_host_with_a_working_record_among_mixed(env):
+    tracked(env, box1={S_A.id: False, S_B.id: True}, box2={S_OUT.id: False})
+
+    env.call("claude_inbox", action="list")
+
+    assert ensured_hosts(env) == ["box1"]
+
+
+def test_inbox_list_survives_a_failing_ensure_and_still_tries_the_other_host(env, monkeypatch):
+    from claude_code_sessions import watcher
+    tracked(env, box1={S_A.id: True}, box2={S_OUT.id: True})
+    env.events[:] = [dict(FINISHED)]
+    seen = []
+
+    def ensure(hermes, remote):
+        seen.append(remote.host)
+        if remote.host == "box1":
+            raise RuntimeError("cannot start a watcher")
+        return Future()
+
+    monkeypatch.setattr(watcher, "ensure", ensure)
+
+    out = env.call("claude_inbox", action="list")
+
+    assert out["status"] == "ok", out
+    assert [ev["id"] for ev in out["events"]] == ["ev-2"]
+    assert sorted(seen) == ["box1", "box2"], "one host failing must not stop the others"
+
+
+def test_sessions_list_survives_a_remote_that_cannot_be_built(env):
+    tracked(env, box1={S_A.id: True}, box2={S_OUT.id: True})
+    env.sessions["box1"] = [S_A]
+
+    def remote_for(alias):
+        if alias == "box2":
+            raise RemoteError(alias, "unreachable", "no route")
+        return Remote(host=alias)
+
+    env.deps = env.tools.Deps(hermes=env.hermes, registry_path=env.path, remote=remote_for)
+
+    out = env.call("claude_sessions", action="list", host="box1")
+
+    assert out["status"] == "ok", out
+    [row] = out["hosts"]
+    assert row["host"] == "box1" and [s["id"] for s in row["sessions"]] == [S_A.id]
+    assert ensured_hosts(env) == ["box1"]
+
+
 BROKEN = "hosts:\n  box1: [unclosed\n"
 
 

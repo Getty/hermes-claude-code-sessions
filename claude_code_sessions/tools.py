@@ -304,6 +304,7 @@ def _hosts_accept(args: dict, deps: Deps) -> dict:
 
 
 def _sessions_list(args: dict, deps: Deps) -> dict:
+    watcher.resume(deps.hermes, deps.remote)
     reg = registry.load(deps.registry_path)
     only_entry = None
     name = _text(args, "entry", required=False)
@@ -458,6 +459,7 @@ def _sessions_open(args: dict, deps: Deps) -> dict:
 
 def _inbox_list(args: dict, deps: Deps) -> dict:
     """All open events; afterwards only the doubts stay (they wait for `answer`)."""
+    watcher.resume(deps.hermes, deps.remote)
     events = watcher.inbox(deps.hermes.state)
     read = [ev["id"] for ev in events if ev.get("kind") != "doubt"]
     if read:

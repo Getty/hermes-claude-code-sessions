@@ -58,3 +58,6 @@ Revision history for hermes-claude-code-sessions
     Desktop opens none per call.
   - A session started while the watcher lists a machine is no longer
     forgotten: its finish is reported like any other.
+  - After a Hermes restart, claude_inbox list and claude_sessions list
+    start the watchers again for hosts with sessions still tracked as
+    working.

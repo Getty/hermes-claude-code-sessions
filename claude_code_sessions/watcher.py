@@ -2,16 +2,17 @@
 
 `track` records a session Hermes started (k14 calls it after a start), `ensure` runs the watcher
 of that host on the plugin loop (`HermesHost.spawn`), `adopt` hands it a messenger that is still
-waiting for a reply. Every `poll_s` the watcher reads the pending permission requests of the host
-and judges each once: allow/deny are answered at once and logged, nothing reaches the
-conversation; a doubt goes to the conversation as one line (`notify_doubt`) and always into the
-open events. Every `sessions_s` (every `poll_s` while a messenger is open) it lists the host's
-sessions: a tracked session that turns from working to finished wakes the conversation it came
-from, a session the host no longer lists drops out, a blocked one whose `claude logs` end on the
-new-MCP-servers dialog (read at most once per `sessions_s`) is reported once as stuck and no
-longer counts as working. A late reply of an adopted messenger, or its end without one, wakes
-that conversation too. Whatever cannot wake its conversation goes into the
-open events (`inbox`, `drain`, `discard`).
+waiting for a reply, `resume` ensures the watcher of every host with a session tracked as working
+(the list actions call it, so a Hermes restart does not leave those unwatched). Every `poll_s` the
+watcher reads the pending permission requests of the host and judges each once: allow/deny are
+answered at once and logged, nothing reaches the conversation; a doubt goes to the conversation as
+one line (`notify_doubt`) and always into the open events. Every `sessions_s` (every `poll_s` while
+a messenger is open) it lists the host's sessions: a tracked session that turns from working to
+finished wakes the conversation it came from, a session the host no longer lists drops out, a
+blocked one whose `claude logs` end on the new-MCP-servers dialog (read at most once per
+`sessions_s`) is reported once as stuck and no longer counts as working. A late reply of an adopted
+messenger, or its end without one, wakes that conversation too. Whatever cannot wake its
+conversation goes into the open events (`inbox`, `drain`, `discard`).
 
 The watcher ends when none of its host's tracked sessions is working or blocked and no messenger
 is open; a session that is done or failed stays tracked (its task and origin are kept for a later
@@ -212,6 +213,19 @@ def ensure(hermes, remote: Remote) -> concurrent.futures.Future:
         future = hermes.spawn(watcher.run())
         _watchers[key] = (watcher, future)
         return future
+
+
+def resume(hermes, remote_for) -> None:
+    """`ensure` the watcher of every host with a session tracked as working: after a Hermes
+    restart none runs. A host whose remote or watcher cannot be had is logged and skipped."""
+    with _lock:
+        hosts = [host for host, records in (hermes.state.get(_SESSIONS_KEY, None) or {}).items()
+                 if any(r.get("working") for r in records.values())]
+    for host in hosts:
+        try:
+            ensure(hermes, remote_for(host))
+        except Exception:
+            log.warning("claude_code_sessions: resuming the watcher of %s failed", host, exc_info=True)
 
 
 # --- the watcher -------------------------------------------------------------------------------

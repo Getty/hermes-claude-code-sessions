@@ -267,7 +267,9 @@ Nach dem Gate (k4, `docs/hermes-interfaces.md` §9) entschieden **[Entscheidung,
 
 - Hintergrundarbeit läuft in einem plugin-eigenen Thread mit eigener asyncio-Schleife, einer pro
   Prozess, gestartet beim ersten Bedarf (erster Start, Bote oder Abfrage) und beendet über
-  `ctx.on_unload`. `ctx.spawn_task` ist aus einem Werkzeug-Handler nicht nutzbar, ein async
+  `ctx.on_unload`. Nach einem Neustart von Hermes starten `claude_inbox list` und
+  `claude_sessions list` die Watcher der Rechner wieder, auf denen eine verfolgte Sitzung noch
+  als arbeitend gilt (k37). `ctx.spawn_task` ist aus einem Werkzeug-Handler nicht nutzbar, ein async
   Gateway-Hook startet im reinen Desktop-Betrieb nie.
 - Geweckt werden nur lebende bzw. angesehene Desktop-Unterhaltungen; alles andere geht in die
   offenen Ereignisse (`claude_inbox list`), die die Skill zu Beginn einer Unterhaltung liest.
