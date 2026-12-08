@@ -1,0 +1,16 @@
+name: claude_code_sessions
+version: 0.1.0
+description: "Start, list, address and stop Claude Code sessions from Hermes, here or over ssh."
+kind: standalone
+requires_hermes: ">=0.23.6"
+config_schema:
+  registry_path:
+    type: str
+    label: "Registry file"
+    description: "Path of the file that lists the hosts and folders sessions may start in. Empty: claude-code-sessions.yaml in the Hermes home."
+    default: "claude-code-sessions.yaml"
+  ssh_command:
+    type: list
+    label: "ssh command"
+    description: "The ssh program and its fixed arguments, as a list."
+    default: ["ssh"]
