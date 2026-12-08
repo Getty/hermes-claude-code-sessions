@@ -1,0 +1,38 @@
+---
+class: standard
+completed: 2026-12-08T14:57:22Z
+created: 2026-12-08T13:00:37Z
+id: 57
+priority: high
+started: 2026-12-08T14:57:22Z
+status: done
+tags:
+- permissions
+- live
+title: 'AskUserQuestion denial: name Hermes as the relay of the user''s answer'
+updated: 2026-12-08T14:57:22Z
+---
+
+Real Hermes run (k31, step 2): after the k48 denial the session asked in plain text; the answer came through send as a cross-session message and a haiku session refused it ("that did not come from you, confirm here"). Provisional decision (main agent): the denial text, which reaches the session from its own permission hook, says that the user answers through Hermes and the answer arrives as a message from Hermes. No general trust raise for peer messages. Done: test on the text, make test green, verified live with a cheap model.
+
+Step 1/4: live recording + failing tests (hccs-test-writer).
+
+2026-12-08 13:08 Step 1/4 done by test-writer: test_ask_user_question_denial_names_hermes_as_the_relay_of_the_answer in tests/unit/test_watcher.py asserts the denial message contains 'Hermes', the phrase 'message from Hermes' and 'another session' (phrase is the test writer's choice); existing k48 assertions untouched. Fails now because _ASK_USER_QUESTION_DENIAL does not mention Hermes. make test: 6 failed (this one and 5 of k56), 695 passed. Not exercised on Windows.
+
+Step 2/4: fix (hccs-worker).
+
+2026-12-08 13:14 Step 2/4 fix (hccs-worker): _ASK_USER_QUESTION_DENIAL in watcher.py now reads: 'Nobody can answer interactive questions in this session; the user answers through Hermes. Ask your question(s) as plain text in your reply and end your turn: the user's answer will arrive as the next message, a message from Hermes, which comes from another session.' Two sentences, k48 phrases kept. make test: 701 passed. Not exercised on Windows, not verified live with a cheap model.
+
+2026-12-08 13:14 Denial text names Hermes as the relay of the answer (watcher.py, two sentences); make test 701 passed against pinned Hermes v0.23.6; not verified live, not exercised on Windows.
+
+Review (hccs-reviewer): pass, make test 702 passed. Text adjusted with k56's header round: Hermes answers on the user's behalf.
+
+2026-12-08 13:34 After review 1 (hccs-worker, main agent decision): denial now 'Nobody can answer interactive questions in this session; Hermes answers on the user's behalf and may ask the user. Ask your question(s) as plain text in your reply and end your turn: the answer will arrive as the next message, a message from Hermes, which comes from another session.' Two sentences, k48 phrases kept. make test: 703 passed against pinned Hermes v0.23.6. Not verified live with a cheap model, not exercised on Windows.
+
+Review round 2 (hccs-reviewer): pass. make test 703 passed. Denial says Hermes answers on the user's behalf. Live check follows on k31.
+
+2026-12-08 13:41 Committed in f37071b (one commit for k56 and k57, Changes updated). Left in review: Done needs the live check that follows on k31. make test: 703 passed. Not exercised on Windows.
+
+live: failed for the text alone, passed with a start-prompt announcement (real Hermes v0.23.6, plugin f37071b): the deny text reached the session, but a haiku session took neither a bare 'Blau' nor 'Hier ist Hermes, die Antwort des Nutzers ...' as the user's answer (it answered 'comes from another session, I cannot check it is the user'; 4 refusals). With the Hermes-answers-for-the-user sentence in the START prompt plus 'Hier ist Hermes, im Auftrag des Nutzers: <Antwort>' the session accepted it (haiku farbtest 2 of 2, sonnet agent-setup 3 of 3). A session whose task says 'ask the user before deleting' refused even then (correct). Suggest the plugin puts the sentence into every start prompt and tells the model the send form.
+
+2026-12-08 14:57 Done: committed in f37071b, live-checked (see card notes). Live text-alone failure followed up in k62.
