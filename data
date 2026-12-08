@@ -1,0 +1,31 @@
+---
+claimed_at: 2026-12-08T05:50:19Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-08T05:50:19Z
+created: 2026-12-08T05:16:29Z
+depends_on:
+- 3
+id: 5
+priority: high
+started: 2026-12-08T05:50:19Z
+status: done
+title: 'ssh-Schicht: remote.run/spawn mit Quoting und klaren Fehlern'
+updated: 2026-12-08T05:50:19Z
+---
+
+Aufgabe 4 des Hub-Auftrags (agent-developer k32). claude_code_sessions/remote.py, tests/unit/test_remote.py, tests/fake_ssh. BatchMode, ConnectTimeout, shlex.quote, RemoteError(host, reason). Prüfung: make test.
+
+Schritt 1 (hccs-test-writer): rote Tests tests/unit/test_remote.py + tests/fake_ssh.
+
+2026-12-08 05:40 Schritt 1 fertig (hccs-test-writer): tests/fake_ssh + tests/unit/test_remote.py (13 Tests), rot per ModuleNotFoundError auf claude_code_sessions.remote. Fake gesteuert per FAKE_SSH_MODE/FAKE_SSH_LOG. Nicht gegen eine Implementierung gelaufen. Report: task-4-test-report.md. Naechster Schritt: hccs-worker baut remote.py.
+
+2026-12-08 05:43 remote.py written; tests/unit/test_remote.py + tests/contract green (14 passed). make test red only through test_registry.py (k6). Not run on Windows.
+
+Review: bestanden mit Auflagen. Fix-Runde 1: Host-Validierung (Option-Injection über Host vor --), stdin=DEVNULL, encoding utf-8/replace, leeres argv. spawn-stderr-Pipe → Auflage für k10 (Bote liest stderr oder leitet um).
+
+2026-12-08 05:46 Fix-Runde 1 (test-writer): 13 neue rote Tests in test_remote.py (Host-Validierung ValueError, leeres argv, stdin nicht erben, UTF-8 unter C-Locale), Test 5 umbenannt. Bericht: task-4-test-report.md. Worker baut die Fixes.
+
+2026-12-08 05:48 Fix round 1: host validation, DEVNULL stdin, utf-8 decoding, empty argv, 255 docstring. test_remote + contract: 32 passed.
+
+Committed 70f199b; tests/unit/test_remote.py + tests/contract: 32 passed. Not exercised on Windows.
