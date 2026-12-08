@@ -32,6 +32,8 @@ _ESCAPE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|
 _MCP_HEADER = re.compile(r"newMCPservers?foundinthisproject", re.IGNORECASE)
 _MCP_FOOTER = re.compile(r"(?:Entertoconfirm|Spacetoselect)·?Esctoreject(?:all)?", re.IGNORECASE)
 _DECORATION = re.compile(r"[\s─-╿]+")
+# "Not logged in · Please run /login" in `claude logs`, compared like the MCP dialog (k68).
+_NOT_LOGGED_IN = re.compile(r"Notloggedin·?Pleaserun/login", re.IGNORECASE)
 
 
 class SessionError(Exception):
@@ -39,7 +41,8 @@ class SessionError(Exception):
 
 
 class StartError(SessionError):
-    """Starting failed: kind is "untrusted" (folder never trusted) or "failed"."""
+    """Starting failed: kind is "untrusted" (folder never trusted), "bypass_disclaimer" (the
+    bypassPermissions disclaimer was never accepted on the host) or "failed"."""
 
     def __init__(self, kind: str, text: str):
         self.kind = kind
@@ -136,8 +139,9 @@ def start(remote: Remote, entry: Entry, prompt: str, *, command: str, permission
     done = _remote.run(remote, argv, cwd=entry.path)
     text = (done.err + "\n" + done.out).strip()
     if "Workspace not trusted" in text:
-        raise StartError("untrusted", "%s Open the folder once interactively with claude to trust it."
-                         % _output(done))
+        raise StartError("untrusted", _output(done))
+    if done.rc != 0 and re.search(r"bypassPermissions.*disclaimer", text, re.IGNORECASE | re.DOTALL):
+        raise StartError("bypass_disclaimer", _output(done))
     if done.rc != 0:
         raise StartError("failed", "%s exited %d: %s" % (command, done.rc, _output(done)))
     found = _BACKGROUNDED.search(done.out)
@@ -185,3 +189,8 @@ def looks_stuck_on_mcp_dialog(logs_text: str) -> bool:
     rest = text[headers[-1].end():]
     footers = list(_MCP_FOOTER.finditer(rest))
     return bool(footers) and footers[-1].end() == len(rest)
+
+
+def not_logged_in(logs_text: str) -> bool:
+    """True when the logs show Claude Code's "Not logged in · Please run /login"."""
+    return bool(_NOT_LOGGED_IN.search(_DECORATION.sub("", _ESCAPE.sub("", logs_text))))

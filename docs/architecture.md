@@ -136,14 +136,51 @@ Bibliothek `ruamel.yaml`.
    Sitzung später per `SendMessage` unter genau diesem Namen erreichbar ist.
 3. Die kurze ID aus der Ausgabe ist der Griff für `stop`, `rm`, `logs`, `attach`.
 
-Zwei bekannte Fallen, die nicht still enden dürfen:
+Erststart-Dialoge **[Entscheidung, k68]**: Claude Code 2.1.339 hält eine `--bg`-Sitzung in einem
+neuen Ordner an zwei Dialogen an, die das Plugin selbst beantwortet, nach dem Ja des Nutzers:
 
-- `--bg` lehnt Ordner ab, die nie als vertrauenswürdig bestätigt wurden („Workspace not
-  trusted …"). Das Plugin meldet das mit dem Hinweis, den Ordner einmal interaktiv zu öffnen.
-- Eine neue Sitzung kann am Dialog „N new MCP servers found in this project" hängen und zeigt dann
-  `state: working`, ist aber nicht erreichbar. Das Plugin erkennt das (z. B. über `claude logs`
-  oder eine ausbleibende Erreichbarkeit) und meldet es. Ob es pro Eintrag eine Option gibt, MCP
-  ausdrücklich festzulegen: **[Bauende]**.
+- **Vertrauen.** `--bg` lehnt einen nie bestätigten Ordner ab („Workspace not trusted …"). Ein
+  Flag gibt es nicht; die Doku von Claude Code nennt den Schlüssel `projects["<Ordner>"]
+  .hasTrustDialogAccepted` in `~/.claude.json` („Trust without a dialog"). Das Plugin prüft vor dem
+  Start, ob der Ordner oder ein Elternordner vertraut ist.
+- **Projekt-MCP-Server** (`.mcp.json`). Die Sitzung hängt sonst nach wenigen Sekunden am Dialog
+  „new MCP servers found". Hat der Ordner eine `.mcp.json`, liest das Plugin die offenen Server vor
+  dem Start aus `claude mcp list` im Ordner, nur die Zeilen „Pending approval" (die übrigen nennen
+  Server des Nutzers mit Pfaden und werden nicht weitergegeben).
+
+Fehlt eins davon, antwortet `start` mit `confirm_needed` (Rechner, Ordner, `trust`,
+`mcp_servers`, Erklärung: Vertrauen heißt, dass Hooks, Einstellungen und MCP-Server des Projekts
+laufen dürfen). Mit `confirm: true` setzt das Plugin das Vertrauen für **genau diesen Ordner** (nicht
+die git-Wurzel: das Engste, was der Nutzer bestätigt hat; es reicht für `--bg`) und hält die
+MCP-Wahl wie der Dialog in `<Ordner>/.claude/settings.local.json` fest (`enabledMcpjsonServers`,
+mit `mcp: "disable"` `disabledMcpjsonServers`), dauerhaft, damit der nächste Start nicht wieder
+fragt. Das Ja gilt genau den gezeigten Servern: der bestätigende Aufruf gibt `mcp_servers` zurück,
+und weicht die Liste inzwischen ab, fragt `start` neu. Dann startet es ohne weiteres Zutun. Der
+Ordner wird vorher normalisiert (`.`, `..`, doppelte `/`); in dieser Form ist er Schlüssel. Hermes nutzt dafür nie `terminal` oder tmux auf dem
+Rechner (k54).
+
+`~/.claude.json` schreiben auch laufende Claude-Code-Prozesse: per Temp-Datei und Umbenennen,
+`--bg`-Prozesse unter dem Sperrverzeichnis `~/.claude.json.lock`, `-p`-Läufe ohne Sperre. Gemessen
+(~70 Schreibvorgänge je Lauf neben einer startenden Sitzung): ohne Sperre wurden 8 von 137 unserer
+Änderungen zurückgedreht, mit Sperre 1 von 154. Darum nimmt das Plugin dieselbe Sperre, ändert
+nur den einen Schlüssel (die JSON-Änderung im Plugin, auf dem Rechner nur Sperren, Lesen,
+Umbenennen; kein python/jq vorausgesetzt), ersetzt atomar, liest nach und versucht den Start bei
+„untrusted" einmal erneut.
+
+Was es nicht selbst beantwortet, meldet es klar statt still zu hängen:
+
+- Home-Ordner (oder ein Ordner darüber) als Arbeitsordner: Claude Code vertraut den Home-Ordner nie
+  dauerhaft, ein Elternordner deckte ihn mit ab; `start` lehnt ab.
+- Haftungshinweis für `bypassPermissions`: zählt nur aus den Einstellungen des Nutzers oder der
+  Verwaltung, nicht aus `--settings`. Das Plugin schreibt diese globale Sicherheitseinstellung nicht,
+  sondern nennt den einmaligen Schritt am Rechner (`claude --dangerously-skip-permissions`).
+- Nicht angemeldet (`Not logged in` in `claude logs`): Warnung.
+- MCP-Server, die nach der Prüfung dazukommen: die k26-Erkennung über `claude logs` bleibt und rät,
+  die Sitzung zu stoppen und neu zu starten (dann fragt das Plugin).
+
+Kein Halt (2.1.339 erhoben): `auto`-Modus, externer CLAUDE.md-Import, `enabledPlugins` und
+`extraKnownMarketplaces` in den Projekteinstellungen. Der Bote (`-p`, strikte MCP-Konfiguration)
+sieht keinen dieser Dialoge.
 
 ### 6.2 Auflisten und Zustand
 
@@ -399,8 +436,9 @@ Windows; alle Hermes-Schnittstellen.
 
 Nur nach ausdrücklicher Bestätigung: Sitzung entfernen (`rm` löscht auch ihren Worktree), Start im
 Modus `bypassPermissions`, Rechner aufnehmen (legt Hook-Dateien dort ab), Einträge übernehmen,
-eine Sitzung stoppen, die Hermes nicht gestartet hat (k39). Die Rückfrage zu `stop` und `remove`
-nennt Kennung, Namen und Ordner der Sitzung.
+eine Sitzung stoppen, die Hermes nicht gestartet hat (k39), einen Ordner vertrauen und seine
+Projekt-MCP-Server festlegen (k68, §6.1). Die Rückfrage zu `stop` und `remove` nennt Kennung,
+Namen und Ordner der Sitzung.
 Frei: auflisten, schreiben, Ergebnis lesen, eine von Hermes gestartete Sitzung stoppen, normal
 starten, wenn ein Auftrag es verlangt.
 

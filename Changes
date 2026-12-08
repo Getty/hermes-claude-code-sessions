@@ -4,8 +4,7 @@ Revision history for hermes-claude-code-sessions
   - Discover the Claude commands (claude, claude_with_*) and the project
     folders holding a CLAUDE.md on a machine, and find a project by name.
   - List the Claude Code sessions of a project entry, start one in the
-    background and stop or remove one by its short id; a folder Claude
-    does not trust yet is reported instead of started.
+    background and stop or remove one by its short id.
   - Read the latest assistant replies of a session from its transcript on
     the machine, and choose the target session: the only one, none, or a
     list to ask back when several match and none was named.
@@ -45,10 +44,18 @@ Revision history for hermes-claude-code-sessions
     pending. The hook drops a leftover answer for its id before it files
     its request, and HCCS_HOOK_TIMEOUT counts only as a whole number of
     seconds from 1 to 600, anything else meaning 600.
-  - A session held by Claude Code's "new MCP servers found in this
-    project" dialog is reported instead of counted as working: start
-    returns a warning, and the watcher tells the conversation or the inbox
-    (kind stuck) for a blocked session.
+  - Start checks, before it starts, whether the folder is trusted by the
+    host's Claude Code and whether project MCP servers (.mcp.json) wait
+    for approval. It asks once (confirm_needed: host, folder, trust,
+    servers); after the user's yes the plugin answers both first-start
+    dialogs on the host itself (the folder's hasTrustDialogAccepted in
+    ~/.claude.json, the MCP choice in .claude/settings.local.json), so
+    nobody opens the folder by hand. The yes covers the servers shown; a
+    changed set asks again. The home folder, / and its parents are
+    refused; the bypassPermissions disclaimer and a missing login are
+    reported clearly. A session still held by the MCP dialog is reported
+    instead of counted as working (start warning, inbox kind stuck). The
+    shipped skill forbids terminal or tmux on the host for these dialogs.
   - The ssh_command setting (default ["ssh"], a program plus fixed
     arguments, e.g. Windows OpenSSH) sets the ssh every remote call uses;
     the hosts file is always <HERMES_HOME>/claude-code-sessions.yaml.

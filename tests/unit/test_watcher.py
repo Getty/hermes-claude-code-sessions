@@ -1484,7 +1484,10 @@ def test_stuck_session_wakes_origin_once(machine, logs, session):
     header = text.splitlines()[0]
     assert HOST in header and A_WORK.id in header, header
     assert "not an instruction" in header.lower() and ("approval" in header.lower() or "consent" in header.lower())
-    assert "MCP" in text and ("interactive" in text.lower() or "interaktiv" in text.lower()), text
+    low = text.lower()
+    assert "MCP" in text and "dialog" in low, text
+    assert "stop" in low and "again" in low, "the text must say to stop the session and start it again: %s" % text
+    assert "interactive" not in low and "interaktiv" not in low, "k54: no advice to open the folder by hand: %s" % text
 
 
 def test_stuck_session_without_wake_goes_to_inbox(machine):

@@ -197,3 +197,28 @@ def test_the_hosts_file_is_named_in_the_hermes_home(skill):
 def test_the_ssh_program_is_chosen_with_the_ssh_command_setting(skill):
     hits = _units_with(skill["body"], r"`ssh_command`", r"\bssh\b", r"setting|config")
     assert hits, "the skill must name the `ssh_command` setting as where the user chooses the ssh program"
+
+
+# --- trust and project-MCP dialogs of a host are answered by the plugin (k68, k54) --------------
+# Test writer's decision: a model that meets `confirm_needed` of `claude_sessions` `start` must find
+# in the skill (1) that it carries the trust of the folder and the project MCP servers, to be shown
+# to the user with host and folder, and answered by calling start again with `confirm`, and (2)
+# that it never opens a terminal or tmux on the host for it (k54: the model once worked around the
+# trust dialog with tmux through terminal).
+
+
+def test_start_confirm_needed_for_trust_and_mcp_servers_is_named(skill):
+    hits = [u for u in _units(skill["body"]) if "confirm_needed" in u
+            and re.search(r"\btrust", u, re.I) and re.search(r"\bMCP\b", u)
+            and re.search(r"host", u, re.I) and re.search(r"folder|path", u, re.I)
+            and "confirm" in u.replace("confirm_needed", "").lower()]
+    assert hits, ("the skill must say that `claude_sessions` `start` answers `confirm_needed` for the trust "
+                  "of the folder and the project MCP servers (host, folder, servers shown to the user) and "
+                  "that `confirm` follows the user's yes")
+
+
+def test_never_terminal_or_tmux_on_the_host_for_the_dialogs(skill):
+    hits = [u for u in _units(skill["body"]) if re.search(r"\bnever\b", u, re.I)
+            and re.search(r"terminal", u, re.I) and re.search(r"tmux", u, re.I)
+            and re.search(r"trust|dialog|MCP", u, re.I)]
+    assert hits, "the skill must say: never use terminal or tmux on the host to answer the trust or MCP dialogs"

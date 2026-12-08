@@ -46,8 +46,9 @@ Card k26 (the test writer's choices; the worker takes these names):
 - `sessions.read_logs(remote, id) -> str` (`claude logs <id>`; faked here as `Env.logs[id]`, default
   clean) is what `start` reads after the session came up. A session whose logs satisfy
   `sessions.looks_stuck_on_mcp_dialog` makes the start result carry `warning` (text): it mentions
-  "MCP" and tells the user to open the folder interactively once (the word "interactive" or
-  "interaktiv") so that the servers can be approved. `status` stays `ok` (the session is started and
+  "MCP" and names the folder, says the session hangs at the new-MCP-servers dialog and
+  to stop it and start it again (the plugin then asks for the servers); it never tells the user to open the
+  folder interactively (k54, k68). `status` stays `ok` (the session is started and
   tracked); the result has no `warning` key when the logs are clean or cannot be read (a failing
   `read_logs` never turns a started session into an error). The test fake answers at once: any
   waiting for the dialog to show up must be injectable or zero in tests (no sleeping).
@@ -73,6 +74,11 @@ from claude_code_sessions.registry import Entry
 from claude_code_sessions.remote import Remote, RemoteError
 from claude_code_sessions.sessions import SessionError, SessionInfo, StartError
 from claude_code_sessions.transcript import TranscriptError
+
+try:  # k68: new module; until it exists the tests that need it fail on what they find, the old ones run
+    claude_config = importlib.import_module("claude_code_sessions.claude_config")
+except ImportError:
+    claude_config = None
 
 KEY = "agent:main:local:dm:4f1c"  # neutral session key of the calling conversation
 HOOK_SETTINGS = "/srv/state/hermes-claude-code-sessions/hook-settings.json"
@@ -193,6 +199,14 @@ class Env:
         self.delivery = None     # what the messenger handle's wait() returns
         self.handles = []
         self.events = []         # the open events behind the faked watcher.inbox
+        # k68: what the host says before a start. Reads are kept in `reads` (name, host, path, len(log)
+        # at that moment), not in `log`: asking is harmless, so `log == []` still means "nothing was
+        # started, nothing written".
+        self.trusted = {}        # folder -> bool (default: trusted)
+        self.pending = {}        # folder -> names of project MCP servers waiting for approval (default: none)
+        self.host_home = "/home/tester"
+        self.start_errors = []   # exceptions the next sessions.start calls raise, one per call
+        self.reads = []
         self.deps = tools.Deps(hermes=self.hermes, registry_path=path, remote=lambda alias: Remote(host=alias))
 
     def call(self, tool, **args):
@@ -233,6 +247,8 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(remote, "spawn", trap("remote.spawn"))
     monkeypatch.setattr(discovery, "run", trap("discovery.run"))
     monkeypatch.setattr(permissions, "run", trap("permissions.run"))
+    if claude_config is not None:
+        monkeypatch.setattr(claude_config, "run", trap("claude_config.run"), raising=False)
 
     def list_sessions(remote):
         e.record("sessions.list_sessions", (remote,), {})
@@ -244,7 +260,32 @@ def env(tmp_path, monkeypatch):
     def start(remote, entry, prompt, *, command, permission_mode, name, hook_settings):
         e.record("sessions.start", (remote, entry, prompt),
                  dict(command=command, permission_mode=permission_mode, name=name, hook_settings=hook_settings))
+        if e.start_errors:
+            raise e.start_errors.pop(0)
         return STARTED
+
+    def is_trusted(remote, path):
+        e.reads.append(("is_trusted", remote.host, path, len(e.log)))
+        if "claude_config.is_trusted" in e.raises:
+            raise e.raises["claude_config.is_trusted"]
+        return e.trusted.get(path, True)
+
+    def pending_mcp_servers(remote, path):
+        e.reads.append(("pending_mcp_servers", remote.host, path, len(e.log)))
+        if "claude_config.pending_mcp_servers" in e.raises:
+            raise e.raises["claude_config.pending_mcp_servers"]
+        return list(e.pending.get(path, []))
+
+    def trust_folder(remote, path):
+        e.record("claude_config.trust_folder", (remote, path), {})
+        e.trusted[path] = True
+
+    def record_mcp_choice(remote, path, enable, disable):
+        e.record("claude_config.record_mcp_choice", (remote, path), dict(enable=list(enable), disable=list(disable)))
+
+    def remote_home_default(remote):
+        e.reads.append(("remote_home", remote.host, None, len(e.log)))
+        return e.host_home
 
     def read_logs(remote, id):
         e.record("sessions.read_logs", (remote, id), {})
@@ -322,6 +363,12 @@ def env(tmp_path, monkeypatch):
         monkeypatch.setattr(module, name, fake)
     # discard is new in k14; its presence in the real module is checked by test_watcher_offers_discard
     monkeypatch.setattr(watcher, "discard", discard, raising=False)
+    # k68: the host side of the trust and MCP dialogs (claude_config is new; the tests that need it fail)
+    if claude_config is not None:
+        for name, fake in [("is_trusted", is_trusted), ("pending_mcp_servers", pending_mcp_servers),
+                           ("trust_folder", trust_folder), ("record_mcp_choice", record_mcp_choice)]:
+            monkeypatch.setattr(claude_config, name, fake, raising=False)
+    monkeypatch.setattr(sessions, "remote_home", remote_home_default, raising=False)
     # read_logs is new in k26
     monkeypatch.setattr(sessions, "read_logs", read_logs, raising=False)
     # T10: the per-process cache of the hosts' homes starts empty in every test
@@ -538,7 +585,10 @@ def test_start_reports_a_session_stuck_on_the_mcp_dialog(env, logs):
     assert out["id"] == STARTED
     warning = out.get("warning")
     assert isinstance(warning, str) and "MCP" in warning, "the stuck session is not reported: %s" % out
-    assert "interactive" in warning.lower() or "interaktiv" in warning.lower(), warning
+    low = warning.lower()
+    assert "/srv/dev/alpha" in warning, "the warning names no folder: %s" % warning
+    assert "dialog" in low and "stop" in low and "again" in low, warning
+    assert "interactive" not in low and "interaktiv" not in low, "k54: no advice to open the folder by hand: %s" % warning
     [(args, _kw)] = env.calls("sessions.read_logs")
     assert (args[0].host, args[1]) == ("box1", STARTED)
     assert len(env.calls("watcher.track")) == 1, "a stuck session is still tracked"
@@ -571,6 +621,303 @@ def test_start_survives_unreadable_logs(env):
     out = env.call("claude_sessions", action="start", entry="alpha", prompt="Mach die Tests gruen")
     assert out["status"] == "ok" and out["id"] == STARTED and "warning" not in out, out
     assert len(env.calls("watcher.track")) == 1
+
+
+# --- k68: start answers the trust and project-MCP dialogs of the host after the user's yes ----
+#
+# Decisions of the test writer (the worker takes these names; the card's interface is the source):
+# - `claude_config.is_trusted(remote, path) -> bool` and `claude_config.pending_mcp_servers(remote,
+#   path) -> list[str]` are called before anything is started or written, for the entry's folder
+#   (a `~/` path expanded with the host's home, from `sessions.remote_home`); both are faked here.
+#   The fakes keep their calls in `env.reads` (name, host, path, position in `env.log`), not in
+#   `env.log`: `env.log == []` keeps meaning "nothing was started, nothing was written".
+# - `claude_config.trust_folder(remote, path)` and `claude_config.record_mcp_choice(remote, path,
+#   enable, disable)` are the writes; they are recorded in `env.log`.
+# - confirm_needed carries `host`, `path`, `trust` (bool), `mcp_servers` (list of names) and
+#   `description`; the existing bypassPermissions confirm is the same answer, naming everything.
+# - Texts of the plugin are German or English as elsewhere in tools.py; the tests look for the
+#   names of things (server, host, command), not for words.
+
+MCP_PENDING = ["k68dummy", "web.docs"]
+ALPHA = "/srv/dev/alpha"
+WRITES = ("claude_config.trust_folder", "claude_config.record_mcp_choice")
+NOT_LOGGED_IN_LOGS = "\x1b[2J\x1b[1mNot logged in\x1b[0m \u00b7 Please run /login\n"
+BYPASS_STDERR = ("--bg with bypassPermissions requires accepting the disclaimer first. "
+                 "Run claude --dangerously-skip-permissions interactively once.")
+UNTRUSTED_STDERR = "Workspace not trusted. Run `claude` in /srv/dev/alpha once and accept the trust prompt, then retry."
+
+
+def test_claude_config_module_is_there():
+    assert claude_config is not None, "claude_code_sessions.claude_config is missing"
+    for name in ("parse_pending_mcp", "pending_mcp_servers", "trusted_in", "with_trust", "merge_mcp_choice",
+                 "is_trusted", "trust_folder", "record_mcp_choice"):
+        assert callable(getattr(claude_config, name, None)), "claude_config.%s is missing" % name
+
+
+def test_start_in_a_trusted_folder_without_servers_asks_nothing_and_checks_first(env):
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="los")
+    assert out["status"] == "ok", out
+    assert env.calls("claude_config.trust_folder") == [] and env.calls("claude_config.record_mcp_choice") == []
+    asked = {(n, h, p) for n, h, p, _pos in env.reads}
+    assert ("is_trusted", "box1", ALPHA) in asked and ("pending_mcp_servers", "box1", ALPHA) in asked, env.reads
+    first_start = env.names().index("sessions.start")
+    assert all(pos <= first_start for n, _h, _p, pos in env.reads if n != "remote_home"), \
+        "the host was asked after the session was started: %s" % env.reads
+
+
+@pytest.mark.parametrize("trusted, pending", [(False, []), (True, MCP_PENDING), (False, MCP_PENDING)],
+                         ids=["untrusted", "servers_pending", "both"])
+def test_start_asks_before_trusting_or_approving(env, trusted, pending):
+    env.trusted[ALPHA] = trusted
+    env.pending[ALPHA] = list(pending)
+
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="los")
+
+    assert out["status"] == "confirm_needed", out
+    assert out["host"] == "box1" and out["path"] == ALPHA
+    assert out["trust"] is (not trusted)
+    assert out["mcp_servers"] == pending
+    assert isinstance(out["description"], str) and out["description"].strip()
+    for name in pending:
+        assert name in out["description"], "the description does not name the server %s: %s" % (name, out)
+    assert env.log == [], "nothing may be started or written before the yes: %s" % env.names()
+
+
+@pytest.mark.parametrize("confirm", ["yes", "true", 1, [True]])
+def test_start_trust_confirm_counts_only_as_boolean_true(env, confirm):
+    env.trusted[ALPHA] = False
+    env.pending[ALPHA] = list(MCP_PENDING)
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="los", confirm=confirm)
+    assert out["status"] == "confirm_needed", out
+    assert env.log == [], env.names()
+
+
+def test_start_confirmed_in_an_untrusted_folder_trusts_it_and_starts(env):
+    env.trusted[ALPHA] = False
+
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="los", confirm=True)
+
+    assert out["status"] == "ok" and out["id"] == STARTED, out
+    [(args, _kw)] = env.calls("claude_config.trust_folder")
+    assert (args[0].host, args[1]) == ("box1", ALPHA)
+    assert env.calls("claude_config.record_mcp_choice") == []
+    names = env.names()
+    assert names.index("claude_config.trust_folder") < names.index("sessions.start")
+    assert names.index("sessions.start") < names.index("watcher.track")
+
+
+def test_start_confirmed_with_pending_servers_enables_them_and_starts(env):
+    env.pending[ALPHA] = list(MCP_PENDING)
+
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="los", confirm=True,
+                   mcp_servers=list(MCP_PENDING))
+
+    assert out["status"] == "ok", out
+    [(args, kw)] = env.calls("claude_config.record_mcp_choice")
+    assert (args[0].host, args[1]) == ("box1", ALPHA)
+    assert (kw["enable"], kw["disable"]) == (MCP_PENDING, [])
+    assert env.calls("claude_config.trust_folder") == [], "the folder was trusted already"
+    names = env.names()
+    assert names.index("claude_config.record_mcp_choice") < names.index("sessions.start")
+
+
+def test_start_confirmed_with_mcp_disable_disables_the_pending_servers(env):
+    env.pending[ALPHA] = list(MCP_PENDING)
+
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="los", confirm=True, mcp="disable",
+                   mcp_servers=list(MCP_PENDING))
+
+    assert out["status"] == "ok", out
+    [(_args, kw)] = env.calls("claude_config.record_mcp_choice")
+    assert (kw["enable"], kw["disable"]) == ([], MCP_PENDING)
+
+
+def test_start_confirmed_with_mcp_enable_is_the_default_choice(env):
+    env.pending[ALPHA] = list(MCP_PENDING)
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="los", confirm=True, mcp="enable",
+                   mcp_servers=list(MCP_PENDING))
+    assert out["status"] == "ok", out
+    [(_args, kw)] = env.calls("claude_config.record_mcp_choice")
+    assert (kw["enable"], kw["disable"]) == (MCP_PENDING, [])
+
+
+def test_start_confirmed_untrusted_with_servers_does_both_then_starts_once(env):
+    env.trusted[ALPHA] = False
+    env.pending[ALPHA] = list(MCP_PENDING)
+
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="los", confirm=True,
+                   mcp_servers=list(MCP_PENDING))
+
+    assert out["status"] == "ok", out
+    names = env.names()
+    assert len(env.calls("claude_config.trust_folder")) == 1 and len(env.calls("claude_config.record_mcp_choice")) == 1
+    assert max(names.index("claude_config.trust_folder"), names.index("claude_config.record_mcp_choice")) \
+        < names.index("sessions.start")
+    assert len(env.calls("sessions.start")) == 1
+
+
+def test_start_confirmed_but_nothing_to_answer_writes_nothing(env):
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="los", confirm=True)
+    assert out["status"] == "ok", out
+    for name in WRITES:
+        assert env.calls(name) == [], name
+
+
+def test_start_trust_and_mcp_check_use_the_entry_of_the_other_host(env):
+    env.trusted["/srv/dev/zeta"] = False
+    out = env.call("claude_sessions", action="start", host="box2", path="/srv/dev/zeta", prompt="los")
+    assert out["status"] == "confirm_needed" and (out["host"], out["path"]) == ("box2", "/srv/dev/zeta"), out
+    assert ("is_trusted", "box2", "/srv/dev/zeta") in {(n, h, p) for n, h, p, _ in env.reads}
+
+
+@pytest.mark.parametrize("failing", ["claude_config.is_trusted", "claude_config.pending_mcp_servers"])
+def test_start_with_an_unreadable_host_state_is_an_error_and_starts_nothing(env, failing):
+    env.raises[failing] = SessionError("claude mcp list failed on box1: boom")
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="los", confirm=True)
+    assert out["status"] == "error" and "boom" in out["error"], out
+    assert env.log == [], env.names()
+
+
+# the one confirmation of bypassPermissions and of trust / MCP
+
+def test_start_bypass_and_trust_and_servers_are_one_confirmation(env):
+    env.trusted["/srv/dev/gamma"] = False
+    env.pending["/srv/dev/gamma"] = list(MCP_PENDING)
+
+    out = env.call("claude_sessions", action="start", entry="gamma", prompt="los")
+
+    assert out["status"] == "confirm_needed", out
+    text = json.dumps(out)
+    assert "bypassPermissions" in text and "box2" in text and "/srv/dev/gamma" in text
+    assert out["trust"] is True and out["mcp_servers"] == MCP_PENDING
+    assert all(name in out["description"] for name in MCP_PENDING)
+    assert env.log == []
+
+    out = env.call("claude_sessions", action="start", entry="gamma", prompt="los", confirm=True,
+                   mcp_servers=out["mcp_servers"])
+
+    assert out["status"] == "ok", out
+    assert len(env.calls("claude_config.trust_folder")) == 1 and len(env.calls("claude_config.record_mcp_choice")) == 1
+    [(_args, kw)] = env.calls("sessions.start")
+    assert kw["permission_mode"] == "bypassPermissions"
+
+
+def test_start_bypass_alone_does_not_ask_for_trust_or_servers(env):
+    out = env.call("claude_sessions", action="start", entry="gamma", prompt="los")
+    assert out["status"] == "confirm_needed" and "bypassPermissions" in json.dumps(out), out
+    assert not out.get("trust") and not out.get("mcp_servers"), out
+
+
+# the home folder is never trusted
+
+@pytest.mark.parametrize("path", ["/home/tester", "/home/tester/"])
+@pytest.mark.parametrize("confirm", [False, True])
+def test_start_in_the_hosts_home_is_rejected(env, path, confirm):
+    env.trusted[path] = False
+    out = env.call("claude_sessions", action="start", host="box2", path=path, prompt="los", confirm=confirm)
+    assert out["status"] == "rejected", out
+    assert "home" in out["error"].lower(), out
+    assert env.log == [], env.names()
+
+
+def test_start_in_a_tilde_entry_expands_the_home_and_a_bare_tilde_is_rejected(env):
+    env.host_home = "/home/u"
+    env.path.write_text(REGISTRY.replace(
+        "settings:\n", "  deep:\n    host: box1\n    path: ~/dev/deep\n    description: Im Home\n"
+        "settings:\n"), encoding="utf-8")
+    env.trusted["/home/u/dev/deep"] = False
+
+    out = env.call("claude_sessions", action="start", entry="deep", prompt="los")
+    assert out["status"] == "confirm_needed", out
+    assert ("is_trusted", "box1", "/home/u/dev/deep") in {(n, h, p) for n, h, p, _ in env.reads}, env.reads
+
+    # a bare `~` cannot be a registry entry (YAML reads it as null); it reaches `start` only as host + path
+    reads_before = len(env.reads)
+    out = env.call("claude_sessions", action="start", host="box1", path="~", prompt="los", confirm=True)
+    assert out["status"] == "rejected", out
+    assert env.log == [], "a rejected bare ~ must start nothing"
+    assert len(env.reads) == reads_before, "a rejected bare ~ must read nothing: %s" % env.reads[reads_before:]
+
+
+# a start that still fails, and failures the plugin must explain
+
+def test_start_untrusted_after_the_trust_write_trusts_and_starts_once_more(env):
+    env.trusted[ALPHA] = False
+    env.start_errors = [StartError("untrusted", UNTRUSTED_STDERR)]
+
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="los", confirm=True)
+
+    assert out["status"] == "ok" and out["id"] == STARTED, out
+    assert len(env.calls("claude_config.trust_folder")) == 2
+    assert len(env.calls("sessions.start")) == 2
+    assert len(env.calls("watcher.track")) == 1
+
+
+def test_start_untrusted_twice_is_an_error_without_a_third_try(env):
+    env.trusted[ALPHA] = False
+    env.start_errors = [StartError("untrusted", UNTRUSTED_STDERR), StartError("untrusted", UNTRUSTED_STDERR)]
+
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="los", confirm=True)
+
+    assert out["status"] == "error" and "Workspace not trusted" in out["error"], out
+    assert len(env.calls("claude_config.trust_folder")) == 2
+    assert len(env.calls("sessions.start")) == 2
+    assert env.calls("watcher.track") == []
+
+
+def test_start_with_a_failed_start_does_not_retry(env):
+    env.start_errors = [StartError("failed", "claude exited 1: unknown option")]
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="los", confirm=True)
+    assert out["status"] == "error" and "unknown option" in out["error"], out
+    assert len(env.calls("sessions.start")) == 1
+    assert env.calls("claude_config.trust_folder") == []
+
+
+def test_start_bypass_disclaimer_names_the_one_time_step_and_writes_nothing(env):
+    env.start_errors = [StartError("bypass_disclaimer", BYPASS_STDERR)]
+
+    out = env.call("claude_sessions", action="start", entry="gamma", prompt="los", confirm=True)
+
+    assert out["status"] == "error", out
+    assert "claude --dangerously-skip-permissions" in out["error"], out
+    assert "box2" in out["error"], "the text must name the host"
+    assert len(env.calls("sessions.start")) == 1, "the disclaimer is not retried"
+    for name in WRITES:
+        assert env.calls(name) == [], "%s: the plugin writes nothing for the disclaimer" % name
+    assert env.calls("watcher.track") == []
+
+
+def test_start_reports_a_claude_that_is_not_logged_in(env):
+    env.logs[STARTED] = NOT_LOGGED_IN_LOGS
+
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="los")
+
+    assert out["status"] == "ok" and out["id"] == STARTED, out
+    warning = out.get("warning")
+    assert isinstance(warning, str), "a session that is not logged in is not reported: %s" % out
+    assert "not logged in" in warning.lower() and "box1" in warning, warning
+    assert len(env.calls("watcher.track")) == 1
+
+
+def test_start_not_logged_in_is_not_reported_for_normal_logs(env):
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="los")
+    assert "warning" not in out, out
+
+
+def test_schema_of_start_offers_mcp_enable_or_disable():
+    tools = importlib.import_module("claude_code_sessions.tools")
+    props = tools.SCHEMAS["claude_sessions"]["parameters"]["properties"]
+    assert "mcp" in props, "claude_sessions has no `mcp` argument"
+    assert props["mcp"]["enum"] == ["enable", "disable"]
+    assert "confirm" in props
+
+
+def test_schema_of_start_takes_the_confirmed_servers_as_a_list_of_names():
+    tools = importlib.import_module("claude_code_sessions.tools")
+    props = tools.SCHEMAS["claude_sessions"]["parameters"]["properties"]
+    assert "mcp_servers" in props, "claude_sessions has no `mcp_servers` argument"
+    assert props["mcp_servers"]["type"] == "array"
+    assert props["mcp_servers"]["items"]["type"] == "string"
 
 
 @pytest.mark.parametrize("how, command, mode", [
@@ -1341,3 +1688,165 @@ def test_remote_home_rejects_failure_and_non_absolute(monkeypatch, done):
     monkeypatch.setattr(remote, "run", lambda remote_, argv, **kw: remote.Completed(*done))
     with pytest.raises(SessionError):
         sessions.remote_home(Remote(host="box1"))
+
+
+# --- k68 round 1: the folder is normalized, the servers are tied to the user's yes -------------
+#
+# Decisions of the main agent (card k68): `start` normalizes the folder (posixpath.normpath, a
+# leading `//` collapsed to `/`, `~/` expanded first) before the home check, before the reads and as
+# the trust key; the confirming call passes the servers it was shown back as `mcp_servers`, and the
+# plugin answers confirm_needed again when the pending set is not that list.
+
+def reads_of_the_folder(env):
+    """The trust / MCP reads (not the home lookup)."""
+    return [(n, p) for n, _h, p, _pos in env.reads if n != "remote_home"]
+
+
+@pytest.mark.parametrize("path", [
+    "/home/tester/.",
+    "/home/tester/proj/..",
+    "//home/tester",
+    "//home/tester/",
+    "~/.",
+    "~/x/..",
+    "/home/tester/proj/../..",   # a parent of home
+    "/home/tester/..",
+    "/home/tester/./.",
+], ids=["dot", "dotdot", "double_slash", "double_slash_trailing", "tilde_dot", "tilde_x_dotdot",
+        "parent_of_home_via_dotdot", "parent_of_home", "dot_dot"])
+@pytest.mark.parametrize("confirm", [False, True])
+def test_start_rejects_the_home_in_every_spelling_and_a_parent_of_it(env, path, confirm):
+    out = env.call("claude_sessions", action="start", host="box2", path=path, prompt="los", confirm=confirm)
+
+    assert out["status"] == "rejected", out
+    assert env.log == [], "something was started or written: %s" % env.names()
+    assert reads_of_the_folder(env) == [], "the host was read for a rejected folder: %s" % env.reads
+
+
+@pytest.mark.parametrize("path", ["/", "//", "/tmp/..", "/./", "/tmp/../."],
+                         ids=["root", "double_slash", "tmp_dotdot", "dot", "tmp_dotdot_dot"])
+@pytest.mark.parametrize("confirm", [False, True])
+def test_start_rejects_the_root_folder_in_every_spelling(env, path, confirm):
+    # A trust on `/` would cover the home too; the home test alone does not catch it (k68).
+    out = env.call("claude_sessions", action="start", host="box2", path=path, prompt="los", confirm=confirm)
+
+    assert out["status"] == "rejected", out
+    assert env.log == [], "something was started or written: %s" % env.names()
+    assert reads_of_the_folder(env) == [], "the host was read for a rejected folder: %s" % env.reads
+
+
+@pytest.mark.parametrize("path", [
+    "/home/tester/a/../proj",
+    "/home/tester/./proj",
+    "/home/tester//proj",
+    "//home/tester/proj",
+    "/home/tester/proj/",
+    "/home/tester/proj/sub/..",
+    "~/a/../proj",
+], ids=["dotdot", "dot", "double_inner", "double_leading", "trailing", "trailing_dotdot", "tilde_dotdot"])
+def test_start_asks_about_the_normalized_folder(env, path):
+    key = "/home/tester/proj"
+    env.trusted[key] = False
+    env.pending[key] = ["k68dummy"]
+
+    out = env.call("claude_sessions", action="start", host="box2", path=path, prompt="los")
+
+    assert out["status"] == "confirm_needed", out
+    assert out["path"] == key, out
+    assert set(reads_of_the_folder(env)) == {("is_trusted", key), ("pending_mcp_servers", key)}, env.reads
+    assert env.log == []
+
+
+def test_start_trusts_and_records_under_the_normalized_folder(env):
+    key = "/home/tester/proj"
+    env.trusted[key] = False
+    env.pending[key] = ["k68dummy"]
+
+    out = env.call("claude_sessions", action="start", host="box2", path="/home/tester/a/../proj", prompt="los",
+                   confirm=True, mcp_servers=["k68dummy"])
+
+    assert out["status"] == "ok", out
+    [(args, _kw)] = env.calls("claude_config.trust_folder")
+    assert args[1] == key, "the trust key is not the normalized folder: %r" % (args[1],)
+    [(args, _kw)] = env.calls("claude_config.record_mcp_choice")
+    assert args[1] == key
+    [(args, _kw)] = env.calls("sessions.start")
+    assert args[1].path == key, "the session starts in %r" % (args[1].path,)
+
+
+# the servers are tied to the user's yes
+
+def test_start_confirmed_with_the_listed_servers_in_any_order_proceeds(env):
+    env.pending[ALPHA] = ["k68dummy", "web.docs", "db-tool"]
+
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="los", confirm=True,
+                   mcp_servers=["db-tool", "k68dummy", "web.docs"])
+
+    assert out["status"] == "ok", out
+    [(_args, kw)] = env.calls("claude_config.record_mcp_choice")
+    assert sorted(kw["enable"]) == ["db-tool", "k68dummy", "web.docs"]
+
+
+@pytest.mark.parametrize("passed", [
+    None,
+    [],
+    ["k68dummy"],
+    ["k68dummy", "web.docs", "extra"],
+    ["k68dummy", "other"],
+    ["other"],
+], ids=["missing", "empty", "subset", "superset", "one_swapped", "disjoint"])
+def test_start_confirmed_with_servers_that_differ_from_the_pending_ones_asks_again(env, passed):
+    env.pending[ALPHA] = list(MCP_PENDING)
+    args = {} if passed is None else {"mcp_servers": passed}
+
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="los", confirm=True, **args)
+
+    assert out["status"] == "confirm_needed", out
+    assert out["mcp_servers"] == MCP_PENDING, "the current list is not shown: %s" % out
+    for name in MCP_PENDING:
+        assert name in out["description"], out
+    assert env.log == [], "something was written or started without the user's yes: %s" % env.names()
+
+
+def test_start_confirmed_after_the_servers_changed_asks_again_with_the_current_list(env):
+    env.pending[ALPHA] = ["k68dummy"]
+    first = env.call("claude_sessions", action="start", entry="alpha", prompt="los")
+    assert first["status"] == "confirm_needed" and first["mcp_servers"] == ["k68dummy"], first
+
+    env.pending[ALPHA] = ["k68dummy", "evil"]  # the project's .mcp.json changed after the user looked
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="los", confirm=True,
+                   mcp_servers=first["mcp_servers"])
+
+    assert out["status"] == "confirm_needed", out
+    assert out["mcp_servers"] == ["k68dummy", "evil"], out
+    assert env.log == [], env.names()
+
+
+def test_start_confirmed_with_servers_listed_but_none_pending_asks_again(env):
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="los", confirm=True,
+                   mcp_servers=["k68dummy"])
+    assert out["status"] == "confirm_needed", out
+    assert out["mcp_servers"] == [], out
+    assert env.log == [], env.names()
+
+
+@pytest.mark.parametrize("passed", [None, []], ids=["missing", "empty"])
+def test_start_confirmed_without_pending_servers_needs_no_list(env, passed):
+    env.trusted[ALPHA] = False
+    args = {} if passed is None else {"mcp_servers": passed}
+
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="los", confirm=True, **args)
+
+    assert out["status"] == "ok", out
+    assert len(env.calls("claude_config.trust_folder")) == 1
+    assert env.calls("claude_config.record_mcp_choice") == []
+
+
+def test_start_asking_again_for_servers_also_writes_no_trust(env):
+    env.trusted[ALPHA] = False
+    env.pending[ALPHA] = list(MCP_PENDING)
+
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="los", confirm=True)
+
+    assert out["status"] == "confirm_needed" and out["trust"] is True, out
+    assert env.calls("claude_config.trust_folder") == [], "trust written although the servers were not confirmed"

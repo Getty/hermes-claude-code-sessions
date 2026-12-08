@@ -37,6 +37,13 @@ if sys.argv[1:2] == ["agents"]:
 elif mode == "untrusted":
     sys.stderr.write("Error: Workspace not trusted. Open it once with claude to trust it.\\n")
     sys.exit(1)
+elif mode == "untrusted_real":
+    sys.stderr.write("Workspace not trusted. Run `claude` in /tmp/x once and accept the trust prompt, then retry.\\n")
+    sys.exit(1)
+elif mode == "bypass":
+    sys.stderr.write("--bg with bypassPermissions requires accepting the disclaimer first. Run claude "
+                     "--dangerously-skip-permissions interactively once.\\n")
+    sys.exit(1)
 elif mode == "broken":
     sys.stderr.write("Error: unknown option '--bg'\\n")
     sys.exit(1)
@@ -261,6 +268,53 @@ def test_untrusted_start_raises_untrusted(fake_claude, monkeypatch):
 
     assert info.value.kind == "untrusted"
     assert "Workspace not trusted" in str(info.value)
+
+
+def test_untrusted_start_with_the_recorded_stderr_raises_untrusted(fake_claude, monkeypatch):
+    """k68: the stderr of Claude Code 2.1.339 (survey), not the older wording of the fake above."""
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "untrusted_real")
+    s = sessions_mod()
+
+    with pytest.raises(s.StartError) as info:
+        s.start(make_remote(), entry("/tmp"), "go", **start_kwargs())
+
+    assert info.value.kind == "untrusted"
+
+
+def test_bypass_disclaimer_start_raises_its_own_kind(fake_claude, monkeypatch):
+    """k68: --bg with bypassPermissions is refused until the disclaimer was accepted once by hand;
+    that is not "untrusted" (writing the trust key would not help) and not a plain "failed"."""
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "bypass")
+    s = sessions_mod()
+
+    with pytest.raises(s.StartError) as info:
+        s.start(make_remote(), entry("/tmp"), "go", **start_kwargs())
+
+    assert info.value.kind == "bypass_disclaimer"
+    assert "disclaimer" in str(info.value)
+
+
+NOT_LOGGED_IN = [
+    "Not logged in \u00b7 Please run /login\n",
+    "\x1b[2J\x1b[1mNot logged in\x1b[0m \u00b7 Please run /login\n",
+    # words placed with cursor moves instead of spaces, as `claude logs` draws them (see the MCP rule)
+    "\x1b[2J\x1b[1;1HNot\x1b[5Glogged\x1b[12Gin\x1b[16G\u00b7\x1b[18GPlease\x1b[25Grun\x1b[29G/login\x1b[30;1H",
+]
+
+
+@pytest.mark.parametrize("logs", NOT_LOGGED_IN, ids=["plain", "styled", "cursor_moves"])
+def test_not_logged_in_is_seen_in_the_logs(logs):
+    assert sessions_mod().not_logged_in(logs) is True
+
+
+@pytest.mark.parametrize("logs", [
+    "",
+    "\x1b[2J> Working on the task...\n\u25cf Reading file 1\n",
+    (HERE / "fixtures" / "mcp-dialog-one.raw").read_bytes().decode("utf-8"),
+    (HERE / "fixtures" / "mcp-dialog-many.raw").read_bytes().decode("utf-8"),
+], ids=["empty", "working", "mcp_one", "mcp_many"])
+def test_not_logged_in_is_false_for_other_logs(logs):
+    assert sessions_mod().not_logged_in(logs) is False
 
 
 def test_failed_start_raises_failed(fake_claude, monkeypatch):

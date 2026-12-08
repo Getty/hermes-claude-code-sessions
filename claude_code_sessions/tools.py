@@ -10,8 +10,9 @@ registry file, a factory for `Remote`); `__init__.register` binds them and regis
 Every module function is called through its module, so the tests can replace it.
 
 Confirmation (architecture 11): removing a session, stopping one Hermes did not start (k39),
-starting in `bypassPermissions`, adding a host and accepting entries do nothing without
-`confirm: true`; they describe what would happen.
+starting in `bypassPermissions` or in a folder whose trust or project MCP servers Claude Code
+would ask for (k68), adding a host and accepting entries do nothing without `confirm: true`; they
+describe what would happen.
 A start command must be on the host's allow list (`Host.commands`).
 """
 from __future__ import annotations
@@ -19,12 +20,13 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+import posixpath
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from . import discovery, judge, messenger, permissions, registry, sessions, transcript, watcher
+from . import claude_config, discovery, judge, messenger, permissions, registry, sessions, transcript, watcher
 from .permissions import HookError, NotPending, PermissionRequest
 from .registry import PERMISSION_MODES, Entry, Host, RegistryError
 from .remote import Remote, RemoteError
@@ -46,10 +48,24 @@ DECISIONS_SHOWN = 50
 
 DEFAULT_SEARCH_ROOTS = ["~/dev"]
 
-# `start`'s warning for a session that sits on Claude Code's new-MCP-servers dialog (k26).
-MCP_DIALOG_WARNING = ("Die Sitzung hängt am Dialog \"new MCP servers found in this project\" (MCP) und "
-                      "kommt nicht weiter. Den Ordner %s einmal interaktiv mit claude öffnen und die "
-                      "Server bestätigen, dann diese Sitzung stoppen und neu starten.")
+# `start`'s warning for a session that sits on Claude Code's new-MCP-servers dialog (k26): servers
+# added to the folder after start checked it (k68). A new start asks for them; no hand on the host.
+MCP_DIALOG_WARNING = ("The session hangs at Claude Code's dialog \"new MCP servers found in this project\" "
+                      "in the folder %s and cannot go on. Stop this session and start it again: the plugin "
+                      "then asks for the new MCP servers.")
+
+# `start`'s warning for a session whose Claude Code is not logged in on the host (k68).
+NOT_LOGGED_IN_WARNING = ("Claude Code ist auf %s nicht angemeldet (not logged in): die Sitzung kann nichts "
+                         "tun. Der Nutzer meldet sich dort einmal selbst an (claude, dann /login); danach "
+                         "diese Sitzung stoppen und neu starten.")
+
+# `start`'s error when the host refuses bypassPermissions until its disclaimer was accepted (k68).
+BYPASS_DISCLAIMER_ERROR = ("Claude Code auf %s startet im Modus bypassPermissions erst, wenn der Hinweis dazu "
+                           "einmal von Hand bestätigt wurde: der Nutzer startet dort selbst einmal "
+                           "claude --dangerously-skip-permissions im Terminal, nimmt den Hinweis an und beendet "
+                           "es; dann erneut starten. Das Plugin schreibt dafür nichts. (%s)")
+
+_MCP_CHOICES = ("enable", "disable")
 
 # Home directory per host alias, for entries with a `~/` path (sessions report absolute cwds).
 _homes: dict[str, str] = {}
@@ -161,15 +177,20 @@ def _choose(entry: Entry, own: list[sessions.SessionInfo], wanted: str | None) -
     return own[0]
 
 
+def _host_home(remote: Remote) -> str:
+    """The host's home, asked once per host and process; a failure is not kept."""
+    home = _homes.get(remote.host)
+    if home is None:
+        home = _homes[remote.host] = sessions.remote_home(remote)
+    return home
+
+
 def _home(remote: Remote, entries: list[Entry]) -> str | None:
     """The host's home when one of `entries` has a `~` path, else None. Asked once per host and
     process; a failure is not kept, so the next call asks again."""
     if not any(e.path == "~" or e.path.startswith("~/") for e in entries):
         return None
-    home = _homes.get(remote.host)
-    if home is None:
-        home = _homes[remote.host] = sessions.remote_home(remote)
-    return home
+    return _host_home(remote)
 
 
 def _target(args: dict, deps: Deps, reg: registry.Registry):
@@ -345,6 +366,44 @@ def _sessions_list(args: dict, deps: Deps) -> dict:
     return {"status": "ok", "hosts": rows}
 
 
+def _norm(path: str) -> str:
+    """One spelling per folder: `.`, `..`, doubled and trailing slashes resolved as text
+    (posixpath.normpath), a leading `//` taken as `/` (k68)."""
+    path = posixpath.normpath(path)
+    return path[1:] if path.startswith("//") else path
+
+
+def _confirmed_servers(args: dict) -> list[str] | None:
+    """The MCP servers the confirming call passes back (`mcp_servers`); None when it passes none."""
+    value = args.get("mcp_servers")
+    if value is None:
+        return None
+    if not isinstance(value, list) or not all(isinstance(n, str) for n in value):
+        raise _rejected("mcp_servers muss eine Liste von Namen sein, nicht %r" % (value,))
+    return value
+
+
+def _start_description(host: str, folder: str, mode: str, trust: bool, servers: list[str], mcp: str,
+                       changed: bool) -> str:
+    parts = []
+    if changed:
+        parts.append("Die wartenden MCP-Server sind nicht die bestätigten (mcp_servers); bitte erneut fragen.")
+    if mode == "bypassPermissions":
+        parts.append("Start im Modus bypassPermissions: die Sitzung fragt nichts und führt jedes Werkzeug "
+                     "ohne Freigabe aus.")
+    if trust:
+        parts.append("Claude Code auf %s vertraut dem Ordner %s noch nicht. Vertrauen heißt: die Hooks, "
+                     "Einstellungen und MCP-Server des Projekts dürfen laufen. Das Plugin trägt das Vertrauen "
+                     "für genau diesen Ordner ein." % (host, folder))
+    if servers:
+        parts.append("Das Projekt bringt MCP-Server mit, die noch nicht freigegeben sind: %s. %s"
+                     % (", ".join(servers),
+                        "Sie bleiben aus (mcp: disable)." if mcp == "disable" else
+                        "Sie starten mit der Sitzung; mit mcp: \"disable\" bleiben sie aus."))
+    parts.append("Erst mit confirm: true%s." % (" und mcp_servers: genau diese Liste" if servers else ""))
+    return " ".join(parts)
+
+
 def _sessions_start(args: dict, deps: Deps) -> dict:
     prompt = _text(args, "prompt")
     reg = registry.load(deps.registry_path)
@@ -356,15 +415,57 @@ def _sessions_start(args: dict, deps: Deps) -> dict:
     mode = _text(args, "permission_mode", required=False) or entry.permission_mode or "auto"
     if mode not in PERMISSION_MODES:
         raise _rejected("permission_mode %r ist keiner von %s" % (mode, list(PERMISSION_MODES)))
-    if mode == "bypassPermissions" and not _confirmed(args):
-        return {"status": "confirm_needed", "host": host.alias, "path": entry.path, "permission_mode": mode,
-                "description": "Start im Modus bypassPermissions: die Sitzung fragt nichts und führt jedes "
-                               "Werkzeug ohne Freigabe aus. Erst mit confirm: true."}
+    mcp = _text(args, "mcp", required=False) or "enable"
+    if mcp not in _MCP_CHOICES:
+        raise _rejected("mcp %r ist keiner von %s" % (mcp, list(_MCP_CHOICES)))
+    confirmed_servers = _confirmed_servers(args)
     remote = deps.remote(host.alias)
+    # The folder in one spelling, a `~` path expanded with the host's home first: the trust key, the
+    # folder asked about, shown and started in (k68).
+    home = _norm(_host_home(remote))
+    folder = _norm(home + entry.path[1:] if entry.path == "~" or entry.path.startswith("~/") else entry.path)
+    if folder == home or folder == "/" or home.startswith(folder + "/"):
+        raise _rejected("%s auf %s ist das Home-Verzeichnis oder ein Ordner darüber: Claude Code vertraut ihm nie "
+                        "dauerhaft, dort startet keine Sitzung. Einen Projektordner im Home wählen."
+                        % (folder, host.alias))
+    entry = dataclasses.replace(entry, path=folder)
+    trusted = claude_config.is_trusted(remote, folder)
+    pending = claude_config.pending_mcp_servers(remote, folder)
+    # The servers belong to the yes: a confirming call names the ones it was shown (any order).
+    changed = _confirmed(args) and set(confirmed_servers or []) != set(pending)
+    if ((mode == "bypassPermissions" or not trusted or pending) and not _confirmed(args)) or changed:
+        return {"status": "confirm_needed", "host": host.alias, "path": folder, "permission_mode": mode,
+                "trust": not trusted, "mcp_servers": pending,
+                "description": _start_description(host.alias, folder, mode, not trusted, pending, mcp, changed)}
     hook_settings = permissions.install(remote)
+    if not trusted:
+        claude_config.trust_folder(remote, folder)
+    if pending:
+        claude_config.record_mcp_choice(remote, folder, pending if mcp == "enable" else [],
+                                        pending if mcp == "disable" else [])
     name = sessions.new_session_name(entry.name)
-    short_id = sessions.start(remote, entry, prompt, command=command, permission_mode=mode, name=name,
+
+    def start() -> str:
+        return sessions.start(remote, entry, prompt, command=command, permission_mode=mode, name=name,
                               hook_settings=hook_settings)
+
+    try:
+        try:
+            short_id = start()
+        except sessions.StartError as exc:
+            if exc.kind != "untrusted" or trusted:
+                raise
+            # A Claude Code process wrote its older copy of ~/.claude.json over ours: once more.
+            claude_config.trust_folder(remote, folder)
+            short_id = start()
+    except sessions.StartError as exc:
+        if exc.kind == "bypass_disclaimer":
+            raise _Done("error", error=BYPASS_DISCLAIMER_ERROR % (host.alias, exc)) from None
+        if exc.kind == "untrusted":
+            raise _Done("error", error="Claude Code auf %s hält den Ordner %s weiter für nicht "
+                                       "vertrauenswürdig, obwohl das Vertrauen eingetragen ist: %s"
+                                       % (host.alias, folder, exc)) from None
+        raise
     watcher.track(deps.hermes.state, host.alias, short_id, entry=entry, task=prompt,
                   origin=deps.hermes.current_session_key())
     watcher.ensure(deps.hermes, remote)
@@ -372,12 +473,14 @@ def _sessions_start(args: dict, deps: Deps) -> dict:
            "command": command, "permission_mode": mode}
     # A dialog drawn later than this is reported by the watcher (architecture 6.1).
     try:
-        stuck = sessions.looks_stuck_on_mcp_dialog(sessions.read_logs(remote, short_id))
+        logs = sessions.read_logs(remote, short_id)
     except Exception:  # the session is started; unreadable logs do not make that an error
         log.warning("claude_code_sessions: reading the logs of %s on %s failed", short_id, host.alias,
                     exc_info=True)
-        stuck = False
-    if stuck:
+        logs = ""
+    if sessions.not_logged_in(logs):
+        out["warning"] = NOT_LOGGED_IN_WARNING % host.alias
+    elif sessions.looks_stuck_on_mcp_dialog(logs):
         out["warning"] = MCP_DIALOG_WARNING % entry.path
     return out
 
@@ -618,7 +721,8 @@ SCHEMAS: dict[str, dict] = {
     "claude_sessions": _schema(
         "claude_sessions",
         "Claude Code sessions on the known hosts. list: running sessions per host and entry. "
-        "start: start a session in an entry (or host+path) with a prompt. send: send a message to "
+        "start: start a session in an entry (or host+path) with a prompt; a folder Claude Code does not "
+        "trust yet or with project MCP servers waiting for approval needs confirm. send: send a message to "
         "the session running there and wait briefly for its reply; starts nothing (no_session). "
         "result: the session's last replies. stop: stop it. remove: delete it and its worktree "
         "(needs confirm). open: find a project folder by name on all hosts. Several sessions in "
@@ -631,6 +735,12 @@ SCHEMAS: dict[str, dict] = {
          "command": {"type": "string", "description": "start: starter from the host's allowed commands"},
          "permission_mode": {"type": "string", "enum": list(PERMISSION_MODES),
                              "description": "start: bypassPermissions needs confirm"},
+         "mcp_servers": {"type": "array", "items": {"type": "string"},
+                         "description": "start with confirm: the mcp_servers of the confirm_needed the user "
+                                        "said yes to, passed back unchanged"},
+         "mcp": {"type": "string", "enum": list(_MCP_CHOICES),
+                 "description": "start: the folder's project MCP servers that wait for approval: enable "
+                                "(default) or disable; used with confirm"},
          "project": {"type": "string", "description": "open: folder name"},
          "confirm": _CONFIRM}),
     "claude_inbox": _schema(

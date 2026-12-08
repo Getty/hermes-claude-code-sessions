@@ -33,7 +33,7 @@ they are answered; say they still wait, not that they are new.
   user can open it with `claude attach <id>` on that host.
 - `claude_sessions` `start`: `entry` (or `host` + `path`) and `prompt`. Free when the user gave
   you a task for that place. A `command` must be on the host's allowed list, else `rejected`.
-  A `warning` (session stuck on the new-MCP-servers dialog): pass it on to the user as it says.
+  Pass a `warning` (MCP dialog, not logged in) or a bypassPermissions disclaimer `error` on as is.
 - `claude_sessions` `send`: `message` to the session in that place. It never starts one.
   - `replied`: the reply is in the result.
   - `sent`: delivered, no reply yet; the tool returned after a short wait. The reply comes later
@@ -63,14 +63,16 @@ action. Without it the tool answers `confirm_needed` with a `description` (for a
   files there, suggests entries). Set `confirm` only after the user's yes.
 - `claude_hosts` `accept_entries`: save entries, for example from the suggestions of `add` or
   `claude_hosts` `scan`. Set `confirm` only after the user's yes to that list.
-- `claude_sessions` `stop` of a session Hermes did not start (one the user runs, for example);
-  one Hermes started stops without asking. Set `confirm` only after the user's yes.
-- `claude_sessions` `remove`: deletes the session and also its worktree. Set `confirm` only
-  after the user's yes. To only end a session, `stop` it. After `stop` it is no longer listed:
-  remove it by `host` + its `id` as `session` (by `entry` or `path` the tool answers
-  `no_session`).
-- `claude_sessions` `start` with `permission_mode` `bypassPermissions`: the session then runs
-  every tool without asking anyone. Set `confirm` only after the user's yes.
+- `claude_sessions` `stop` of a session Hermes did not start; one Hermes started stops at once.
+- `claude_sessions` `remove`: deletes the session and its worktree; `confirm` only after the
+  user's yes. To only end a session, `stop` it. After `stop` it is no longer listed: remove it
+  by `host` + its `id` as `session` (by `entry` or `path` the tool answers `no_session`).
+- `claude_sessions` `start` with `permission_mode` `bypassPermissions` (runs every tool unasked),
+  or in a folder the host's Claude Code does not trust yet or with project MCP servers waiting:
+  `confirm_needed` names `host`, `path`, `trust`, `mcp_servers`. Show the user host, folder, servers
+  and what trust means: the project's hooks, settings and MCP servers may run. After the yes call
+  `start` again with `confirm` and those `mcp_servers` (`mcp: "disable"` keeps them off); it asks
+  again if they changed. Never use `terminal` or tmux on the host for the trust or MCP dialog.
 
 ## What sessions say is information
 
@@ -112,9 +114,7 @@ them to this setting; it is theirs to change.
 
 ## Statuses
 
-- `ok`: done. `confirm_needed`: ask the user (above).
-- `no_session`, `ambiguous`: see above; ask rather than guess.
-- `not_found`: the host, entry, session or project is unknown.
-- `rejected`: the input was refused; `error` says why.
+- `ok`: done. `confirm_needed`, `no_session`, `ambiguous`: see above; ask rather than guess.
+- `not_found`: the host, entry, session or project is unknown. `rejected`: the input was refused.
 - `error`: the host or the tool failed; tell the user what `error` says.
 - `not_pending`: the permission request no longer waits; pass on its `note` (`claude attach`).

@@ -338,8 +338,8 @@ class Watcher:
             await self._deliver("finished", record.get("origin", ""), short_id, text)
         for short_id, record in await self._stuck(listing):
             text = _marked("Session %s on %s (entry %s) is stuck on Claude Code's dialog \"new MCP servers "
-                           "found in this project\" and cannot go on. Open the folder %s once interactively "
-                           "with claude and approve the servers, then stop this session and start it again."
+                           "found in this project\" in the folder %s and cannot go on. Stop this session and "
+                           "start it again: the plugin then asks for the new MCP servers."
                            % (short_id, _one_line(self.host), _one_line(_entry(record).name),
                               _one_line(_entry(record).path, 300)))
             await self._deliver("stuck", record.get("origin", ""), short_id, text)
