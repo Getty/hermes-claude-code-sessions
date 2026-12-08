@@ -6,3 +6,6 @@ Revision history for hermes-claude-code-sessions
   - List the Claude Code sessions of a project entry, start one in the
     background and stop or remove one by its short id; a folder Claude
     does not trust yet is reported instead of started.
+  - Read the latest assistant replies of a session from its transcript on
+    the machine, and choose the target session: the only one, none, or a
+    list to ask back when several match and none was named.
