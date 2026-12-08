@@ -1,0 +1,14 @@
+---
+class: standard
+created: 2026-12-08T06:47:02Z
+id: 21
+priority: low
+status: backlog
+tags:
+- permissions
+- telegram
+title: Telegram buttons for permission doubts
+updated: 2026-12-08T06:47:02Z
+---
+
+Follow-up of k13 (plan task 12, gate decision of 2026-12-08). v1 targets Hermes Desktop: a permission doubt wakes the origin conversation with one line (inject_message) and stands in the open events (claude_inbox list). The design (architecture.md 6.5) wants the question itself on Telegram with choices (allow, deny, allow for this session) whose answer goes to the waiting hook. At the pin (v0.23.6) clarify shows Telegram buttons but its answer only returns into the running turn (hermes-interfaces.md 5); no plugin-driven path is documented. Done when: a path is proven at the pinned Hermes in the same process as Desktop (or the card is closed as not possible), with a test.
