@@ -28,7 +28,7 @@ Decisions of the test writer (not of the maintainer); the worker takes these nam
 - `ensure(hermes, remote) -> concurrent.futures.Future`: starts `Watcher(...).run()` through
   `hermes.spawn` with poll_s/sessions_s from `hermes.config()`; while that watcher runs, a second
   call returns the same future and spawns nothing.
-- `adopt(handle, *, host, target_session_id, origin)`: hands an open DeliveryHandle to the
+- `adopt(hermes, handle, *, host, target_session_id, origin)`: hands an open DeliveryHandle to the
   watcher of `host` (the caller calls `ensure` for that host as well).
 - `inbox(state)`, `drain(state)` as in R5. Doubt events carry `request_id`, `tool_name`,
   `tool_input` (bounded like judge._bounded_input). The `session` of an event is the short id.
@@ -602,15 +602,41 @@ PONG = Delivery(sent=True, reply=Reply(name="Review the open cards", body="PONG"
                 idle=False, error=None)
 
 
-def adopt(handle, origin=ORIGIN):
+def adopt(hermes, handle, origin=ORIGIN):
     from claude_code_sessions import watcher
-    watcher.adopt(handle, host=HOST, target_session_id=T_WORK.id, origin=origin)
+    watcher.adopt(hermes, handle, host=HOST, target_session_id=T_WORK.id, origin=origin)
+
+
+def test_messengers_of_two_hermes_profiles_for_the_same_alias_stay_apart(machine):
+    """k41/e: `_messengers` is keyed like `_watchers` by (hermes, host). Profile one's watcher sees,
+    reports and drops only its own messenger; it does not wait for profile two's, which stays open
+    and is reported by profile two's watcher alone."""
+    one, two = FakeHermes(), FakeHermes()
+    mine = FakeHandle([PONG])
+    theirs = FakeHandle([None])  # never answers while profile one runs
+    adopt(one, mine, origin=ORIGIN)
+    adopt(two, theirs, origin=ORIGIN_B)
+    machine([[T_WORK]])
+
+    run_watcher(one, sessions_s=10)  # ends on its own reply; a shared key would keep it waiting for `theirs`
+
+    assert [key for key, _t in one.woken] == [ORIGIN] and "PONG" in one.woken[0][1]
+    assert theirs.wait_calls == 0 and theirs.closed == 0, "profile one's watcher touched profile two's messenger"
+    assert two.woken == []
+
+    theirs.waits = [Delivery(sent=True, reply=Reply(name="n", body="PONG-TWO", msg_id="m-2"),
+                             idle=False, error=None)]
+    run_watcher(two, sessions_s=10)
+
+    assert [key for key, _t in two.woken] == [ORIGIN_B] and "PONG-TWO" in two.woken[0][1]
+    assert mine.closed == 0 and mine.wait_calls <= 1
+    assert [t for _k, t in one.woken if "PONG-TWO" in t] == []
 
 
 def test_late_reply_wakes_origin(machine):
     hermes = FakeHermes()
     handle = FakeHandle([None, None, PONG])
-    adopt(handle)
+    adopt(hermes, handle)
     machine([[T_WORK]])
     run_watcher(hermes, sessions_s=10)  # ends on the reply: no tracked session, no open messenger
     [(key, text)] = hermes.woken
@@ -620,7 +646,7 @@ def test_late_reply_wakes_origin(machine):
 
 def test_late_reply_falls_back_to_inbox(machine):
     hermes = FakeHermes(wake_ok=False)
-    adopt(FakeHandle([None, PONG]))
+    adopt(hermes, FakeHandle([None, PONG]))
     machine([[T_WORK]])
     run_watcher(hermes, sessions_s=10)
     [event] = events(hermes)
@@ -632,7 +658,7 @@ def test_late_reply_falls_back_to_inbox(machine):
 def test_no_reply_when_target_goes_idle(machine):
     hermes = FakeHermes(wake_ok=False)
     handle = FakeHandle([None])  # the messenger never sees a reply
-    adopt(handle)
+    adopt(hermes, handle)
     machine([[T_WORK], [T_WORK], [T_DONE]])
     # sessions_s is far beyond the timeout: with a messenger open the target is looked at every poll_s
     run_watcher(hermes, sessions_s=10)
@@ -644,7 +670,7 @@ def test_no_reply_when_target_goes_idle(machine):
 
 def test_no_reply_when_messenger_deadline_passed(machine):
     hermes = FakeHermes(wake_ok=False)
-    adopt(FakeHandle([None, SENT_NO_REPLY]))  # the handle closed itself after its timeout_s
+    adopt(hermes, FakeHandle([None, SENT_NO_REPLY]))  # the handle closed itself after its timeout_s
     machine([[T_WORK]])
     run_watcher(hermes, sessions_s=10)
     [event] = events(hermes)
@@ -653,7 +679,7 @@ def test_no_reply_when_messenger_deadline_passed(machine):
 
 def test_idle_target_not_yet_working_is_not_no_reply(machine):
     hermes = FakeHermes(wake_ok=False)
-    adopt(FakeHandle([None] * 20 + [PONG]))  # idle at first: it has not picked up the message yet
+    adopt(hermes, FakeHandle([None] * 20 + [PONG]))  # idle at first: it has not picked up the message yet
     machine([[T_DONE]])
     run_watcher(hermes, sessions_s=10)
     assert [e["kind"] for e in events(hermes)] == ["reply"]
@@ -925,7 +951,7 @@ def test_reply_is_quoted_session_text(machine):
     hermes = FakeHermes()
     body = "PONG\r\n" + INJECTED + "\x1b[2J\x07"
     reply = Delivery(sent=True, reply=Reply(name=HOSTILE_NAME, body=body, msg_id="m-1"), idle=False, error=None)
-    adopt(FakeHandle([None, reply]))
+    adopt(hermes, FakeHandle([None, reply]))
     machine([[T_WORK]])
     run_watcher(hermes, sessions_s=10)
     [(key, text)] = hermes.woken
@@ -937,7 +963,7 @@ def test_reply_is_quoted_session_text(machine):
 def test_long_reply_is_cut_to_2000_characters(machine):
     hermes = FakeHermes(wake_ok=False)
     body = "".join("Zeile %04d der Antwort\n" % i for i in range(400))  # 9200 characters
-    adopt(FakeHandle([None, Delivery(sent=True, reply=Reply(name="beta", body=body, msg_id="m-1"),
+    adopt(hermes, FakeHandle([None, Delivery(sent=True, reply=Reply(name="beta", body=body, msg_id="m-1"),
                                      idle=False, error=None)]))
     machine([[T_WORK]])
     run_watcher(hermes, sessions_s=10)
@@ -965,7 +991,7 @@ def test_finished_text_marks_the_session_name(machine):
 ], ids=["no_reply", "error"])
 def test_messenger_end_texts_are_marked(machine, delivery, kind):
     hermes = FakeHermes(wake_ok=False)
-    adopt(FakeHandle([None, delivery]))
+    adopt(hermes, FakeHandle([None, delivery]))
     machine([[T_WORK]])
     run_watcher(hermes, sessions_s=10)
     [(_key, text)] = hermes.woken
@@ -1002,7 +1028,7 @@ def test_reply_with_messenger_error_adds_a_marked_error_block(machine):
     hermes = FakeHermes(wake_ok=False)
     delivery = Delivery(sent=True, reply=Reply(name="Review the open cards", body="PONG", msg_id="m-1"),
                         idle=False, error=STRAY_ERROR)
-    adopt(FakeHandle([None, delivery]))
+    adopt(hermes, FakeHandle([None, delivery]))
     machine([[T_WORK]])
     run_watcher(hermes, sessions_s=10)
     [(_key, text)] = hermes.woken
@@ -1021,7 +1047,7 @@ def test_reply_with_messenger_error_adds_a_marked_error_block(machine):
 
 def test_sent_without_reply_but_with_error_is_no_reply(machine):
     hermes = FakeHermes(wake_ok=False)
-    adopt(FakeHandle([None, Delivery(sent=True, reply=None, idle=False, error=STRAY_ERROR)]))
+    adopt(hermes, FakeHandle([None, Delivery(sent=True, reply=None, idle=False, error=STRAY_ERROR)]))
     machine([[T_WORK]])
     run_watcher(hermes, sessions_s=10)
     [(_key, text)] = hermes.woken
@@ -1037,7 +1063,7 @@ def test_sent_without_reply_but_with_error_is_no_reply(machine):
 def test_unsent_message_is_error(machine):
     hermes = FakeHermes(wake_ok=False)
     error = "SendMessage to Review the open cards failed"
-    adopt(FakeHandle([None, Delivery(sent=False, reply=None, idle=False, error=error)]))
+    adopt(hermes, FakeHandle([None, Delivery(sent=False, reply=None, idle=False, error=error)]))
     machine([[T_WORK]])
     run_watcher(hermes, sessions_s=10)
     [(_key, text)] = hermes.woken
@@ -1348,7 +1374,7 @@ def test_failed_fresh_listing_leaves_unknown_request_for_next_pass(machine, loop
 def test_open_messenger_alone_does_not_poll_pending(machine):
     """Cost rule: a messenger keeps the watcher (and listings) going, but there is nothing to judge."""
     hermes = FakeHermes()
-    adopt(FakeHandle([None, None, None, None, PONG]))
+    adopt(hermes, FakeHandle([None, None, None, None, PONG]))
     host = machine([[T_WORK]], requests=[request(session_id=T_WORK.session_id)])
     run_watcher(hermes, sessions_s=10)
     assert host.pending_calls == 0, "pending polled with no tracked session working"
@@ -1498,7 +1524,7 @@ def test_logs_are_read_once_per_sessions_s_not_per_poll(machine):
     once per sessions_s (here far beyond the test's duration: exactly once)."""
     hermes = FakeHermes(wake_ok=False)
     track(hermes)
-    adopt(FakeHandle([None]))
+    adopt(hermes, FakeHandle([None]))
     host = machine(with_messenger_script(15))
     run_watcher(hermes, sessions_s=10)
     assert host.list_calls >= 15, "the test did not list on every poll"
@@ -1508,7 +1534,7 @@ def test_logs_are_read_once_per_sessions_s_not_per_poll(machine):
 def test_logs_are_read_again_after_sessions_s(machine):
     hermes = FakeHermes(wake_ok=False)
     track(hermes)
-    adopt(FakeHandle([None]))
+    adopt(hermes, FakeHandle([None]))
     host = machine(with_messenger_script(40))
     run_watcher(hermes, poll_s=POLL, sessions_s=0.05)
     reads = len(logs_of(host))

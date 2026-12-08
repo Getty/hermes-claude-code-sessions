@@ -396,7 +396,7 @@ def _sessions_send(args: dict, deps: Deps) -> dict:
         delivery = handle.wait(min(reg.settings.reply_wait_s, REPLY_WAIT_CAP_S))
         where = {"host": host.alias, "id": target.id, "name": target.name}
         if delivery is None:
-            watcher.adopt(handle, host=host.alias, target_session_id=target.id,
+            watcher.adopt(deps.hermes, handle, host=host.alias, target_session_id=target.id,
                           origin=deps.hermes.current_session_key())
             adopted = True
             watcher.ensure(deps.hermes, remote)

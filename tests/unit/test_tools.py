@@ -294,8 +294,8 @@ def env(tmp_path, monkeypatch):
         done.set_result(None)
         return done
 
-    def adopt(handle, *, host, target_session_id, origin):
-        e.record("watcher.adopt", (handle,), dict(host=host, target_session_id=target_session_id, origin=origin))
+    def adopt(hermes, handle, *, host, target_session_id, origin):
+        e.record("watcher.adopt", (hermes, handle), dict(host=host, target_session_id=target_session_id, origin=origin))
 
     def inbox(state):
         return [dict(ev) for ev in e.events]
@@ -694,7 +694,7 @@ def test_send_hands_open_messenger_to_adopt(env):
     assert out["status"] == "sent", out
     [handle] = env.handles
     [(args, kw)] = env.calls("watcher.adopt")
-    assert args[0] is handle
+    assert args[0] is env.hermes and args[1] is handle
     assert kw == {"host": "box1", "target_session_id": S_A.id, "origin": KEY}
     assert not handle.closed, "the adopted messenger was closed"
     [(eargs, _)] = env.calls("watcher.ensure")

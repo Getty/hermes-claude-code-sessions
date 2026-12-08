@@ -65,7 +65,8 @@ _FINISHED_STATES = ("done", "failed")
 
 _lock = threading.RLock()   # every read-modify-write of the state, and the two tables below
 _watchers: dict[tuple, tuple["Watcher", concurrent.futures.Future]] = {}
-_messengers: dict[str, list[dict]] = {}   # host -> adopted messengers (handles do not fit the state)
+# (hermes, host) -> adopted messengers, keyed like _watchers (handles do not fit the state)
+_messengers: dict[tuple, list[dict]] = {}
 
 
 def _finished(info: sessions.SessionInfo) -> bool:
@@ -188,14 +189,14 @@ def discard(state, ids) -> None:
 # --- starting watchers and handing over messengers ---------------------------------------------
 
 
-def adopt(handle, *, host: str, target_session_id: str, origin: str) -> None:
-    """Hand an open messenger (`messenger.DeliveryHandle`) to the watcher of `host`.
+def adopt(hermes, handle, *, host: str, target_session_id: str, origin: str) -> None:
+    """Hand an open messenger (`messenger.DeliveryHandle`) to the watcher of `host` in `hermes`.
 
     The caller starts that watcher with `ensure`. The watcher closes the handle on a reply, when
     the target turns idle after working, or when the handle ran out of time.
     """
     with _lock:
-        _messengers.setdefault(host, []).append(
+        _messengers.setdefault((hermes, host), []).append(
             {"handle": handle, "target": target_session_id, "origin": origin or "", "worked": False,
              "at": time.monotonic()})
 
@@ -280,7 +281,7 @@ class Watcher:
 
     def _open_messengers(self) -> list[dict]:
         with _lock:
-            return list(_messengers.get(self.host) or [])
+            return list(_messengers.get((self.hermes, self.host)) or [])
 
     def _end_if_idle(self) -> bool:
         with _lock:
@@ -563,11 +564,11 @@ class Watcher:
                     continue
                 delivery = await asyncio.to_thread(handle.close)
             with _lock:
-                found = _messengers.get(self.host) or []
+                found = _messengers.get((self.hermes, self.host)) or []
                 if messenger in found:
                     found.remove(messenger)
                 if not found:
-                    _messengers.pop(self.host, None)
+                    _messengers.pop((self.hermes, self.host), None)
             await self._report_delivery(messenger, delivery)
 
     async def _report_delivery(self, messenger: dict, delivery) -> None:
