@@ -1,0 +1,36 @@
+---
+claimed_at: 2026-12-08T10:53:11Z
+claimed_by: hccs-release-manager
+class: standard
+completed: 2026-12-08T10:53:11Z
+created: 2026-12-08T08:58:05Z
+id: 27
+priority: medium
+started: 2026-12-08T10:36:16Z
+status: done
+tags:
+- skill
+- docs
+title: 'Skill: a stopped session drops out of claude agents --json'
+updated: 2026-12-08T10:53:11Z
+---
+
+Found by the k16 live acceptance (A4). The shipped skill says a finished session stays listed until it is removed. True for state done; false after stop: the session is gone from `claude agents --json` at once (claude rm <id> still works). So after stop, claude_sessions remove by entry answers no_session; remove by short id works. Done: SKILL.md says it right (stop then remove by id, or remove directly), tests/unit/test_skill.py follows, make test green.
+
+Step 1/4: failing test in tests/unit/test_skill.py (hccs-test-writer).
+
+2026-12-08 10:38 Step 1: two failing tests in tests/unit/test_skill.py (stop => no longer listed; remove after stop by id, not 'stop is enough'). remove by entry/path resolves via _target (needs a listed session); host+session short id goes straight to claude rm (tools._managed). Not exercised on Windows.
+
+Step 2/4: SKILL.md fix (hccs-worker) against 2 red tests.
+
+2026-12-08 10:45 Step 2: SKILL.md fixed. stop item: a stopped session is no longer listed, at once. 'finished session stays listed' narrowed to state done. remove item: 'stop is enough' replaced; to only end a session stop it; after stop remove by host + its id as session (by entry/path: no_session), per tools._managed/_target. Both k27 tests green (test_skill.py 15 passed); make test 669 passed, 15 failed, all in k25 files (tests/unit/test_ssh_command.py, tests/contract/test_hermes_host.py::test_ssh_command_reads_plugin_settings). Hermes pin v0.23.6 (a6d60eda2a), not touched. Not exercised on Windows.
+
+2026-12-08 10:45 SKILL.md says stop drops a session from the listing; remove after stop by host + id. k27 tests green; make test red only in k25's files.
+
+Step 3/4: review (hccs-reviewer).
+
+2026-12-08 10:52 Review (hccs-reviewer): PASS. Scope: git diff HEAD -- claude_code_sessions/skills tests/unit/test_skill.py only (rest is k25). SKILL.md matches tools.py: _managed (tools.py:183) sends entry/path through _target -> list_sessions -> _choose, which answers no_session when nothing is listed (tools.py:146); host + 8-hex short id goes straight to claude rm without listing (tools.py:192-193); stop's result carries id (tools.py:419). Matches docs/acceptance.md A4 (done stays listed, stopped drops out, rm <id> works). Tests can fail: against HEAD's SKILL.md both red; mutations 'stopped stays listed', 'remove by entry', 'stop is enough' each turn the matching test red. Minor, not blocking: stem checks would also pass an inverted claim (entry works, id gives no_session) - inferred from the regex, not run. make test: 684 passed in 106.99s. Hermes pin v0.23.6 not touched. Not exercised on Windows.
+
+Review passed. Step 4/4: commit (hccs-release-manager).
+
+Committed 8101fdf: SKILL.md, tests/unit/test_skill.py, Changes entry. Not pushed. Not exercised on Windows.
