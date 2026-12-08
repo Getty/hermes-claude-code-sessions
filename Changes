@@ -56,3 +56,5 @@ Revision history for hermes-claude-code-sessions
     remote machine with LF line ends, so bash runs them.
   - On Windows the ssh calls start without a console window, so Hermes
     Desktop opens none per call.
+  - A session started while the watcher lists a machine is no longer
+    forgotten: its finish is reported like any other.

@@ -279,13 +279,15 @@ class Watcher:
     async def _list(self) -> bool:
         """List the host's sessions and act on what changed; False when the listing failed."""
         started = self._listed_at = time.monotonic()
+        with _lock:  # only these may be dropped for missing: a start during the listing is not in it
+            known = set(_tracked(self.hermes.state, self.host))
         try:
             listing = await asyncio.to_thread(sessions.list_sessions, self.remote)
         except Exception:
             log.warning("claude_code_sessions: listing the sessions on %s failed", self.host, exc_info=True)
             return False
         self._listing, self._listing_at = listing, started
-        finished = self._observe(listing)
+        finished = self._observe(listing, known)
         for short_id, record, info in finished:
             entry = _entry(record)
             text = _marked("Session %s on %s (entry %s) has finished (%s). Its name follows."
@@ -337,8 +339,11 @@ class Watcher:
             stuck.append((short_id, record))
         return stuck
 
-    def _observe(self, listing: list[sessions.SessionInfo]) -> list[tuple[str, dict, Any]]:
-        """Update the tracked records of this host from a listing; returns the finished ones."""
+    def _observe(self, listing: list[sessions.SessionInfo], known: set[str]) -> list[tuple[str, dict, Any]]:
+        """Update the tracked records of this host from a listing; returns the finished ones.
+
+        A record missing from the listing is dropped only if it is in `known`, the ids tracked when
+        the listing began."""
         by_id = {info.id: info for info in listing}
         finished = []
         with _lock:
@@ -347,9 +352,10 @@ class Watcher:
             changed = False
             for short_id in list(records):
                 info = by_id.get(short_id)
-                if info is None:  # the host no longer lists it
-                    del records[short_id]
-                    changed = True
+                if info is None:
+                    if short_id in known:  # the host no longer lists it
+                        del records[short_id]
+                        changed = True
                     continue
                 record = dict(records[short_id])
                 if info.session_id and record.get("session_id") != info.session_id:

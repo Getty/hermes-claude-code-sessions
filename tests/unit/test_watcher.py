@@ -778,6 +778,55 @@ def test_request_of_session_tracked_after_last_listing_is_judged(machine, loop):
     assert TASK_B in prompt
 
 
+def _list_once(hermes):
+    """One `Watcher._list` pass (no loop, no polling); returns the watcher."""
+    from claude_code_sessions.watcher import Watcher
+    w = Watcher(hermes, REMOTE, poll_s=POLL, sessions_s=SESSIONS)
+    assert asyncio.run(w._list()) is True
+    return w
+
+
+def test_session_tracked_while_a_listing_runs_is_kept(machine, monkeypatch):
+    """S3: a `start` (watcher.track) during a running `claude agents --json` is not in that listing.
+    Only records tracked when the listing began may be removed for being absent; the new one stays,
+    still working, and is judged by the next listing."""
+    from claude_code_sessions import watcher
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)  # alpha, tracked before the listing
+    host = machine([[A_WORK]])
+    real = host.list_sessions
+
+    def listing_that_races(remote):
+        result = real(remote)
+        track(hermes, session_id=T_WORK.id, origin=ORIGIN_B, task=TASK_B)  # a start while it runs
+        return result  # started before beta existed: no beta in it
+
+    host.list_sessions = listing_that_races
+
+    _list_once(hermes)
+
+    records = watcher._tracked(hermes.state, HOST)
+    assert set(records) == {A_WORK.id, T_WORK.id}, "a session tracked during the listing was forgotten"
+    assert records[T_WORK.id]["working"] is True
+    assert records[T_WORK.id]["task"] == TASK_B
+    assert events(hermes, "finished") == []
+
+
+def test_session_tracked_before_the_listing_and_missing_from_it_is_removed(machine):
+    """S3 guard: the host no longer lists alpha (claude rm) and alpha was tracked before the
+    listing began: it is removed, as before. (test_watcher_stops_without_sessions covers the same
+    through a whole watcher run.)"""
+    from claude_code_sessions import watcher
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    track(hermes, session_id=T_WORK.id, origin=ORIGIN_B, task=TASK_B)
+    machine([[T_WORK]])  # alpha is gone from the host, beta is listed
+
+    _list_once(hermes)
+
+    assert set(watcher._tracked(hermes.state, HOST)) == {T_WORK.id}
+
+
 def test_watcher_ends_when_tracked_sessions_are_done(machine):
     """R9: alpha stays listed as done (until claude rm); that does not keep the watcher polling."""
     hermes = FakeHermes(wake_ok=False)
