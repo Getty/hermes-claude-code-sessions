@@ -1,0 +1,14 @@
+---
+class: standard
+created: 2026-12-08T11:24:52Z
+id: 44
+priority: medium
+status: backlog
+tags:
+- tools
+- hosts
+title: hosts add can exceed Hermes' 420 s tool deadline
+updated: 2026-12-08T11:24:52Z
+---
+
+Review finding (not now). claude_hosts add (ssh checks plus discovery under the search roots) has no overall bound and can run past Hermes' 420 s tool deadline on a slow or large host. Bound it below the deadline and report what was not finished; test with a slow fake host.
