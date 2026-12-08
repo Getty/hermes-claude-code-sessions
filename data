@@ -1,0 +1,14 @@
+---
+class: standard
+created: 2026-12-08T08:01:54Z
+id: 24
+priority: high
+status: backlog
+tags:
+- acceptance
+- windows
+title: Windows acceptance of the plugin on Hermes Desktop
+updated: 2026-12-08T08:01:54Z
+---
+
+Follow-up of k16 (plan task 15). Everything so far ran on Linux only (Debian 13, tests/fake_ssh, no real ssh, no real Hermes gateway or model). Target is Hermes Desktop on Windows, backend native (not WSL), Hermes v0.23.6 = a6d60eda. Done when: a handbook docs/windows-acceptance.md (pattern: hermes-verksted docs/windows-acceptance.md — setup in a throwaway HERMES_HOME, never the real one; scenarios with their Linux stand-in; result per scenario "run on Windows build <commit>: passed / failed / not run") covers install of the plugin, plugins.enabled and allow_gateway_injection in the profile config, Windows OpenSSH from PATH (BatchMode, no ControlMaster, CREATE_NO_WINDOW), host add, entry accept, start/send/result/stop/remove, a permission judged by the auxiliary task, a doubt waking a live Desktop conversation, claude_inbox list at conversation start, tool_search finding the three tools, unload ending the watcher thread, and the maintainer ran it.
