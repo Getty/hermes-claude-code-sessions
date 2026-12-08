@@ -14,6 +14,9 @@ starting in `bypassPermissions` or in a folder whose trust or project MCP server
 would ask for (k68), adding a host and accepting entries do nothing without `confirm: true`; they
 describe what would happen.
 A start command must be on the host's allow list (`Host.commands`).
+
+Provenance (k69): `send` and `claude_inbox` `answer` name their `basis` (with `user_words`), and the
+session gets the message framed by `provenance.framed`; without a basis to rest on nothing is sent.
 """
 from __future__ import annotations
 
@@ -26,7 +29,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from . import claude_config, discovery, judge, messenger, permissions, registry, sessions, transcript, watcher
+from . import (claude_config, discovery, judge, messenger, permissions, provenance, registry, sessions, transcript,
+               watcher)
 from .permissions import HookError, NotPending, PermissionRequest
 from .registry import PERMISSION_MODES, Entry, Host, RegistryError
 from .remote import Remote, RemoteError
@@ -116,6 +120,24 @@ def _text(args: dict, key: str, *, required: bool = True) -> str | None:
     if not isinstance(value, str):
         raise _rejected("%s muss Text sein, nicht %r" % (key, value))
     return value
+
+
+_ASK_THE_USER = ("Gibt es keine Worte des Nutzers, auf die sich die Antwort stützt: den Nutzer fragen und "
+                 "nichts erfinden.")
+
+
+def _framed(args: dict, message: str, *, bases: tuple[str, ...] = provenance.BASES) -> str:
+    """`message` framed with its basis (k69); `rejected`, telling Hermes to ask the user, when the
+    basis is missing or not one of `bases`, or `user_said`/`interpreted` come without `user_words`."""
+    basis, words = args.get("basis"), args.get("user_words")
+    if not isinstance(basis, str) or basis not in bases:
+        raise _rejected("basis %s; eine von %s (interpreted ist der Normalfall, mit den Worten des Nutzers als "
+                        "user_words). %s" % ("fehlt" if basis in (None, "") else "%r passt nicht" % (basis,),
+                                             list(bases), _ASK_THE_USER))
+    if basis != "hermes" and (not isinstance(words, str) or not words.strip()):
+        raise _rejected("basis %s braucht user_words: die Worte des Nutzers wörtlich (bei interpreted genügt "
+                        "sein Auftrag). %s" % (basis, _ASK_THE_USER))
+    return provenance.framed(basis, words if isinstance(words, str) else None, message)
 
 
 def _session_view(info: sessions.SessionInfo) -> dict:
@@ -446,8 +468,9 @@ def _sessions_start(args: dict, deps: Deps) -> dict:
     name = sessions.new_session_name(entry.name)
 
     def start() -> str:
-        return sessions.start(remote, entry, prompt, command=command, permission_mode=mode, name=name,
-                              hook_settings=hook_settings)
+        # The session learns the provenance frame once; the watcher keeps the user's prompt (k69).
+        return sessions.start(remote, entry, provenance.with_start_note(prompt), command=command,
+                              permission_mode=mode, name=name, hook_settings=hook_settings)
 
     try:
         try:
@@ -486,7 +509,7 @@ def _sessions_start(args: dict, deps: Deps) -> dict:
 
 
 def _sessions_send(args: dict, deps: Deps) -> dict:
-    message = _text(args, "message")
+    message = _framed(args, _text(args, "message"))
     reg = registry.load(deps.registry_path)
     host, entry, remote, target = _target(args, deps, reg)
     if not target.name:
@@ -612,13 +635,15 @@ def _inbox_answer(args: dict, deps: Deps) -> dict:
     if decision not in ("allow", "deny"):
         raise _rejected("decision muss allow oder deny sein, nicht %r" % decision)
     message = _text(args, "message", required=False) or ""
+    # A permission answer is consent: only the user's words carry it, never `hermes` (k69).
+    framed = _framed(args, message or decision, bases=("user_said", "interpreted"))
     state = deps.hermes.state
     doubt = next((ev for ev in watcher.inbox(state)
                   if ev.get("kind") == "doubt" and wanted in (ev.get("id"), ev.get("request_id"))), None)
     if doubt is None:
         raise _not_found("keine offene Freigabe-Abfrage %s (claude_inbox list)" % wanted)
     try:
-        permissions.answer(deps.remote(doubt["host"]), doubt["request_id"], decision, message)
+        permissions.answer(deps.remote(doubt["host"]), doubt["request_id"], decision, framed)
     except NotPending:
         watcher.discard(state, [doubt["id"]])
         session = doubt.get("session") or ""
@@ -701,6 +726,14 @@ _PLACE = {
     "path": {"type": "string", "description": "absolute folder on the host, for a folder without an entry"},
 }
 
+_BASIS = {
+    "basis": {"type": "string", "enum": list(provenance.BASES),
+              "description": "send, answer: interpreted (normal: the user's words you act on, their task is "
+                             "enough), user_said (the user's literal answer), hermes (plain information, never "
+                             "consent; not for answer)"},
+    "user_words": {"type": "string", "description": "send, answer: verbatim quote of the user"},
+}
+
 SCHEMAS: dict[str, dict] = {
     "claude_hosts": _schema(
         "claude_hosts",
@@ -722,8 +755,9 @@ SCHEMAS: dict[str, dict] = {
         "claude_sessions",
         "Claude Code sessions on the known hosts. list: running sessions per host and entry. "
         "start: start a session in an entry (or host+path) with a prompt; a folder Claude Code does not "
-        "trust yet or with project MCP servers waiting for approval needs confirm. send: send a message to "
-        "the session running there and wait briefly for its reply; starts nothing (no_session). "
+        "trust yet or with project MCP servers waiting for approval needs confirm. send: send a message "
+        "with its basis to the session running there and wait briefly for its reply; starts nothing "
+        "(no_session). "
         "result: the session's last replies. stop: stop it. remove: delete it and its worktree "
         "(needs confirm). open: find a project folder by name on all hosts. Several sessions in "
         "one folder: pass session (id or name).",
@@ -732,6 +766,7 @@ SCHEMAS: dict[str, dict] = {
          "session": {"type": "string", "description": "session id (preferred) or name"},
          "prompt": {"type": "string", "description": "start: the task for the new session"},
          "message": {"type": "string", "description": "send: the message"},
+         **_BASIS,
          "command": {"type": "string", "description": "start: starter from the host's allowed commands"},
          "permission_mode": {"type": "string", "enum": list(PERMISSION_MODES),
                              "description": "start: bypassPermissions needs confirm"},
@@ -748,11 +783,13 @@ SCHEMAS: dict[str, dict] = {
         "Open events of the Claude Code sessions Hermes started: finished sessions, late replies "
         "and permission requests waiting for the user. list: read them (call at the start of a "
         "conversation; only open permission requests stay). permissions: the protocol of permission "
-        "decisions. answer: allow or deny a waiting permission request, only on the user's word.",
+        "decisions. answer: allow or deny a waiting permission request, only on the user's word, "
+        "with its basis.",
         ["list", "permissions", "answer"],
         {"id": {"type": "string", "description": "answer: event id or request id"},
          "decision": {"type": "string", "enum": ["allow", "deny"]},
          "message": {"type": "string", "description": "answer: optional note for the session"},
+         **_BASIS,
          "limit": {"type": "integer", "description": "permissions: how many recent decisions (default %d)"
                                                      % DECISIONS_SHOWN}}),
 }

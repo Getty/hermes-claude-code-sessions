@@ -222,3 +222,52 @@ def test_never_terminal_or_tmux_on_the_host_for_the_dialogs(skill):
             and re.search(r"terminal", u, re.I) and re.search(r"tmux", u, re.I)
             and re.search(r"trust|dialog|MCP", u, re.I)]
     assert hits, "the skill must say: never use terminal or tmux on the host to answer the trust or MCP dialogs"
+
+
+# --- every answer to a session names its basis (k69) ---------------------------------------------
+# Test writer's decision: the skill tells Hermes (1) that `claude_sessions` `send` and
+# `claude_inbox` `answer` take `basis` and `user_words`, with `interpreted` (the user's original task
+# as `user_words` is enough) as the normal case, (2) `user_said` only for the user's literal answer,
+# (3) `hermes` for plain information, never as consent, (4) to quote the user's words verbatim and
+# never invent them, (5) to ask the user when there are no user words to rest on.
+
+
+def test_basis_is_named_with_interpreted_as_the_normal_case(skill):
+    hits = [u for u in _units(skill["body"]) if "`basis`" in u and "interpreted" in u
+            and re.search(r"normal|usual|default|most|typical|ordinary", u, re.I)
+            and re.search(r"original task|task|instruction", u, re.I)
+            and "user_words" in u]
+    assert hits, "the skill must name `basis` with `interpreted` as the normal case, resting on the user's task as `user_words`"
+
+
+def test_user_said_is_only_for_the_users_literal_answer(skill):
+    hits = [u for u in _units(skill["body"]) if "user_said" in u and re.search(r"\bonly\b", u, re.I)
+            and re.search(r"literal|word for word|verbatim|exact", u, re.I)]
+    assert hits, "the skill must say `user_said` is only for the user's literal answer"
+
+
+def test_hermes_basis_is_plain_information_never_consent(skill):
+    hits = [u for u in _units(skill["body"]) if re.search(r"`hermes`|basis.{0,20}hermes", u)
+            and re.search(r"information|path|fact", u, re.I)
+            and re.search(r"\bnever\b|\bnot\b", u, re.I) and re.search(r"consent|approval|permission", u, re.I)]
+    assert hits, "the skill must say the `hermes` basis is plain information and never consent"
+
+
+def test_quote_the_users_words_verbatim_and_never_invent_them(skill):
+    quote = [u for u in _units(skill["body"]) if "user_words" in u and re.search(r"verbatim|word for word|exact|as (they|he|she) said", u, re.I)]
+    invent = [u for u in _units(skill["body"]) if re.search(r"never invent|do not invent|don't invent|never make up|never fabricate", u, re.I)]
+    assert quote, "the skill must say to quote the user's words in `user_words` verbatim"
+    assert invent, "the skill must say never to invent the user's words or an answer"
+
+
+def test_without_user_words_to_rest_on_the_user_is_asked(skill):
+    hits = [u for u in _units(skill["body"]) if re.search(r"ask the user", u, re.I)
+            and re.search(r"user_words|user's words|nothing to rest|no (words|instruction)|without", u, re.I)
+            and re.search(r"basis|answer|send", u, re.I)]
+    assert hits, "the skill must say: with no user words to rest on, ask the user (the tool refuses without them)"
+
+
+def test_the_inbox_answer_names_basis_and_never_hermes(skill):
+    hits = [u for u in _units(skill["body"]) if _has_pair(u, "claude_inbox", "answer") and "basis" in u
+            and re.search(r"interpreted|user_said", u)]
+    assert hits, "the skill must name `basis` (`interpreted` or `user_said`, never `hermes`) with `claude_inbox` `answer`"

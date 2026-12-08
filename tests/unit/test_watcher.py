@@ -1666,9 +1666,10 @@ def test_asking_session_wakes_origin_once_with_the_question(machine, last_reply)
     head = text.splitlines()[0].lower()
     assert "wait" in head and "claude_sessions send" in head, head
     # the main agent's decision (provisional): Hermes answers by itself only where the user's own
-    # instructions cover the question, otherwise it puts the question to the user. Stable words
-    # (the test writer's choice): "user" and "instructions".
-    assert "user" in head and "instructions" in head, head
+    # words already cover the question, otherwise it puts the question to the user. Stable word (the
+    # test writer's choice): "user". k69 dropped "instructions": the wake text now speaks of the
+    # user's words and the basis (test_asking_session_wake_text_names_the_basis_to_answer_with).
+    assert "user" in head, head
     assert "has finished" not in head
     assert last_reply and set(last_reply) == {A_WORK.id}
 
@@ -1908,3 +1909,31 @@ def test_blocked_without_a_pending_request_is_told_apart_by_waiting_for(machine,
 
     assert [e["kind"] for e in events(hermes, kind)] == [kind]
     assert events(hermes, other) == []
+
+
+# --- k69: the texts that reach a session or Hermes name the provenance prefix ------------------
+
+
+def test_ask_user_question_denial_says_the_answer_arrives_with_the_hermes_header(machine):
+    """The denial says the answer comes as a message beginning with `[From Hermes · ` (the header
+    the plugin builds, claude_code_sessions/provenance.py)."""
+    _hermes, host = _ask_user_question(machine)
+    assert "[From Hermes · " in host.messages["req-1"], host.messages["req-1"]
+
+
+def test_asking_session_wake_text_names_the_basis_to_answer_with(machine, last_reply):
+    """k56 + k69: answer with `basis` interpreted and the user's words it rests on when they cover the
+    answer, user_said only for the user's literal answer, otherwise ask the user first, never invent.
+    Stable words (the test writer's choice): `basis`, `interpreted`, `user_said`, `user_words`, "literal",
+    "invent"."""
+    hermes = FakeHermes()
+    track(hermes)
+    machine([[A_WORK], [A_ASKING], [A_ASKING], [A_ASKING], [A_ASKING], [A_ASK_DONE], []])
+    run_watcher(hermes)
+    [text] = asking_texts(hermes)
+    head = text.splitlines()[0]
+    assert "basis" in head and "interpreted" in head and "user_said" in head, head
+    assert "user_words" in head or "user's words" in head, head
+    assert re.search(r"literal", head, re.I), head
+    assert re.search(r"ask the user", head, re.I), head
+    assert re.search(r"never invent|do not invent|don't invent|not invent", head, re.I), head

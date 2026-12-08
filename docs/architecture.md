@@ -232,6 +232,33 @@ offen ist. Fragen, die eine Sitzung am Ende ihres Auftrags stellt, sieht Hermes 
 Jeder Bote ist ein Modellschritt pro Nachricht und Antwort (im Spike ca. 2–4 s und unter einem
 Cent auf Haiku).
 
+### 6.3a Herkunft jeder Nachricht [Entscheidung des Maintainers, k69]
+
+Jede Nachricht, die Hermes einer Sitzung schickt (`send`, die Nachricht zu `claude_inbox`
+`answer`), trägt einen Vorspann, den das Plugin aus Feldern baut (`provenance.py`); das Modell
+schreibt ihn nicht frei. Kopfzeile `[From Hermes · <basis>]`, dann:
+
+- `interpreted` (Normalfall) + `user_words`: „Going by what the user told me («…»), the answer is:
+  X. This is my interpretation of the user's words." Als Bezug genügt der ursprüngliche Auftrag des
+  Nutzers an Hermes.
+- `user_said` + `user_words`: nur, wenn der Nutzer die Antwort selbst wörtlich gab („The user told
+  me: «…» / Their answer: X").
+- `hermes`: reine Sachinformation, „not the user's consent"; für `answer` abgelehnt, weil eine
+  Freigabe-Antwort Zustimmung ist.
+
+Ohne `basis` oder ohne Worte des Nutzers lehnt das Werkzeug ab, bevor es irgendetwas liest oder
+per ssh anfasst; Hermes fragt dann den Nutzer (Skill). Der Startauftrag jeder von Hermes
+gestarteten Sitzung bekommt einmal eine Notiz angehängt (die vermerkte Aufgabe bleibt der Auftrag
+des Nutzers): `user_said` gilt wie eine Eingabe des Nutzers; `interpreted` annehmen und im Rahmen
+des zitierten Auftrags weiterarbeiten, zurückfragen nur, wenn ein Schritt klar darüber hinausgeht
+(Löschen, Veröffentlichen, Geld, Zugangsdaten); `hermes` nie als Zustimmung; Fragen als Klartext,
+Zug beenden. Ablehnungstext für `AskUserQuestion` (k48) und Fragen-Wecken (k56) sagen dasselbe.
+Sprache der Texte an die Sitzung: Englisch, wie die übrigen Texte an Sitzungen.
+
+Grenze: Jede andere Sitzung desselben Nutzers kann eine Nachricht mit diesem Kopf schicken; der
+Vorspann ist eine Herkunftsangabe, kein Echtheitsnachweis. Bei einer Freigabe mit `allow` nimmt
+Claude Code keinen Text an; der Vorspann erreicht die Sitzung dann nicht (k71).
+
 ### 6.4 Freigaben
 
 Grundsatz **[Entscheidung]**: Die Regeln leben in den Claude-Projekten, nicht in Hermes. Die

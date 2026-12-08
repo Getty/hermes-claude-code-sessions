@@ -87,3 +87,9 @@ Revision history for hermes-claude-code-sessions
   - A README says what the plugin does and how to install it; Hermes
     0.23.6's install scan rates the plugin safe.
   - plugin.yaml declares provides_tools, the three registered tools.
+  - Every message Hermes sends a session (send, claude_inbox answer) names
+    its basis in a header the plugin builds: interpreted with the user's
+    quoted words as the normal case, user_said for their literal answer,
+    hermes as plain information that is never consent. Without the user's
+    words the tools refuse and Hermes asks the user. Started sessions
+    learn the format once from their start prompt.

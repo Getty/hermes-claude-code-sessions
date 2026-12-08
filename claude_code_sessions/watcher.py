@@ -68,7 +68,8 @@ _FINISHED_STATES = ("done", "failed")
 _ASK_USER_QUESTION_DENIAL = ("Nobody can answer interactive questions in this session; Hermes answers on the "
                              "user's behalf and may ask the user. Ask your question(s) as plain text in your reply "
                              "and end your turn: the answer will arrive as the next message, a message from "
-                             "Hermes, which comes from another session.")
+                             "Hermes that begins with \"[From Hermes · <basis>]\" and comes from another "
+                             "session.")
 
 _lock = threading.RLock()   # every read-modify-write of the state, and the two tables below
 _watchers: dict[tuple, tuple["Watcher", concurrent.futures.Future]] = {}
@@ -351,8 +352,9 @@ class Watcher:
                             self.host, exc_info=True)
                 replies = []
             text = _marked("Session %s on %s (entry %s) waits for an answer to a question; %s Answer it with "
-                           "claude_sessions send only where the user's own instructions already cover it, "
-                           "otherwise put the question to the user and send the user's answer."
+                           "claude_sessions send, basis interpreted and as user_words the user's words it rests "
+                           "on (their task is enough), only where those cover it; user_said only for the user's "
+                           "literal answer. Otherwise ask the user and send their answer; never invent one."
                            % (short_id, _one_line(self.host), _one_line(_entry(record).name),
                               "its last reply follows." if replies else "its last reply is not at hand."),
                            _quote(replies[-1], tail=True) if replies else "")

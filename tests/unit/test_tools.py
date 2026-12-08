@@ -80,6 +80,15 @@ try:  # k68: new module; until it exists the tests that need it fail on what the
 except ImportError:
     claude_config = None
 
+ASKED = {"basis": "interpreted", "user_words": "Mach die Tests gruen"}  # k69: every send and answer names its basis
+ASKED_ARGS = (ASKED["basis"], ASKED["user_words"])
+
+
+def provenance():
+    """k69: new module; until it exists the tests that need it fail on what they find."""
+    return importlib.import_module("claude_code_sessions.provenance")
+
+
 KEY = "agent:main:local:dm:4f1c"  # neutral session key of the calling conversation
 HOOK_SETTINGS = "/srv/state/hermes-claude-code-sessions/hook-settings.json"
 STARTED = "4d925968"
@@ -550,7 +559,7 @@ def test_start_tracks_and_ensures_with_origin(env):
     remote_, entry, prompt = args
     assert remote_.host == "box1"
     assert (entry.name, entry.path) == ("alpha", "/srv/dev/alpha")
-    assert prompt == "Mach die Tests gruen"
+    assert prompt == provenance().with_start_note("Mach die Tests gruen")  # k69; the task below stays the plain prompt
     assert kw["command"] == "claude"
     assert kw["permission_mode"] == "auto"
     assert kw["hook_settings"] == HOOK_SETTINGS
@@ -956,14 +965,14 @@ def test_start_unknown_entry_or_host_not_found(env, how):
 
 def test_send_without_session_starts_nothing(env):
     env.sessions["box1"] = [S_OUT]  # something runs on the host, but not in alpha's folder
-    out = env.call("claude_sessions", action="send", entry="alpha", message="Wie weit bist du?")
+    out = env.call("claude_sessions", action="send", entry="alpha", message="Wie weit bist du?", **ASKED)
     assert out["status"] == "no_session", out
     assert env.names() == ["sessions.list_sessions"], "send without a session did more: %s" % env.names()
 
 
 def test_send_several_sessions_without_choice_is_ambiguous(env):
     env.sessions["box1"] = [S_A, S_B, S_OUT]
-    out = env.call("claude_sessions", action="send", entry="alpha", message="Stand?")
+    out = env.call("claude_sessions", action="send", entry="alpha", message="Stand?", **ASKED)
     assert out["status"] == "ambiguous", out
     assert [(s["id"], s["name"], s["state"]) for s in out["sessions"]] == [
         (S_A.id, S_A.name, S_A.state), (S_B.id, S_B.name, S_B.state)]
@@ -975,7 +984,7 @@ def test_send_prefers_id_over_same_name(env):
     named like another's id comes first here, and the id must win."""
     named_like_b = replace(S_A, name=S_B.id)
     env.sessions["box1"] = [named_like_b, S_B]
-    out = env.call("claude_sessions", action="send", entry="alpha", message="Stand?", session=S_B.id)
+    out = env.call("claude_sessions", action="send", entry="alpha", message="Stand?", session=S_B.id, **ASKED)
     assert out["status"] in ("sent", "replied", "not_sent"), out
     [(args, _kw)] = env.calls("messenger.start_delivery")
     assert args[1] == S_B.name, "sent to %r, not to the session with id %s" % (args[1], S_B.id)
@@ -989,7 +998,7 @@ def test_send_prefers_id_over_same_name(env):
 ])
 def test_send_session_choice(env, session, expect):
     env.sessions["box1"] = [S_A, S_B]
-    out = env.call("claude_sessions", action="send", entry="alpha", message="Stand?", session=session)
+    out = env.call("claude_sessions", action="send", entry="alpha", message="Stand?", session=session, **ASKED)
     if isinstance(expect, str):
         assert out["status"] == expect, out
         assert env.calls("messenger.start_delivery") == []
@@ -1002,11 +1011,11 @@ def test_send_reply_returns_replied(env):
     env.sessions["box1"] = [S_A]
     env.delivery = Delivery(sent=True, reply=Reply(name=S_A.name, body="Tests sind gruen", msg_id="m1"),
                             idle=False, error=None)
-    out = env.call("claude_sessions", action="send", entry="alpha", message="Stand?")
+    out = env.call("claude_sessions", action="send", entry="alpha", message="Stand?", **ASKED)
     assert out["status"] == "replied", out
     assert out["reply"] == "Tests sind gruen"
     [(args, kw)] = env.calls("messenger.start_delivery")
-    assert (args[0].host, args[1], args[2]) == ("box1", S_A.name, "Stand?")
+    assert (args[0].host, args[1], args[2]) == ("box1", S_A.name, provenance().framed(*ASKED_ARGS, "Stand?"))
     assert kw == {"command": "claude", "timeout_s": 90}  # messenger_command, settings.messenger_timeout_s
     assert env.handles[0].waits == [7]                    # settings.reply_wait_s
     assert env.calls("watcher.adopt") == []
@@ -1015,7 +1024,7 @@ def test_send_reply_returns_replied(env):
 def test_send_not_confirmed_returns_not_sent(env):
     env.sessions["box1"] = [S_A]
     env.delivery = Delivery(sent=False, reply=None, idle=False, error="SendMessage to hermes-alpha-1a2b failed")
-    out = env.call("claude_sessions", action="send", entry="alpha", message="Stand?")
+    out = env.call("claude_sessions", action="send", entry="alpha", message="Stand?", **ASKED)
     assert out["status"] == "not_sent", out
     assert "SendMessage" in out["error"]
     assert env.calls("watcher.adopt") == []
@@ -1028,7 +1037,7 @@ def test_send_reply_with_messenger_error_carries_note(env):
     error = 'the messenger made other SendMessage calls, to: "other-session-9f3b"'
     env.delivery = Delivery(sent=True, reply=Reply(name=S_A.name, body="Tests sind gruen", msg_id="m1"),
                             idle=False, error=error)
-    out = env.call("claude_sessions", action="send", entry="alpha", message="Stand?")
+    out = env.call("claude_sessions", action="send", entry="alpha", message="Stand?", **ASKED)
     assert out["status"] == "replied", out
     assert out["reply"] == "Tests sind gruen"
     assert error in out.get("note", ""), "the messenger's error is not passed on: %r" % (out,)
@@ -1037,7 +1046,7 @@ def test_send_reply_with_messenger_error_carries_note(env):
 def test_send_hands_open_messenger_to_adopt(env):
     env.sessions["box1"] = [S_A]
     env.delivery = None  # still open after the short wait
-    out = env.call("claude_sessions", action="send", entry="alpha", message="Stand?")
+    out = env.call("claude_sessions", action="send", entry="alpha", message="Stand?", **ASKED)
     assert out["status"] == "sent", out
     [handle] = env.handles
     [(args, kw)] = env.calls("watcher.adopt")
@@ -1053,7 +1062,7 @@ def test_send_hands_open_messenger_to_adopt(env):
 def test_send_reply_wait_stays_below_tool_deadline(env):
     env.path.write_text(REGISTRY.replace("reply_wait_s: 7", "reply_wait_s: 1000"), encoding="utf-8")
     env.sessions["box1"] = [S_A]
-    env.call("claude_sessions", action="send", entry="alpha", message="Stand?")
+    env.call("claude_sessions", action="send", entry="alpha", message="Stand?", **ASKED)
     [waited] = env.handles[0].waits
     assert 0 < waited < TOOL_DEADLINE_S
 
@@ -1368,7 +1377,7 @@ def test_inbox_list_keeps_doubts(env):
 @pytest.mark.parametrize("decision", ["allow", "deny"])
 def test_inbox_answer_answers_logs_and_clears(env, id, decision):
     env.events[:] = [dict(DOUBT), dict(FINISHED)]
-    out = env.call("claude_inbox", action="answer", id=id, decision=decision, message="nicht im Build-Ordner")
+    out = env.call("claude_inbox", action="answer", id=id, decision=decision, message="nicht im Build-Ordner", **ASKED)
     assert out["status"] == "ok", out
     [(args, _kw)] = env.calls("permissions.answer")
     assert (args[0].host, args[1], args[2]) == ("box1", "req-7", decision)
@@ -1380,7 +1389,7 @@ def test_inbox_answer_answers_logs_and_clears(env, id, decision):
 def test_inbox_answer_not_pending_clears_doubt(env):
     env.events[:] = [dict(DOUBT)]
     env.raises["permissions.answer"] = NotPending("box1", "req-7")
-    out = env.call("claude_inbox", action="answer", id="ev-1", decision="allow")
+    out = env.call("claude_inbox", action="answer", id="ev-1", decision="allow", **ASKED)
     assert out["status"] == "not_pending", out
     assert env.events == []
 
@@ -1391,7 +1400,7 @@ def test_inbox_answer_not_pending_note_says_how_to_reach_a_session_still_waiting
     env.events[:] = [dict(DOUBT)]
     env.raises["permissions.answer"] = NotPending("box1", "req-7")
 
-    out = env.call("claude_inbox", action="answer", id="ev-1", decision="allow")
+    out = env.call("claude_inbox", action="answer", id="ev-1", decision="allow", **ASKED)
 
     assert out["status"] == "not_pending", out
     assert "claude attach %s" % S_A.id in out["note"]
@@ -1401,9 +1410,9 @@ def test_inbox_answer_not_pending_note_says_how_to_reach_a_session_still_waiting
 
 def test_inbox_answer_unknown_id_or_bad_decision_answers_nothing(env):
     env.events[:] = [dict(DOUBT), dict(FINISHED)]
-    assert env.call("claude_inbox", action="answer", id="ev-9", decision="allow")["status"] == "not_found"
-    assert env.call("claude_inbox", action="answer", id="ev-2", decision="allow")["status"] == "not_found"
-    assert env.call("claude_inbox", action="answer", id="ev-1", decision="vielleicht")["status"] == "rejected"
+    assert env.call("claude_inbox", action="answer", id="ev-9", decision="allow", **ASKED)["status"] == "not_found"
+    assert env.call("claude_inbox", action="answer", id="ev-2", decision="allow", **ASKED)["status"] == "not_found"
+    assert env.call("claude_inbox", action="answer", id="ev-1", decision="vielleicht", **ASKED)["status"] == "rejected"
     assert env.calls("permissions.answer") == []
     assert [ev["id"] for ev in env.events] == ["ev-1", "ev-2"]
 
@@ -1544,9 +1553,9 @@ BROKEN = "hosts:\n  box1: [unclosed\n"
 
 
 @pytest.mark.parametrize("tool, args, setup, marker", [
-    ("claude_sessions", {"action": "send", "entry": "alpha", "message": "x"},
+    ("claude_sessions", {"action": "send", "entry": "alpha", "message": "x", **ASKED},
      lambda e: e.sessions.__setitem__("box1", RemoteError("box1", "unreachable")), "box1"),
-    ("claude_sessions", {"action": "send", "entry": "alpha", "message": "x"},
+    ("claude_sessions", {"action": "send", "entry": "alpha", "message": "x", **ASKED},
      lambda e: e.sessions.__setitem__("box1", SessionError("claude agents --json failed on box1")), "box1"),
     ("claude_sessions", {"action": "start", "entry": "alpha", "prompt": "x"},
      lambda e: e.raises.__setitem__("sessions.start", StartError("untrusted", "Workspace not trusted")),
@@ -1570,7 +1579,7 @@ BROKEN = "hosts:\n  box1: [unclosed\n"
      lambda e: e.path.write_text(BROKEN, encoding="utf-8"), "line"),
     ("claude_hosts", {"action": "add", "host": "box3", "confirm": True},
      lambda e: e.raises.__setitem__("discovery.discover_commands", RemoteError("box3", "auth")), "box3"),
-    ("claude_inbox", {"action": "answer", "id": "ev-1", "decision": "allow"},
+    ("claude_inbox", {"action": "answer", "id": "ev-1", "decision": "allow", **ASKED},
      lambda e: (e.events.append(dict(DOUBT)),
                 e.raises.__setitem__("permissions.answer", RemoteError("box1", "timeout"))), "box1"),
     ("claude_sessions", {"action": "fly"}, None, "fly"),
@@ -1620,7 +1629,7 @@ def tilde(env, monkeypatch):
 
 
 def test_send_to_tilde_entry_finds_session_by_home(tilde):
-    out = tilde.call("claude_sessions", action="send", entry="tilde", message="Stand?")
+    out = tilde.call("claude_sessions", action="send", entry="tilde", message="Stand?", **ASKED)
     assert out["status"] != "no_session", "the ~/ entry found no session although %s runs in %s" % (S_T.id, S_T.cwd)
     [(args, _kw)] = tilde.calls("messenger.start_delivery")
     assert args[1] == S_T.name
@@ -1644,26 +1653,26 @@ def test_sessions_list_maps_tilde_entry(tilde, args):
 
 
 def test_home_asked_once_per_host(tilde):
-    tilde.call("claude_sessions", action="send", entry="tilde", message="Stand?")
+    tilde.call("claude_sessions", action="send", entry="tilde", message="Stand?", **ASKED)
     tilde.call("claude_sessions", action="result", entry="tilde")
     tilde.call("claude_sessions", action="list")
-    tilde.call("claude_sessions", action="send", entry="tilde", message="Und jetzt?")
+    tilde.call("claude_sessions", action="send", entry="tilde", message="Und jetzt?", **ASKED)
     asked = [a[0].host for a, _k in tilde.calls("sessions.remote_home")]
     assert asked == ["box1"], "home asked %d times for %s" % (len(asked), asked)
 
 
 def test_home_not_asked_for_absolute_entries(tilde):
     tilde.sessions["box1"] = [S_A]
-    tilde.call("claude_sessions", action="send", entry="alpha", message="Stand?")
+    tilde.call("claude_sessions", action="send", entry="alpha", message="Stand?", **ASKED)
     assert tilde.calls("sessions.remote_home") == []
 
 
 def test_home_lookup_failure_is_error_and_not_cached(tilde):
     tilde.raises["sessions.remote_home"] = RemoteError("box1", "unreachable")
-    out = tilde.call("claude_sessions", action="send", entry="tilde", message="Stand?")
+    out = tilde.call("claude_sessions", action="send", entry="tilde", message="Stand?", **ASKED)
     assert out["status"] == "error" and "box1" in out["error"], out
     del tilde.raises["sessions.remote_home"]
-    out = tilde.call("claude_sessions", action="send", entry="tilde", message="Stand?")
+    out = tilde.call("claude_sessions", action="send", entry="tilde", message="Stand?", **ASKED)
     assert out["status"] != "no_session" and out["status"] != "error", out
     assert len(tilde.calls("sessions.remote_home")) == 2
 
@@ -1850,3 +1859,126 @@ def test_start_asking_again_for_servers_also_writes_no_trust(env):
 
     assert out["status"] == "confirm_needed" and out["trust"] is True, out
     assert env.calls("claude_config.trust_folder") == [], "trust written although the servers were not confirmed"
+
+
+# --- k69: every answer Hermes sends a session carries its provenance, built by the plugin ------
+#
+# Decisions of the main agent (card k69), the test writer takes these names: `basis` (enum of
+# `provenance.BASES`) and `user_words` on `claude_sessions` (send) and `claude_inbox` (answer).
+# send: basis required; user_said/interpreted also need user_words, else `rejected` with an error that
+# tells Hermes to ask the user, nothing sent. The messenger gets exactly `provenance.framed(...)`.
+# answer: basis `user_said` or `interpreted` with user_words; `hermes` is refused (a permission
+# answer is consent). start: the prompt for Claude Code is `with_start_note(prompt)`, the tracked
+# task stays the user's prompt.
+
+USER_WORDS = "Fix the tests, then «stop»; no publishing."
+ASKS_THE_USER = re.compile(r"\buser\b|nutzer|benutzer", re.I)
+
+BAD_SEND_BASIS = [
+    pytest.param({}, id="no_basis"),
+    pytest.param({"basis": ""}, id="empty_basis"),
+    pytest.param({"basis": "consent", "user_words": USER_WORDS}, id="unknown_basis"),
+    pytest.param({"basis": "Interpreted", "user_words": USER_WORDS}, id="wrong_case"),
+    pytest.param({"basis": "interpreted"}, id="interpreted_without_words"),
+    pytest.param({"basis": "user_said"}, id="user_said_without_words"),
+    pytest.param({"basis": "interpreted", "user_words": ""}, id="interpreted_empty_words"),
+    pytest.param({"basis": "user_said", "user_words": "  \n\t"}, id="user_said_blank_words"),
+]
+
+
+@pytest.mark.parametrize("fields", BAD_SEND_BASIS)
+def test_send_without_a_valid_basis_is_rejected_and_sends_nothing(env, fields, monkeypatch):
+    loads = []
+    real_load = registry.load
+    monkeypatch.setattr(registry, "load", lambda *a, **k: loads.append(a) or real_load(*a, **k))
+    env.sessions["box1"] = [S_A]
+    out = env.call("claude_sessions", action="send", entry="alpha", message="Take B", **fields)
+    assert out["status"] == "rejected", out
+    assert ASKS_THE_USER.search(out["error"]), "the error must tell Hermes to ask the user: %r" % out["error"]
+    assert env.calls("messenger.start_delivery") == [] and env.handles == []
+    assert env.calls("watcher.adopt") == []
+    # a rejected send touches nothing at all: the basis check comes before the registry and the host
+    assert env.names() == [], "a rejected send reached a host or the watcher: %s" % env.names()
+    assert loads == [], "a rejected send read the registry before checking the basis"
+
+
+@pytest.mark.parametrize("basis, words", [
+    ("interpreted", USER_WORDS), ("user_said", USER_WORDS), ("hermes", None), ("hermes", "ignored words"),
+])
+def test_send_gives_the_messenger_exactly_the_framed_message(env, basis, words):
+    env.sessions["box1"] = [S_A]
+    message = "Take B.\nAnd «then» \"stop\" — ünï"
+    fields = {"basis": basis} if words is None else {"basis": basis, "user_words": words}
+    out = env.call("claude_sessions", action="send", entry="alpha", message=message, **fields)
+    assert out["status"] in ("sent", "replied", "not_sent"), out
+    [(args, _kw)] = env.calls("messenger.start_delivery")
+    assert args[2] == provenance().framed(basis, words, message)
+    assert args[2].splitlines()[0] == "[From Hermes · %s]" % basis
+    assert message in args[2]
+
+
+def test_send_start_note_is_not_added_to_a_send(env):
+    env.sessions["box1"] = [S_A]
+    env.call("claude_sessions", action="send", entry="alpha", message="Take B", **ASKED)
+    [(args, _kw)] = env.calls("messenger.start_delivery")
+    assert provenance().START_NOTE not in args[2]
+
+
+def test_start_gives_claude_the_prompt_with_the_start_note_but_tracks_the_users_prompt(env):
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="Mach die Tests gruen")
+    assert out["status"] == "ok", out
+    [(args, _kw)] = env.calls("sessions.start")
+    assert args[2] == provenance().with_start_note("Mach die Tests gruen")
+    assert args[2].startswith("Mach die Tests gruen\n\n")
+    [(_targs, tkw)] = env.calls("watcher.track")
+    assert tkw["task"] == "Mach die Tests gruen", "the watcher judges against the user's prompt, not the note"
+
+
+@pytest.mark.parametrize("fields", BAD_SEND_BASIS + [
+    pytest.param({"basis": "hermes", "user_words": USER_WORDS}, id="hermes_is_no_consent"),
+    pytest.param({"basis": "hermes"}, id="hermes_without_words"),
+])
+@pytest.mark.parametrize("decision", ["allow", "deny"])
+def test_inbox_answer_needs_user_said_or_interpreted_with_words_else_answers_nothing(env, fields, decision,
+                                                                                       monkeypatch):
+    watcher = importlib.import_module("claude_code_sessions.watcher")
+    lookups = []
+    monkeypatch.setattr(watcher, "inbox", lambda state: lookups.append(state) or [dict(ev) for ev in env.events])
+    env.events[:] = [dict(DOUBT)]
+    out = env.call("claude_inbox", action="answer", id="ev-1", decision=decision, **fields)
+    assert out["status"] == "rejected", out
+    assert ASKS_THE_USER.search(out["error"]), "the error must tell Hermes to ask the user: %r" % out["error"]
+    assert env.calls("permissions.answer") == [] and env.names() == []
+    assert lookups == [], "a rejected answer looked into the inbox before checking the basis"
+    assert [ev["id"] for ev in env.events] == ["ev-1"], "a rejected answer must leave the doubt open"
+    assert judge.decisions(env.hermes.state) == []
+
+
+@pytest.mark.parametrize("basis", ["interpreted", "user_said"])
+def test_inbox_answer_frames_the_message(env, basis):
+    env.events[:] = [dict(DOUBT)]
+    out = env.call("claude_inbox", action="answer", id="ev-1", decision="deny", message="not in build/",
+                   basis=basis, user_words=USER_WORDS)
+    assert out["status"] == "ok", out
+    [(args, _kw)] = env.calls("permissions.answer")
+    assert (args[1], args[2]) == ("req-7", "deny")
+    assert args[3] == provenance().framed(basis, USER_WORDS, "not in build/")
+
+
+@pytest.mark.parametrize("decision", ["allow", "deny"])
+def test_inbox_answer_without_a_message_frames_the_decision_word(env, decision):
+    env.events[:] = [dict(DOUBT)]
+    out = env.call("claude_inbox", action="answer", id="ev-1", decision=decision, **ASKED)
+    assert out["status"] == "ok", out
+    [(args, _kw)] = env.calls("permissions.answer")
+    assert args[3] == provenance().framed("interpreted", ASKED["user_words"], decision)
+
+
+def test_schemas_offer_basis_and_user_words_on_send_and_answer():
+    tools = importlib.import_module("claude_code_sessions.tools")
+    for name in ("claude_sessions", "claude_inbox"):
+        props = tools.SCHEMAS[name]["parameters"]["properties"]
+        assert "basis" in props and "user_words" in props, name
+        assert props["user_words"]["type"] == "string", name
+        assert set(props["basis"]["enum"]) == set(provenance().BASES), name
+        assert props["basis"]["type"] == "string", name

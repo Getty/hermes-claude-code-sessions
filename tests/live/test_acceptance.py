@@ -472,7 +472,8 @@ def test_acceptance_linux(monkeypatch, capsys):
         step("4b_finished", {"state": info.state, "woken": bool(wake)})
 
         # 5. send, with the session's reply
-        out = call("claude_sessions", action="send", entry=entry_name, message=MESSAGE)
+        out = call("claude_sessions", action="send", entry=entry_name, message=MESSAGE,
+                   basis="interpreted", user_words="Start a session and send it a message")
         assert out["status"] == "replied", "%r; %r" % (out, diagnose())
         assert out["id"] == session
         assert "PONG" in out["reply"], out
