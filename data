@@ -1,0 +1,14 @@
+---
+class: standard
+created: 2026-12-08T11:04:16Z
+id: 28
+priority: low
+status: backlog
+tags:
+- watcher
+- config
+title: A running watcher keeps the ssh_command it started with
+updated: 2026-12-08T11:04:16Z
+---
+
+From the k25 review. watcher.py:211,223 keeps the Remote from its first ensure(); after the user changes ssh_command in Hermes' plugin settings, polls and permission answers of a running watcher still use the old program until it ends. __init__.py:31 and docs/hermes-interfaces.md 8b say the setting applies without reload, which holds for tool calls only. Also SKILL.md 'Hosts file and ssh' says 'the host needs another ssh', but ssh_command is global, chosen on the Hermes side. Done: either the watcher rebuilds its Remote per pass, or comment/docs say it precisely; skill wording says the setting applies to all hosts; make test green.
