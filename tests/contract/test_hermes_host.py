@@ -56,6 +56,7 @@ plugins:
     claude_code_sessions:
       settings:
         poll_s: 2
+        ssh_command: ["C:/Windows/System32/OpenSSH/ssh.exe", "-F", "cfg"]
 """
 
 
@@ -98,6 +99,12 @@ def test_registers_auxiliary_task_on_construction(probe):
 
 def test_config_reads_plugin_settings(probe):
     assert value(probe, "config") == {"poll_s": 2, "sessions_s": 60}
+
+
+def test_ssh_command_reads_plugin_settings(probe):
+    """k25: `HermesHost.ssh_command()` (tuple of strings) reads `ssh_command` from
+    plugins.entries.claude_code_sessions.settings of the throwaway home's config.yaml."""
+    assert value(probe, "ssh_command") == ["C:/Windows/System32/OpenSSH/ssh.exe", "-F", "cfg"]
 
 
 def test_state_persists_in_throwaway_home(probe):

@@ -4,13 +4,8 @@ description: "Start, list, address and stop Claude Code sessions from Hermes, he
 kind: standalone
 requires_hermes: ">=0.23.6"
 config_schema:
-  registry_path:
-    type: str
-    label: "Registry file"
-    description: "Path of the file that lists the hosts and folders sessions may start in. Empty: claude-code-sessions.yaml in the Hermes home."
-    default: "claude-code-sessions.yaml"
   ssh_command:
     type: list
     label: "ssh command"
-    description: "The ssh program and its fixed arguments, as a list."
+    description: "The ssh program and its fixed arguments that every connection to a host runs, as a list of words, e.g. [\"C:/Windows/System32/OpenSSH/ssh.exe\"] for Windows' OpenSSH or [\"ssh\", \"-F\", \"<config file>\"]. Default: [\"ssh\"] from PATH."
     default: ["ssh"]

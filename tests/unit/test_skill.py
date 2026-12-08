@@ -181,3 +181,19 @@ def test_a_stopped_session_is_removed_by_its_id_not_by_its_place(skill):
     assert hits, ("`claude_sessions` `remove` after `stop` needs the session's id (`host` + `session`; "
                   "by entry it answers `no_session`), or remove directly instead of stop then remove; "
                   "`stop` is not 'enough' as a way to delete")
+
+
+# --- where the hosts live and which ssh runs (k25) ----------------------------------------------
+# Test writer's decision: a model asked "which file holds my hosts" or "ssh fails on Windows" must
+# find the answer in the skill. The registry path is fixed (no setting), `ssh_command` is the plugin
+# setting that names the ssh program.
+
+
+def test_the_hosts_file_is_named_in_the_hermes_home(skill):
+    hits = _units_with(skill["body"], r"claude-code-sessions\.yaml", r"hermes.{0,10}home|HERMES_HOME")
+    assert hits, "the skill must say that the hosts live in `claude-code-sessions.yaml` in the Hermes home"
+
+
+def test_the_ssh_program_is_chosen_with_the_ssh_command_setting(skill):
+    hits = _units_with(skill["body"], r"`ssh_command`", r"\bssh\b", r"setting|config")
+    assert hits, "the skill must name the `ssh_command` setting as where the user chooses the ssh program"

@@ -40,6 +40,7 @@ log = logging.getLogger(__name__)
 JUDGE_TASK = "claude_code_sessions_judge"
 
 CONFIG_DEFAULTS = {"poll_s": 5, "sessions_s": 60}
+SSH_COMMAND_DEFAULT = ("ssh",)
 
 # The registry file of hosts and entries, in the profile's Hermes home (architecture 5.2).
 REGISTRY_FILE = "claude-code-sessions.yaml"
@@ -201,6 +202,20 @@ class HermesHost:
                 value = default
             out[key] = value
         return out
+
+    def ssh_command(self) -> tuple[str, ...]:
+        """The ssh program and its fixed arguments from the plugin setting `ssh_command`.
+
+        Every `Remote` runs it before its own `-o BatchMode=yes ...` (on Windows e.g. the path of
+        Windows' OpenSSH). Anything but a non-empty list of non-empty strings gives `("ssh",)`.
+        """
+        value = self._ctx.get_config("ssh_command", list(SSH_COMMAND_DEFAULT))
+        if (not isinstance(value, list) or not value
+                or not all(isinstance(word, str) and word for word in value)):
+            log.warning("claude_code_sessions: setting ssh_command=%r is not a list of non-empty strings; "
+                        "using %s", value, list(SSH_COMMAND_DEFAULT))
+            return SSH_COMMAND_DEFAULT
+        return tuple(value)
 
     # --- background work -----------------------------------------------------------------------
 

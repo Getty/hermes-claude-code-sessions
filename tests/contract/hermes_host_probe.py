@@ -93,6 +93,10 @@ if host is not None:
         config = host.config()
         return {"poll_s": config["poll_s"], "sessions_s": config["sessions_s"]}
 
+    @check("ssh_command")
+    def _ssh_command():
+        return list(host.ssh_command())
+
     @check("state_file")
     def _state():
         host.state.set("hccs_probe", {"ok": 1})

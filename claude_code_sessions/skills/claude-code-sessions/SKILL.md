@@ -100,6 +100,14 @@ only while it is open, and only when the Hermes profile has
 everything waits in `claude_inbox` `list`. If the user expects messages that never come, point
 them to this setting; it is theirs to change.
 
+## Hosts file and ssh
+
+- Hosts and entries live in `<HERMES_HOME>/claude-code-sessions.yaml`, a fixed path, read anew on
+  every call. The user may edit it by hand; an invalid file is refused, never guessed at.
+- ssh fails, or the host needs another ssh (Windows' OpenSSH, `C:/Windows/System32/OpenSSH/ssh.exe`):
+  the plugin setting `ssh_command`, a JSON list of the program and its fixed arguments (default
+  `["ssh"]`), in Hermes' plugin settings or `hermes plugins config claude_code_sessions`.
+
 ## Statuses
 
 - `ok`: done. `confirm_needed`: ask the user (above).

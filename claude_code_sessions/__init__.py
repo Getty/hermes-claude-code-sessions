@@ -28,7 +28,9 @@ def _register_tools(ctx) -> None:
     from .remote import Remote
 
     hermes = HermesHost(ctx)
-    deps = tools.Deps(hermes=hermes, registry_path=hermes.registry_path, remote=lambda alias: Remote(host=alias))
+    # The setting is read per Remote: Hermes saves a changed setting without reloading the plugin.
+    deps = tools.Deps(hermes=hermes, registry_path=hermes.registry_path,
+                      remote=lambda alias: Remote(host=alias, ssh=hermes.ssh_command()))
     for name, schema in tools.SCHEMAS.items():
         ctx.register_tool(name, tools.TOOLSET, schema, _handler(getattr(tools, name), deps),
                           is_async=False, description=schema["description"])

@@ -48,3 +48,7 @@ Revision history for hermes-claude-code-sessions
     project" dialog is reported instead of counted as working: start
     returns a warning, and the watcher tells the conversation or the inbox
     (kind stuck) for a blocked session.
+  - The ssh_command setting (default ["ssh"], a program plus fixed
+    arguments, e.g. Windows OpenSSH) sets the ssh every remote call uses;
+    the registry_path setting is gone, the hosts file is always
+    <HERMES_HOME>/claude-code-sessions.yaml.

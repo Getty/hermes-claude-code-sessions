@@ -233,6 +233,21 @@ Nichts davon wurde unter Windows ausgeführt.
 | `tool_call` prüft Argumente | `tools/deferral.py:136-207`, Aufruf `tools/calls.py:162` | Bei aufgeschobenen Werkzeugen prüft Hermes `required` und das ganze Schema per jsonschema (nach der Typ-Reparatur); ein Verstoß ruft den Handler nicht auf. Das Schema muss also stimmen (`enum` für `permission_mode`, `decision`; `entries.items.required`). | gelesen |
 | Werkzeug-Deadline | `agent/tool_executor.py:148`, `:868-875` | 420 s; sequentiell `timeouts.tools.sequential_call` mit Rückfall auf 420 (§6). `send` wartet höchstens 300 s. | gelesen |
 
+## 8b. Einstellungen aus `config_schema` (k25)
+
+`plugin.yaml` deklariert nur `ssh_command` (`type: list`, Default `["ssh"]`); `HermesHost.ssh_command()`
+liest es mit `ctx.get_config("ssh_command", ["ssh"])` (§1) bei jedem Bau eines `Remote`
+(`claude_code_sessions/__init__.py`). `registry_path` ist entfallen: die Verzeichnisdatei liegt fest unter
+`<HERMES_HOME>/claude-code-sessions.yaml` (§8a, Home während `register`). "ausgeführt" heißt hier: mit
+der Pin-venv gegen den echten `plugin.yaml` unter einem Wegwerf-Home in `.dev/scratch/`.
+
+| Schnittstelle | Beleg | Befund | Wie |
+|---|---|---|---|
+| Typ `list` im Manifest | `hermes_cli/plugins_manifest.py:44-47` (`_CONFIG_SCHEMA_TYPES`), `:143-160` | `list`/`array` sind bekannte Typen (erwartet `list`); ein unbekannter Typ würde nur gewarnt. | gelesen |
+| Prüfung beim Laden | `hermes_cli/plugins_loader.py:582-600`, Aufruf `hermes_cli/plugins.py:624`; `plugins_manifest.py:207-233` | Ein Wert, der kein `list` ist, gibt eine Warnung im Hermes-Log, blockiert das Laden aber nicht. Der Wert kommt also trotzdem bei `get_config` an; das Plugin prüft selbst und fällt auf `("ssh",)` zurück. | gelesen; ausgeführt (`"ssh"` → `… should be list (got str)`) |
+| Anzeige im Plugins-Hub und in `hermes plugins config` | `hermes_cli/plugins_settings/fields.py:25-31` (`list` → Feldtyp `json`), `:90-126`; Liste der Plugins `tui_gateway/methods_tools.py:1705`; Desktop-Formular `apps/desktop/src/app/settings/plugin-settings-form.tsx:116`, `:132-140`, `:226`; CLI `hermes_cli/plugins_settings/cli.py:145-164` | Gezeigt und bearbeitet als JSON-Feld (Desktop: JSON-Text, CLI: JSON oder YAML), nicht als Liste von Zeilen. Wert ohne Eintrag in `config.yaml`: der Default `["ssh"]`. | ausgeführt (`plugin_settings_fields` → `('ssh_command', 'json', ['ssh'])`); Desktop-Formular gelesen |
+| Speichern | `hermes_cli/plugins_settings/fields.py:33-35`, `:129-153`; Desktop-RPC `tui_gateway/methods_tools.py:1875-1903` | Ein Text wird abgelehnt, **eine Abbildung (`{a: b}`) aber angenommen**, weil `json` Liste und Abbildung zulässt; das fängt erst `HermesHost.ssh_command()`. Ein nicht deklarierter Schlüssel (`registry_path`) wird abgelehnt. Speichern lädt das Plugin **nicht neu** (nur das Ereignis `settings.changed`); deshalb liest das Plugin die Einstellung je `Remote` und nicht einmal in `register`. | ausgeführt (Text abgelehnt, Abbildung gespeichert, `registry_path` abgelehnt); RPC gelesen |
+
 ## 9. Gate
 
 | Bedingung (Entwurf §9) | Befund | Hält? |

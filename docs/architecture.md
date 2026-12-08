@@ -57,6 +57,8 @@ laufen auf den Linux-Rechnern des Maintainers; Hermes erreicht sie per ssh.
   kleinen Hook-Skript (§6.4).
 - ssh vom Windows-Rechner aus; Zugänge kommen aus der normalen ssh-Konfiguration des Nutzers
   (`~/.ssh/config`, Agent, Schlüssel). Das Plugin speichert keine Zugangsdaten **[Vorschlag]**.
+  Welches ssh-Programm samt festen Argumenten läuft, legt die Plugin-Einstellung `ssh_command`
+  fest (Vorgabe `["ssh"]`, unter Windows z. B. das OpenSSH von Windows; k25).
 - Auf den Linux-Rechnern gilt die Claude-Code-Infrastruktur: `claude --bg`, `claude agents`,
   Sitzungs-Sockets pro Rechner und Nutzer, `SendMessage` zwischen Sitzungen desselben Rechners.
 - Hermes-Schnittstellen bewegen sich: jede wird vor dem Bau gegen die gepinnte Revision geprüft (§9).
@@ -119,7 +121,8 @@ Hermes nimmt über die Werkzeuge des Plugins Rechner und Einträge auf und ände
 Hand bearbeiten. Daraus **[Vorschlag]**: eine eigene, von Hand lesbare YAML-Datei im aktiven
 Hermes-Profil; das Plugin liest sie bei jedem Aufruf neu, schreibt nur über eigene Werkzeuge,
 prüft vor dem Schreiben, erhält Kommentare und lehnt ab statt zu raten, wenn die Datei ungültig
-ist. Genauer Ort und Bibliothek: **[Bauende]**, nach §9.
+ist. Gebaut: `<HERMES_HOME>/claude-code-sessions.yaml`, fest, keine Einstellung dafür (k25);
+Bibliothek `ruamel.yaml`.
 
 ## 6 Abläufe
 
