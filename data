@@ -1,0 +1,27 @@
+---
+claimed_at: 2026-12-08T05:57:47Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-08T05:57:47Z
+created: 2026-12-08T05:16:51Z
+depends_on:
+- 8
+id: 9
+priority: medium
+started: 2026-12-08T05:57:47Z
+status: done
+title: Ergebnis lesen und Zielsitzung wählen
+updated: 2026-12-08T05:57:47Z
+---
+
+Aufgabe 8 des Hub-Auftrags. claude_code_sessions/transcript.py, tests/unit/test_transcript.py. Mehrere Sitzungen ohne Wahl → Rückfrage. Prüfung: make test.
+
+Schritt 1 (hccs-test-writer): rote Tests tests/unit/test_transcript.py.
+
+2026-12-08 05:53 Rote Tests in tests/unit/test_transcript.py (25, ImportError auf claude_code_sessions.transcript). Entscheidungen des Test-Schreibers: last_replies oldest first, ein String je Assistenten-Nachricht mit Text; pick_target bekommt die Sitzungen des Eintrags schon gefiltert.
+
+Schritt 1 fertig: tests/unit/test_transcript.py (25 rot, ImportError). Schritt 2 (hccs-worker): transcript.py.
+
+2026-12-08 05:55 transcript.py done; missing file raises TranscriptError; tests/unit/test_transcript.py + contract 26 passed, make test 170 passed
+
+Committed as 889726e
