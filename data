@@ -1,0 +1,14 @@
+---
+class: standard
+created: 2026-12-08T18:22:45Z
+id: 71
+priority: low
+status: backlog
+tags:
+- permissions
+title: 'claude_inbox answer allow drops the message: the session never sees the user''s
+  note'
+updated: 2026-12-08T18:22:45Z
+---
+
+Found in the k69 review: permissions.answer passes the message only with deny, because the deny reason is the one place Claude Code takes a text. With allow, the framed text (k69) is built and dropped, so a session gets no provenance and a note like "allow, but only in tmp/" is lost. Check what the PermissionRequest hook output of Claude Code 2.1.339 offers for allow (e.g. updatedInput, an additional context field) and either carry the note or say in the tool result that an allow carries no message. Done: test, make test green.
