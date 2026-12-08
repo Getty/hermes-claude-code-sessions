@@ -1,0 +1,18 @@
+---
+class: standard
+created: 2026-12-08T13:57:43Z
+id: 61
+priority: high
+status: backlog
+tags:
+- release
+- windows
+title: 'Desktop install dialog cannot install the plugin: scan verdict caution'
+updated: 2026-12-08T15:28:04Z
+---
+
+Read at Hermes v0.23.6, not executed: the install scan rates the plugin caution (subprocess for ssh; printenv HOME read as exfiltration, a false positive). The CLI accepts it with --force; the Desktop install dialog passes force only from its Force switch, which it offers only when the plugin already exists (plugin-install-run.ts failedOutcome canForce), and its install path has no "install anyway" for a caution scan (the update path has one). So a fresh install through the dialog is refused. Done: either the plugin scans clean (check which findings set caution in hermes_cli/plugins_install_scan.py) or README and the guide say to install through the CLI; verified on the pin.
+
+Correction: the Desktop install dialog does have a 'Force reinstall' switch under Advanced. The problem is that it is not offered after a failed install, and that the dialog enables the plugin by default (dependency resolve). Read from the source, not tried.
+
+Since the merge eefca00 (k40) the install scan at the pin rates the plugin SAFE (hermes plugins install without --force in a throwaway home, exit 0); the CAUTION part of this card no longer applies at that SHA. Still open: the dialog enables on install. Not tried in the Desktop dialog.
