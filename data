@@ -1,0 +1,35 @@
+---
+class: standard
+completed: 2026-12-08T06:40:28Z
+created: 2026-12-08T05:16:56Z
+depends_on:
+- 8
+id: 10
+priority: high
+started: 2026-12-08T06:40:28Z
+status: done
+title: 'Bote: Nachricht per claude -p stream-json überbringen'
+updated: 2026-12-08T06:40:46Z
+---
+
+Aufgabe 9 des Hub-Auftrags. claude_code_sessions/messenger.py, Unit-Tests auf Fixture, Live-Test (HCCS_LIVE=1) mit Aufräumen. Prüfung: make test, make test-live.
+
+Auflage aus k5-Review: remote.spawn öffnet stderr als PIPE; der Bote muss stderr laufend lesen oder umleiten, sonst blockiert ssh bei vollem Puffer.
+
+Schritt 1 (hccs-test-writer): Fixture messenger-stream.jsonl, rote Unit-Tests tests/unit/test_messenger.py, Live-Test tests/live/test_messenger_live.py.
+
+2026-12-08 06:07 Schritt 1 (hccs-test-writer): rote Tests stehen. tests/unit/test_messenger.py (5 Fixture-Tests aus dem Brief + 2 über fake_ssh: stderr wird gelesen, Handle schließt nach timeout_s ohne Restprozess), Fixture tests/unit/fixtures/messenger-stream.jsonl (echter Mitschnitt 2.1.339, neutralisiert), tests/live/test_messenger_live.py (HCCS_LIVE=1). Rot: 7x ImportError messenger. Isolation gemessen: --setting-sources "" hält SendMessage, 0 hook_*-Ereignisse, Ende-zu-Ende geprüft; --bare ohne Anmeldung und ohne SendMessage. Befund: [Cross-session idle notice] erscheint nicht im Stream (nur im Transkript, isMeta) — idle-Regel klären. Mitschnitt-Ziel gestoppt und entfernt, nichts übrig. Bericht: task-9-test-report.md. Nächster Schritt: Worker.
+
+2026-12-08 06:08 Schritt 2 (hccs-worker): begonnen; messenger.py gegen die 7 roten Unit-Tests, ISOLATION --setting-sources "".
+
+2026-12-08 06:15 Schritt 2 (hccs-worker): claude_code_sessions/messenger.py gebaut (ISOLATION --setting-sources "", StreamWatch, DeliveryHandle mit stdout-/stderr-Leser und Aufsicht bis timeout_s, close idempotent über stdin-EOF, dann terminate/kill). Geprüft: tests/unit/test_messenger.py 7 passed; mit tests/contract 8 passed; make test 252 passed; Gegenprobe: ohne stderr-Leser fällt der 512-KB-Test. Live einmal: 2 passed in 114 s; danach kein Bote (pgrep), keine live-messenger-Sitzung in claude agents. Bedenken: Ziel mit [ref]-Suffix würde nie als Antwort erkannt (origin.name ohne ref); sent False schließt erst nach timeout_s. Claude Code 2.1.339, Hermes v0.23.6 a6d60eda, nicht unter Windows. Bericht: task-9-report.md.
+
+2026-12-08 06:29 Fix-Runde 1, Tests (hccs-test-writer): 4 neue rote Tests in tests/unit/test_messenger.py: M1 test_malformed_events_are_skipped, test_delivery_survives_malformed_events; M3 test_failed_send_closes_at_once, test_turn_end_without_send_closes_at_once (rot: AttributeError in feed bzw. Handle offen bis timeout_s). Gegenprobe test_turn_end_after_confirmed_send_keeps_waiting ist grün. M2: wire_tool_inputs-Schlüssel mit derselben Abbildung wie tool_use.id umgeschrieben, keine Original-ids mehr (grep über alle Rohdateien). Bisherige 7 Tests grün. Nächster Schritt: Worker.
+
+2026-12-08 06:31 M3a neu: test_failed_send_closes_at_turn_end (rot, Handle offen bis timeout_s); neu test_retry_after_failed_send_counts (grün schon heute). Stand test_messenger.py: 4 rot, 9 grün.
+
+2026-12-08 06:33 Fix-Runde 1 (hccs-worker): M1 (feed prüft Typen, Lese-Thread ausnahmefest, Ende-Signal in finally) und M3 (Zugende ohne bestätigtes Senden schließt sofort, sent False; Fehlschlag allein schließt nicht, Retry zählt) in messenger.py. Unit: test_messenger + contract 14 passed, make test 264 passed. Live folgt.
+
+2026-12-08 06:35 Fix-Runde 1 fertig: Live einmal 2 passed in 90 s; danach kein Bote (pgrep), keine Sitzung mit cwd .dev/live-*, keine Ordner übrig. Bericht: Abschnitt Fix-Runde 1 in task-9-report.md.
+
+Committed in 50d2a18 (Add the messenger: deliver a message over a claude -p stream-json run). No Changes entry: not reachable for users before k14.
