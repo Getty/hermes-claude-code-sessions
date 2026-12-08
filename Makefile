@@ -13,7 +13,8 @@
 # Hermes Agent v0.23.6, the version of the maintainer's Windows Desktop.
 HERMES_REF  := a6d60eda2aa6d0bf59189a79647ca8e35600a141
 HERMES_REPO ?= https://github.com/NousResearch/hermes-agent.git
-# .python-version at the pin; pyproject.toml allows >=3.11,<3.15.
+# Hermes at the pin supports only 3.14 (its pyproject.toml, .python-version): requires-python
+# >=3.11 only lets old installs update, its core deps are marked python_version >= '3.14'.
 PY_VERSION  := 3.14
 
 PKG      := claude_code_sessions

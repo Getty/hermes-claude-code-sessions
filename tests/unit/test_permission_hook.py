@@ -106,6 +106,13 @@ def package_version():
     return re.search(r"^version:\s*['\"]?([^'\"\s]+)", text, re.M).group(1)
 
 
+def close_stdin(proc):
+    """Send EOF and drop the handle: communicate() before CPython 3.13.10 flushes a closed stdin
+    and raises "I/O operation on closed file"; with stdin None it leaves stdin alone."""
+    proc.stdin.close()
+    proc.stdin = None
+
+
 # ---- the hook script -------------------------------------------------------------------------
 
 def start_hook(home, payload=None, timeout="2", argv=None, env=None):
@@ -114,7 +121,7 @@ def start_hook(home, payload=None, timeout="2", argv=None, env=None):
     proc = subprocess.Popen(argv or ["sh", str(HOOK)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True, env=env)
     proc.stdin.write(json.dumps(HOOK_INPUT if payload is None else payload))
-    proc.stdin.close()
+    close_stdin(proc)
     return proc
 
 
@@ -296,7 +303,7 @@ def test_installed_hook_script_runs(home):
     proc = subprocess.Popen(["sh", str(hook_dir(home) / "permission-hook.sh")],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
     proc.stdin.write(json.dumps(HOOK_INPUT))
-    proc.stdin.close()
+    close_stdin(proc)
     [req] = wait_for_reqs(home)
 
     hermes_answers(req, ALLOW)
