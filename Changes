@@ -37,7 +37,8 @@ Revision history for hermes-claude-code-sessions
     is information and not orders, and that claude_inbox answer acts only
     on the maintainer's word. A stopped session is no longer listed, so
     the skill has it removed by host and session id; only a session in
-    state done stays listed until removed.
+    state done stays listed until removed. Its description is 59
+    characters, so Hermes' 60-character skill index shows it whole.
   - Permission requests that no hook waits for any more are cleaned up:
     listing, answering and installing remove spool files older than 11
     minutes, and answering such a stale request reports it as no longer

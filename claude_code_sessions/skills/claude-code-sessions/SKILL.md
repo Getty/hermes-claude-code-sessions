@@ -1,6 +1,6 @@
 ---
 name: claude-code-sessions
-description: "Hermes tools for Claude Code sessions on this or another host: start them, talk to them, read how they stand, stop them, and handle their replies and permission requests. Use when work should run in a Claude Code session, the user asks how a session or project is doing, or something from a session is waiting (a reply, a finished session, a permission request)."
+description: "Use when work goes to Claude Code sessions, here or via ssh"
 ---
 
 # Claude Code sessions
