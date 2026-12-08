@@ -1,0 +1,31 @@
+---
+claimed_at: 2026-12-08T12:32:20Z
+claimed_by: hccs-release-manager
+class: standard
+completed: 2026-12-08T12:32:20Z
+created: 2026-12-08T11:24:16Z
+id: 39
+priority: high
+started: 2026-12-08T12:32:20Z
+status: done
+tags:
+- bug
+- tools
+- safety
+title: stop hits any session of the host without asking
+updated: 2026-12-08T12:32:20Z
+---
+
+Review finding S4. claude_sessions stop stops any session on the host by id, also ones Hermes did not start. Done: sessions Hermes does not track need confirm; confirm_needed of stop and remove names the session id, name and folder; tests, make test green.
+
+Step 1/4: failing tests (hccs-test-writer). Main's ruling: stop of a session Hermes tracks on that host (any record in the watcher state) goes ahead as now; any other session needs confirm: true, without it confirm_needed with host, id, name, cwd from the listing; an untracked short id the host does not list -> not_found. remove keeps confirm for every session; its confirm_needed now also names id, name, cwd: from the listing, else from the tracked record (entry path as cwd), else null; never an error for an unlisted id (k27: stopped sessions are not listed). Related: k50 (confirm is a convention the model can skip).
+
+Step 1 (failing tests): tests/unit/test_tools.py section k39/S4. 13 red (stop of untracked runs without confirm; remove's confirm_needed lacks id/name/cwd), guards green (tracked stop without confirm, confirm=True stops, by name/uuid with confirm). Existing tests adjusted: test_stop_needs_no_confirm (session now tracked via track_record), test_handlers_never_raise stop case (tracked in setup). make test: 13 failed, 723 passed. Not exercised on Windows.
+
+Step 2/4: fix (hccs-worker, second instance; the first works on k40 README.md) against the 13 red tests of step 1.
+
+2026-12-08 12:29 Step 2 (fix, hccs-worker): tools.py _managed now returns (host, remote, short id, listing-or-None) with look_up flag (bare short id is listed only when needed); new _tracked_record reads watcher._tracked. stop: tracked on that host -> stop as before, no listing; else listing (not_found if unlisted, also with confirm), confirm_needed {host,id,name,cwd,description} unless confirm is True. remove without confirm: lists, names id/name/cwd from listing, else tracked record (name null, cwd entry path), else nulls; with confirm unchanged (no listing). Module docstring names stop of untracked sessions. Shipped skill SKILL.md: stop item + confirm section (confirm_needed names id, name, cwd), 120 lines (limit 120). make test: exit 0, 736 passed, 0 skipped. Hermes a6d60eda (v0.23.6). Not exercised on Windows. Also found (main's lane): docs/architecture.md:401 still lists stoppen as free.
+
+Step 3/4 review (main): PASS. stop: tracked on that host -> stop without listing; else listed + confirm, unlisted -> not_found (also with confirm: worker's choice, kept). remove: without confirm lists the host and names id/name/cwd (listing, else record entry path, else null). Shipped skill updated (120 lines, at the test limit). docs/architecture.md 11 updated by main. make test 736 passed in 110 s, exit 0. Not exercised on Windows. Note: confirm stays a convention the model can skip (k50). Step 4/4: commit.
+
+Committed as 7fe37cc. make test 736 passed. Not exercised on Windows.
