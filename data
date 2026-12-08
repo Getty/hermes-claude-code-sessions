@@ -1,0 +1,14 @@
+---
+class: standard
+created: 2026-12-08T13:55:04Z
+id: 59
+priority: high
+status: backlog
+tags:
+- sessions
+- live
+title: A session whose project forces a worktree is lost to entry addressing
+updated: 2026-12-08T13:55:04Z
+---
+
+Windows run (k32): in a project whose rules make Claude Code work in a worktree, the session cwd moves into the worktree. list then shows it under no entry, and result, send, stop and remove by entry answer no_session, even with session given. By host + session id stop and remove still work. claude rm refuses while the worktree has uncommitted changes. Done: sessions are matched to their entry also when their cwd is a worktree of the entry folder (or the tools say how to reach them), test, make test green.
