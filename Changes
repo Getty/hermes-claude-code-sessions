@@ -90,6 +90,10 @@ Revision history for hermes-claude-code-sessions
   - Every message Hermes sends a session (send, claude_inbox answer) names
     its basis in a header the plugin builds: interpreted with the user's
     quoted words as the normal case, user_said for their literal answer,
-    hermes as plain information that is never consent. Without the user's
-    words the tools refuse and Hermes asks the user. Started sessions
-    learn the format once from their start prompt.
+    hermes as plain information that is never consent. The quoted words
+    are the instruction Hermes relies on, normally the whole original
+    task. Without them the tools refuse and Hermes asks the user. A
+    started session learns the format from a note in its system prompt,
+    written in the user's voice, with a pointer line after the prompt
+    (none after a slash command). A session that refuses an answer does
+    not get it again: Hermes tells the user.

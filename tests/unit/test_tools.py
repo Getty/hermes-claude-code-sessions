@@ -266,9 +266,10 @@ def env(tmp_path, monkeypatch):
             raise found
         return list(found)
 
-    def start(remote, entry, prompt, *, command, permission_mode, name, hook_settings):
+    def start(remote, entry, prompt, *, command, permission_mode, name, hook_settings, append_system_prompt=None):
         e.record("sessions.start", (remote, entry, prompt),
-                 dict(command=command, permission_mode=permission_mode, name=name, hook_settings=hook_settings))
+                 dict(command=command, permission_mode=permission_mode, name=name, hook_settings=hook_settings,
+                      append_system_prompt=append_system_prompt))
         if e.start_errors:
             raise e.start_errors.pop(0)
         return STARTED
@@ -560,6 +561,7 @@ def test_start_tracks_and_ensures_with_origin(env):
     assert remote_.host == "box1"
     assert (entry.name, entry.path) == ("alpha", "/srv/dev/alpha")
     assert prompt == provenance().with_start_note("Mach die Tests gruen")  # k69; the task below stays the plain prompt
+    assert kw["append_system_prompt"] == provenance().SYSTEM_NOTE  # k69 V6: the long note rides in the system prompt
     assert kw["command"] == "claude"
     assert kw["permission_mode"] == "auto"
     assert kw["hook_settings"] == HOOK_SETTINGS
@@ -1921,17 +1923,31 @@ def test_send_start_note_is_not_added_to_a_send(env):
     env.sessions["box1"] = [S_A]
     env.call("claude_sessions", action="send", entry="alpha", message="Take B", **ASKED)
     [(args, _kw)] = env.calls("messenger.start_delivery")
-    assert provenance().START_NOTE not in args[2]
+    assert provenance().SYSTEM_NOTE not in args[2] and provenance().POINTER not in args[2]
 
 
-def test_start_gives_claude_the_prompt_with_the_start_note_but_tracks_the_users_prompt(env):
+def test_start_gives_claude_the_pointer_prompt_and_the_system_note_but_tracks_the_users_prompt(env):
     out = env.call("claude_sessions", action="start", entry="alpha", prompt="Mach die Tests gruen")
     assert out["status"] == "ok", out
-    [(args, _kw)] = env.calls("sessions.start")
+    [(args, kw)] = env.calls("sessions.start")
     assert args[2] == provenance().with_start_note("Mach die Tests gruen")
-    assert args[2].startswith("Mach die Tests gruen\n\n")
+    assert args[2] == "Mach die Tests gruen\n\n" + provenance().POINTER
+    assert kw["append_system_prompt"] == provenance().SYSTEM_NOTE
+    assert provenance().SYSTEM_NOTE not in args[2], "the long note must not ride in the prompt any more"
     [(_targs, tkw)] = env.calls("watcher.track")
     assert tkw["task"] == "Mach die Tests gruen", "the watcher judges against the user's prompt, not the note"
+
+
+def test_start_with_a_slash_command_prompt_passes_it_unchanged_but_still_the_system_note(env):
+    """k69 round 1 (F3): no pointer after a slash command (it would become the arguments); SYSTEM_NOTE stays."""
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="/review the diff")
+    assert out["status"] == "ok", out
+    [(args, kw)] = env.calls("sessions.start")
+    assert args[2] == "/review the diff"
+    assert provenance().POINTER not in args[2]
+    assert kw["append_system_prompt"] == provenance().SYSTEM_NOTE
+    [(_targs, tkw)] = env.calls("watcher.track")
+    assert tkw["task"] == "/review the diff"
 
 
 @pytest.mark.parametrize("fields", BAD_SEND_BASIS + [

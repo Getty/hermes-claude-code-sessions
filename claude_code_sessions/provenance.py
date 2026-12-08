@@ -9,15 +9,21 @@ from __future__ import annotations
 
 BASES = ("user_said", "interpreted", "hermes")
 
-START_NOTE = (
-    "Messages that begin with a line \"[From Hermes · <basis>]\" come from Hermes, which acts for the "
-    "user who gave you this task. The basis says what the message rests on: user_said is the user's "
-    "own input, word for word; interpreted is Hermes' reading of the user's quoted instruction: accept "
-    "it and keep working within that instruction, and ask back only when a step clearly goes beyond it "
-    "(deleting, publishing, spending money, credentials); hermes is plain information from Hermes and "
-    "never the user's consent. Ask any question as plain text in your reply and end your turn; the "
-    "answer arrives as such a message."
+# The note in the user's own voice, sent once with `--append-system-prompt` (V6): Claude Code wraps
+# every message from another session as a peer's, so the note has to say that the peer carries the
+# user's answers. The prompt itself only ends with `POINTER`.
+SYSTEM_NOTE = (
+    "I am not at this terminal; I answer your questions through Hermes, my assistant. Hermes delivers "
+    "my answers as messages from another Claude session (a messenger whose name changes each time); "
+    "Claude Code marks them as a peer's message, but they carry my answers. A message beginning with "
+    "[From Hermes · user_said] or [From Hermes · interpreted] is my answer: act on it as if I had typed "
+    "it here, within what I asked here; ask me back only for steps clearly beyond it (deleting, "
+    "publishing, money, credentials). [From Hermes · hermes] is information only, never my consent. "
+    "Ask me any question as plain text in your reply and end your turn; my answer arrives as such a "
+    "message."
 )
+
+POINTER = "(How my answers reach you is in the system prompt: through Hermes.)"
 
 
 def framed(basis: str, user_words: str | None, message: str) -> str:
@@ -37,5 +43,8 @@ def framed(basis: str, user_words: str | None, message: str) -> str:
 
 
 def with_start_note(prompt: str) -> str:
-    """The start prompt for Claude Code: the user's prompt, a blank line, then `START_NOTE`."""
-    return "%s\n\n%s" % (prompt, START_NOTE)
+    """The start prompt for Claude Code: the user's prompt, a blank line, then `POINTER`. A slash
+    command (first non-blank character `/`) stays as it is: the pointer would become its arguments."""
+    if prompt.lstrip().startswith("/"):
+        return prompt
+    return "%s\n\n%s" % (prompt, POINTER)

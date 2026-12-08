@@ -468,9 +468,11 @@ def _sessions_start(args: dict, deps: Deps) -> dict:
     name = sessions.new_session_name(entry.name)
 
     def start() -> str:
-        # The session learns the provenance frame once; the watcher keeps the user's prompt (k69).
+        # The session learns the provenance frame once, in its system prompt; the prompt only points
+        # there, and the watcher keeps the user's prompt (k69).
         return sessions.start(remote, entry, provenance.with_start_note(prompt), command=command,
-                              permission_mode=mode, name=name, hook_settings=hook_settings)
+                              permission_mode=mode, name=name, hook_settings=hook_settings,
+                              append_system_prompt=provenance.SYSTEM_NOTE)
 
     try:
         try:

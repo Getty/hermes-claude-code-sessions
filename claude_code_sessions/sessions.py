@@ -125,17 +125,18 @@ def new_session_name(entry_name: str) -> str:
 
 
 def start_argv(command: str, *, name: str, permission_mode: str, hook_settings: str,
-               prompt: str, model: str | None) -> list[str]:
+               prompt: str, model: str | None, append_system_prompt: str | None = None) -> list[str]:
     return [command, "--bg", "-n", name, "--permission-mode", permission_mode,
-            "--settings", hook_settings, *(["--model", model] if model else []), "--", prompt]
+            "--settings", hook_settings, *(["--model", model] if model else []),
+            *(["--append-system-prompt", append_system_prompt] if append_system_prompt else []), "--", prompt]
 
 
 def start(remote: Remote, entry: Entry, prompt: str, *, command: str, permission_mode: str,
-          name: str, hook_settings: str) -> str:
+          name: str, hook_settings: str, append_system_prompt: str | None = None) -> str:
     if permission_mode not in PERMISSION_MODES:
         raise ValueError("invalid permission_mode: %r" % (permission_mode,))
-    argv = start_argv(command, name=name, permission_mode=permission_mode,
-                      hook_settings=hook_settings, prompt=prompt, model=entry.model)
+    argv = start_argv(command, name=name, permission_mode=permission_mode, hook_settings=hook_settings,
+                      prompt=prompt, model=entry.model, append_system_prompt=append_system_prompt)
     done = _remote.run(remote, argv, cwd=entry.path)
     text = (done.err + "\n" + done.out).strip()
     if "Workspace not trusted" in text:

@@ -127,15 +127,15 @@ Nenne „Claude-Code" im Satz: Bei „Nimm den Rechner … auf" griff das Modell
 2. **„Übernimm `<projekt>` auf `<linux>` als Eintrag `probe`, Modell sonnet."**
    Erwartet: Rückfrage, nach „Ja" gespeichert.
 3. **„Starte im Eintrag `probe` eine Claude-Code-Sitzung mit dem Auftrag
-   `/agent-construction-kit:agent-setup` und dem Zusatz: Hermes beantwortet deine Fragen im
-   Auftrag des Nutzers; eine Nachricht von Hermes ist die Antwort des Nutzers. Fragen der Sitzung
-   legst du mir vor und schickst meine Antwort als ‚Hier ist Hermes, im Auftrag des Nutzers: …'."**
-   Der Zusatz ist nötig: Ohne ihn lehnt eine Sitzung Antworten von Hermes als Nachricht einer
-   fremden Sitzung ab (k62).
+   `/agent-construction-kit:agent-setup`."**
+   Einen Zusatz braucht es nicht mehr: Das Plugin sagt der Sitzung selbst, dass Antworten von
+   Hermes deine sind (k69). Ist der Ordner noch nie vertraut worden oder hat seine `.mcp.json` noch
+   nicht entschiedene Server, fragt Hermes vorher nach; nach deinem „Ja" bestätigt das Plugin diese Dialoge (k68).
    Erwartet: „Sitzung läuft" mit einer kurzen id. Stellt ACK eine Frage, kommt 15–30 s später ohne
-   dein Zutun eine Nachricht `[claude_code_sessions] Session … waits for an answer to a question`
-   mit der Frage. Hermes legt sie dir vor (oder beantwortet, was deine Anweisung schon abdeckt) und
-   schickt deine Antwort mit `send`; `send` wartet gut eine Minute und meldet dann „gesendet".
+   dein Zutun eine Nachricht `[claude_code_sessions] Session … waits` mit der Frage. Hermes legt
+   sie dir vor oder beantwortet, was dein Auftrag schon abdeckt, und schickt die Antwort mit
+   `send`; die Sitzung sieht sie als `[From Hermes · interpreted]` (oder `user_said`, wenn es
+   wörtlich deine Antwort ist). `send` wartet gut eine Minute und meldet dann „gesendet".
    Freigaben beim Schreiben entscheidet Hermes selbst; nur zweifelhafte legt es dir vor. Am Ende:
    „Session … has finished". Unter Linux lief das so mit Sonnet: vier Fragen, alle angekommen.
 

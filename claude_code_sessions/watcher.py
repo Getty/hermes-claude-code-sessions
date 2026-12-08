@@ -351,12 +351,14 @@ class Watcher:
                 log.warning("claude_code_sessions: reading the last reply of %s on %s failed", short_id,
                             self.host, exc_info=True)
                 replies = []
-            text = _marked("Session %s on %s (entry %s) waits for an answer to a question; %s Answer it with "
-                           "claude_sessions send, basis interpreted and as user_words the user's words it rests "
-                           "on (their task is enough), only where those cover it; user_said only for the user's "
-                           "literal answer. Otherwise ask the user and send their answer; never invent one."
+            # W2 header cap (600): host and entry at MAX_NAME fill it to the character; the full rules are
+            # in the skill.
+            text = _marked("Session %s on %s (entry %s) waits%s. claude_sessions send: basis interpreted, "
+                           "user_words what you rely on verbatim (normally the whole original task) if it covers "
+                           "it; user_said only if literal; else ask the user. Never invent; never resend what it "
+                           "refused: tell the user."
                            % (short_id, _one_line(self.host), _one_line(_entry(record).name),
-                              "its last reply follows." if replies else "its last reply is not at hand."),
+                              "" if replies else " (question unread)"),
                            _quote(replies[-1], tail=True) if replies else "")
             await self._deliver("asks", record.get("origin", ""), short_id, text)
         return True
@@ -505,9 +507,9 @@ class Watcher:
         for short_id, record in self._hanging(requests):
             text = _marked("Session %s on %s (entry %s) waits at Claude Code's own permission prompt: the "
                            "permission hook no longer holds the request (it gives up after 600 s at most). "
-                           "Answer it in the session: claude attach %s on %s."
+                           "Answer it in the session: claude attach %s on that host."
                            % (_one_line(short_id), _one_line(self.host), _one_line(_entry(record).name),
-                              _one_line(short_id), _one_line(self.host)))
+                              _one_line(short_id)))
             await self._deliver("stuck", record.get("origin", ""), short_id, text)
         judged = self._judged(requests)
         new = [r for r in requests if r.id not in judged]

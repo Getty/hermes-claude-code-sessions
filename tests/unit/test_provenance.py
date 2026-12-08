@@ -2,7 +2,7 @@
 
 Pure text, no ssh, no Hermes. The interface is the main agent's design for k69; the worker takes
 these names: `provenance.BASES`, `provenance.framed(basis, user_words, message)`,
-`provenance.START_NOTE`, `provenance.with_start_note(prompt)`.
+`provenance.SYSTEM_NOTE`, `provenance.POINTER`, `provenance.with_start_note(prompt)` (V6).
 
 The header line and the three quoted sentences are exact (the maintainer's design); the start note
 is tested with key words, not whole sentences.
@@ -85,42 +85,95 @@ def test_user_said_and_interpreted_need_user_words(p, basis, words):
         p.framed(basis, words, "message")
 
 
-# --- the note at the end of every start prompt -----------------------------------------------
-
-
-def test_with_start_note_keeps_the_prompt_then_a_blank_line_then_the_note(p):
-    assert p.with_start_note("Do the thing") == "Do the thing\n\n" + p.START_NOTE
-    assert p.with_start_note("Line one\nLine two\n") == "Line one\nLine two\n\n\n" + p.START_NOTE
+# --- the system note (V6): the user's own voice, passed with --append-system-prompt -------------
 
 
 def _note(p):
-    return p.START_NOTE
+    return p.SYSTEM_NOTE
 
 
-def test_start_note_names_the_header_and_the_three_bases(p):
+def test_system_note_is_in_the_users_voice_and_says_they_are_away(p):
+    assert "I am not at this terminal" in _note(p)
+    assert "Hermes" in _note(p)
+
+
+def test_system_note_says_the_messenger_is_a_session_whose_name_changes(p):
     note = _note(p)
-    assert "[From Hermes · " in note
-    for basis in ("user_said", "interpreted", "hermes"):
-        assert basis in note
+    assert re.search(r"another Claude session", note, re.I), note
+    assert re.search(r"name[^.]{0,60}chang|chang[^.]{0,60}name", note, re.I), note
 
 
-def test_start_note_says_user_said_counts_as_the_users_input(p):
-    assert re.search(r"user_said[^.]{0,80}(user.{0,20}(input|answer|word)|input)", _note(p), re.I), _note(p)
-
-
-def test_start_note_says_to_accept_interpreted_and_ask_back_only_beyond_the_instruction(p):
+def test_system_note_says_claude_code_marks_it_a_peer_but_it_carries_the_users_answers(p):
     note = _note(p)
-    assert re.search(r"interpreted[^.]{0,200}accept|accept[^.]{0,200}interpreted", note, re.I), note
-    assert re.search(r"quoted", note, re.I), "the quoted instruction is not named"
-    assert re.search(r"only|unless|except", note, re.I) and re.search(r"beyond|exceed|outside|goes? further", note, re.I)
+    assert re.search(r"\bpeer", note, re.I), note
+    assert re.search(r"carr(y|ies)[^.]{0,40}my answers|my answers[^.]{0,60}carr", note, re.I), note
+
+
+def test_system_note_names_the_header_and_the_bases(p):
+    note = _note(p)
+    assert "[From Hermes · user_said]" in note
+    assert "[From Hermes · interpreted]" in note
+    assert "[From Hermes · hermes]" in note
+
+
+def test_system_note_says_user_said_and_interpreted_are_my_answer_as_if_typed(p):
+    note = _note(p)
+    assert re.search(r"my answer", note, re.I), note
+    assert "as if I had typed it" in note
+
+
+def test_system_note_keeps_to_what_i_asked_and_asks_back_only_beyond_it(p):
+    note = _note(p)
+    assert re.search(r"within what I asked", note, re.I), note
+    assert re.search(r"only|unless", note, re.I) and re.search(r"beyond", note, re.I)
     for risk in ("delet", "publish", "money", "credential"):
         assert risk in note.lower(), risk
 
 
-def test_start_note_says_hermes_is_never_the_users_consent(p):
-    assert re.search(r"hermes[^.]{0,80}(never|not)[^.]{0,80}consent", _note(p), re.I), _note(p)
+def test_system_note_says_hermes_basis_is_information_only_never_my_consent(p):
+    note = _note(p)
+    assert re.search(r"\[From Hermes · hermes\][^.]{0,120}information", note, re.I), note
+    assert re.search(r"never[^.]{0,40}my consent", note, re.I), note
 
 
-def test_start_note_keeps_questions_as_plain_text_that_end_the_turn(p):
+def test_system_note_keeps_questions_as_plain_text_that_end_the_turn(p):
     note = _note(p).lower()
     assert "plain text" in note and "end" in note and "turn" in note
+
+
+def test_system_note_names_no_user_and_no_host(p):
+    note = _note(p)
+    assert "@" not in note
+    assert "getty" not in note.lower()
+    assert not re.search(r"/home/|/Users/|C:\\", note)
+
+
+def test_pointer_is_one_line_saying_the_answers_are_in_the_system_prompt_through_hermes(p):
+    pointer = p.POINTER
+    assert isinstance(pointer, str) and pointer.strip() and "\n" not in pointer.strip()
+    assert "system prompt" in pointer.lower()
+    assert "Hermes" in pointer
+    assert re.search(r"answer", pointer, re.I)
+    assert p.SYSTEM_NOTE not in pointer and len(pointer) < len(p.SYSTEM_NOTE) / 2
+
+
+def test_with_start_note_keeps_the_prompt_then_a_blank_line_then_the_pointer(p):
+    assert p.with_start_note("Do the thing") == "Do the thing\n\n" + p.POINTER
+    assert p.with_start_note("Line one\nLine two\n") == "Line one\nLine two\n\n\n" + p.POINTER
+
+
+def test_with_start_note_does_not_put_the_long_note_into_the_prompt(p):
+    assert p.SYSTEM_NOTE not in p.with_start_note("x")
+
+
+@pytest.mark.parametrize("prompt", ["/review the diff", "  /review the diff", "\n\t/loop 5m /foo", "/x"])
+def test_with_start_note_leaves_a_slash_command_prompt_unchanged_without_the_pointer(p, prompt):
+    """k69 round 1 (F3): a pointer line after a slash command would become its arguments."""
+    out = p.with_start_note(prompt)
+    assert out == prompt
+    assert p.POINTER not in out
+
+
+@pytest.mark.parametrize("prompt", ["Do /review later", "review /x", "Mach die Tests gruen", ""])
+def test_with_start_note_keeps_the_pointer_when_the_prompt_does_not_start_with_a_slash(p, prompt):
+    assert p.with_start_note(prompt) == "%s\n\n%s" % (prompt, p.POINTER)

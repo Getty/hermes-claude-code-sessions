@@ -206,6 +206,36 @@ def test_start_argv_prompt_after_separator():
                     "--settings", '{"hooks": {}}', "--", "do the thing"]
 
 
+def test_start_argv_append_system_prompt_before_separator_after_the_other_options():
+    # k69 V6: the note travels as --append-system-prompt; the prompt stays the last argument after `--`
+    argv = sessions_mod().start_argv(
+        "claude", name="n", permission_mode="auto", hook_settings="s", prompt="do it", model="sonnet",
+        append_system_prompt="I am not at this terminal.")
+
+    assert argv == ["claude", "--bg", "-n", "n", "--permission-mode", "auto", "--settings", "s",
+                    "--model", "sonnet", "--append-system-prompt", "I am not at this terminal.",
+                    "--", "do it"]
+
+
+def test_start_argv_without_append_system_prompt_has_no_such_option():
+    argv = sessions_mod().start_argv(
+        "claude", name="n", permission_mode="auto", hook_settings="s", prompt="p", model=None,
+        append_system_prompt=None)
+
+    assert "--append-system-prompt" not in argv
+    assert argv[-2:] == ["--", "p"]
+
+
+def test_start_argv_system_prompt_text_starting_with_dashes_stays_its_value():
+    argv = sessions_mod().start_argv(
+        "claude", name="n", permission_mode="auto", hook_settings="s", prompt="--x",
+        model=None, append_system_prompt="--bg -- evil")
+
+    i = argv.index("--append-system-prompt")
+    assert argv[i + 1] == "--bg -- evil" and i + 1 < argv.index("--", i + 2)
+    assert argv[-2:] == ["--", "--x"]
+
+
 def test_start_argv_model_before_separator():
     argv = sessions_mod().start_argv(
         "claude_with_x", name="n", permission_mode="plan", hook_settings="s",
@@ -240,6 +270,19 @@ def test_start_uses_start_argv_with_entry_model(fake_claude):
     assert call["argv"] == sessions_mod().start_argv(
         "claude", name="hermes-proj-1a2b", permission_mode="plan",
         hook_settings='{"hooks": {}}', prompt="go", model="sonnet")[1:]
+    assert call["argv"][-2:] == ["--", "go"]
+
+
+def test_start_passes_append_system_prompt_through(fake_claude):
+    note = "I am not at this terminal.\nAsk me as plain text; 'quotes' $HOME \"x\""
+
+    sessions_mod().start(make_remote(), entry("/tmp"), "go", append_system_prompt=note, **start_kwargs())
+
+    [call] = claude_calls(fake_claude)
+    assert call["argv"] == sessions_mod().start_argv(
+        "claude", name="hermes-proj-1a2b", permission_mode="auto", hook_settings='{"hooks": {}}',
+        prompt="go", model=None, append_system_prompt=note)[1:]
+    assert call["argv"][call["argv"].index("--append-system-prompt") + 1] == note
     assert call["argv"][-2:] == ["--", "go"]
 
 

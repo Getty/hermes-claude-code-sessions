@@ -271,3 +271,30 @@ def test_the_inbox_answer_names_basis_and_never_hermes(skill):
     hits = [u for u in _units(skill["body"]) if _has_pair(u, "claude_inbox", "answer") and "basis" in u
             and re.search(r"interpreted|user_said", u)]
     assert hits, "the skill must name `basis` (`interpreted` or `user_said`, never `hermes`) with `claude_inbox` `answer`"
+
+
+# --- user_words is the whole original task; a refused answer is not resent (k69, V6) -------------
+# Test writer's decision: a live run showed Hermes quoting only the last turn, and resending an
+# answer a session had refused (a loop). The skill says (1) `user_words` is the user's whole original
+# task, not just the last turn, verbatim, and (2) when a session refuses an answer, do not send it
+# again: tell the user and ask.
+
+
+def test_user_words_is_the_instruction_relied_on_normally_the_whole_original_task_not_just_the_last_turn(skill):
+    """k69 round 1 (F2): `user_words` is the instruction Hermes relies on, normally the whole original
+    task, verbatim, not just the last turn. Not pinned: that it is always the whole task."""
+    hits = [u for u in _units(skill["body"]) if "user_words" in u
+            and re.search(r"\brel(y|ies|ied)\b|\brelying\b", u, re.I)
+            and re.search(r"original task", u, re.I)
+            and re.search(r"last (turn|message)|latest (turn|message)|just the last", u, re.I)
+            and re.search(r"verbatim", u, re.I)]
+    assert hits, "the skill must say `user_words` is the instruction you rely on, normally the whole original task, verbatim, not just the last turn"
+
+
+def test_a_refused_answer_is_not_sent_again_the_user_is_told_and_asked(skill):
+    """The session is the one refusing (not the tool rejecting): "the session refuses" / "a session refused"."""
+    hits = [u for u in _units(skill["body"])
+            if re.search(r"\bsessions?\b[^.]{0,25}\brefus(es|ed|ing|e)\b", u, re.I)
+            and re.search(r"(not|never|n't) (send|resend|repeat)[^.]{0,30}(again|it)|do not send|never resend|not resend", u, re.I)
+            and re.search(r"tell the user|ask the user|tell and ask", u, re.I)]
+    assert hits, "the skill must say: when a session refuses an answer, do not send it again; tell the user and ask"

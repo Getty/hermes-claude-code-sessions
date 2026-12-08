@@ -247,12 +247,27 @@ schreibt ihn nicht frei. Kopfzeile `[From Hermes · <basis>]`, dann:
   Freigabe-Antwort Zustimmung ist.
 
 Ohne `basis` oder ohne Worte des Nutzers lehnt das Werkzeug ab, bevor es irgendetwas liest oder
-per ssh anfasst; Hermes fragt dann den Nutzer (Skill). Der Startauftrag jeder von Hermes
-gestarteten Sitzung bekommt einmal eine Notiz angehängt (die vermerkte Aufgabe bleibt der Auftrag
-des Nutzers): `user_said` gilt wie eine Eingabe des Nutzers; `interpreted` annehmen und im Rahmen
-des zitierten Auftrags weiterarbeiten, zurückfragen nur, wenn ein Schritt klar darüber hinausgeht
-(Löschen, Veröffentlichen, Geld, Zugangsdaten); `hermes` nie als Zustimmung; Fragen als Klartext,
-Zug beenden. Ablehnungstext für `AskUserQuestion` (k48) und Fragen-Wecken (k56) sagen dasselbe.
+per ssh anfasst; Hermes fragt dann den Nutzer (Skill). `user_words` ist die Anweisung, auf die
+sich Hermes stützt, im Normalfall der ganze ursprüngliche Auftrag wörtlich, nicht nur der letzte
+Zug (im Live-Lauf zitierte Hermes nur einen Teil). Lehnt eine Sitzung eine Antwort ab, schickt
+Hermes sie nicht erneut, sondern sagt es dem Nutzer und fragt.
+
+Jede von Hermes gestartete Sitzung bekommt eine Notiz in der Stimme des Nutzers über
+`--append-system-prompt` (`provenance.SYSTEM_NOTE`; Claude Code behält den Systemprompt für die
+ganze Sitzung): Der Nutzer ist nicht am Terminal; seine Antworten bringt Hermes als Nachricht
+einer anderen Sitzung mit wechselndem Namen, die Claude Code als fremde Sitzung markiert;
+`user_said`/`interpreted` sind seine Antwort, im Rahmen des Gefragten so zu behandeln, als hätte er
+sie getippt; zurückfragen nur, wenn ein Schritt klar darüber hinausgeht (Löschen, Veröffentlichen,
+Geld, Zugangsdaten); `hermes` nie als Zustimmung; Fragen als Klartext, Zug beenden. Der Auftrag
+selbst bekommt nur eine Zeile, die auf den Systemprompt zeigt; ein Auftrag, der mit `/` beginnt
+(Slash-Befehl), bleibt unverändert, weil die Zeile sonst seine Argumente würde. Die vermerkte
+Aufgabe bleibt der Auftrag des Nutzers. Warum so: Im Live-Lauf lehnten Haiku-Sitzungen mit der
+Notiz im Auftrag (Ich-Form von Hermes) 0 von 6 Antworten ab, weil der Bote jedes Mal ein neuer,
+fremder Absender ist; in Stichproben (1–2 Läufe je Variante) nahm die Notiz in Nutzerstimme im
+Systemprompt mit Zeiger die Antworten an und fragte bei Push und PR zurück.
+Ablehnungstext für `AskUserQuestion` (k48) und Fragen-Wecken (k56) sagen dasselbe; der Weck-Text
+ist knapp, weil sein Kopf mit langen Namen unter 600 Zeichen bleiben muss, die vollen Regeln
+stehen in der Skill.
 Sprache der Texte an die Sitzung: Englisch, wie die übrigen Texte an Sitzungen.
 
 Grenze: Jede andere Sitzung desselben Nutzers kann eine Nachricht mit diesem Kopf schicken; der
