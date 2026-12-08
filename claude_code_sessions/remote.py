@@ -172,23 +172,30 @@ def _start_failed(remote: Remote, exc: OSError) -> RemoteError:
     return RemoteError(remote.host, "unreachable", "cannot start %s: %s" % (remote.ssh[0], exc))
 
 
+def _decode(data: bytes) -> str:
+    """What text mode gave: UTF-8 with replacement, "\\r\\n" and a lone "\\r" read as "\\n"."""
+    return data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
+
+
 def run(remote: Remote, argv: list[str], *, cwd: str | None = None,
         stdin: str | None = None, timeout: float = 30) -> Completed:
     marker = _new_marker()
     cmd = _command_line(remote, argv, cwd, marker)
+    # Binary mode: in text mode Popen on Windows writes every "\n" of the input as "\r\n".
     try:
         proc = subprocess.run(
-            cmd, input=stdin, capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=timeout,
+            cmd, input=None if stdin is None else stdin.encode("utf-8", "replace"),
+            capture_output=True, timeout=timeout,
             stdin=None if stdin is not None else subprocess.DEVNULL)
     except subprocess.TimeoutExpired:  # run() has already killed the child
         raise RemoteError(remote.host, "timeout", "no answer within %ss" % timeout) from None
     except FileNotFoundError as exc:
         raise _start_failed(remote, exc) from None
+    out, err = _decode(proc.stdout), _decode(proc.stderr)
     if proc.returncode == 255:
-        reason = "auth" if "Permission denied" in proc.stderr else "unreachable"
-        raise RemoteError(remote.host, reason, proc.stderr.strip())
-    return Completed(proc.returncode, strip_login_output(proc.stdout, marker), proc.stderr)
+        reason = "auth" if "Permission denied" in err else "unreachable"
+        raise RemoteError(remote.host, reason, err.strip())
+    return Completed(proc.returncode, strip_login_output(out, marker), err)
 
 
 def spawn(remote: Remote, argv: list[str], *, cwd: str | None = None) -> subprocess.Popen:

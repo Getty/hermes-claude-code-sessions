@@ -156,6 +156,57 @@ def test_stdin_reaches_the_command():
     assert done.out == "line one\nline two\n"
 
 
+def fake_windows_subprocess_run(monkeypatch, out_text="gr\u00fc\u00dfe\n"):
+    """Replace subprocess.run by what Popen does on win32, and record the bytes the child reads.
+
+    In text mode (text, universal_newlines, encoding or errors given) Popen wraps the child's
+    stdin in a TextIOWrapper with newline=None, which writes every "\\n" as os.linesep, "\\r\\n"
+    on Windows. On POSIX `_communicate` encodes the input itself, so Linux never shows it.
+    Binary mode passes the bytes as given. The child answers with a login-free marker line
+    and `out_text`, as str in text mode and as UTF-8 bytes in binary mode.
+    """
+    seen = {}
+
+    def run(cmd, input=None, capture_output=False, text=None, universal_newlines=None,
+            encoding=None, errors=None, timeout=None, stdin=None, **_):
+        text_mode = bool(text or universal_newlines or encoding or errors)
+        if input is not None:
+            if text_mode:
+                assert isinstance(input, str), "text mode takes str, got %r" % type(input)
+                seen["stdin"] = input.replace("\n", "\r\n").encode(encoding or "utf-8")
+            else:
+                assert isinstance(input, bytes), "binary mode takes bytes, got %r" % type(input)
+                seen["stdin"] = input
+        marker = MARKER.search(cmd[-1]).group(0)
+        out = "\n%s\n%s" % (marker, out_text)
+        seen["text_mode"] = text_mode
+        return subprocess.CompletedProcess(
+            cmd, 0, out if text_mode else out.encode("utf-8"), "" if text_mode else b"")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return seen
+
+
+def test_stdin_reaches_the_child_as_exactly_the_utf8_of_the_text(monkeypatch):
+    seen = fake_windows_subprocess_run(monkeypatch)
+    text = "#!/bin/sh\necho gr\u00fc\u00dfe \u2713\n\nexit 0\n"
+
+    remote_mod().run(make_remote(), ["sh"], stdin=text)
+
+    assert seen["stdin"] == text.encode("utf-8")
+    assert b"\r" not in seen["stdin"]
+
+
+def test_output_comes_back_as_text_whatever_mode_the_child_is_read_in(monkeypatch):
+    fake_windows_subprocess_run(monkeypatch)
+
+    done = remote_mod().run(make_remote(), ["echo"], stdin="x\n")
+
+    assert isinstance(done.out, str) and isinstance(done.err, str)
+    assert done.out == "gr\u00fc\u00dfe\n"
+    assert done.err == ""
+
+
 def test_timeout_raises_remote_error(monkeypatch):
     monkeypatch.setenv("FAKE_SSH_MODE", "hang")
     mod = remote_mod()

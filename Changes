@@ -63,3 +63,6 @@ Revision history for hermes-claude-code-sessions
     reported once as waiting for an answer, with the end of its last
     reply. Hermes' model answers it with send only where the user's own
     instructions cover the question, and otherwise asks the user.
+  - Text sent to a remote command over ssh arrives as exactly its UTF-8,
+    also when Hermes runs on Windows: the permission hook script and the
+    answers no longer reach the Linux host with CRLF line ends.
