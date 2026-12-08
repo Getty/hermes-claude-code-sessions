@@ -1,0 +1,14 @@
+---
+class: standard
+created: 2026-12-08T11:24:57Z
+id: 45
+priority: medium
+status: backlog
+tags:
+- registry
+- windows
+title: Hosts file written without a lock (os.replace on Windows)
+updated: 2026-12-08T11:24:57Z
+---
+
+Review finding (not now). The registry file <HERMES_HOME>/claude-code-sessions.yaml is read-modify-written without a lock; two writers lose an update, and os.replace on Windows fails while another process has the file open. Lock or retry, test with two writers; not exercised on Windows.
