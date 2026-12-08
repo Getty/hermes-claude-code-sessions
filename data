@@ -1,0 +1,29 @@
+---
+class: standard
+completed: 2026-12-08T08:52:23Z
+created: 2026-12-08T05:17:21Z
+depends_on:
+- 3
+id: 15
+priority: medium
+started: 2026-12-08T08:52:23Z
+status: done
+title: Mitgelieferte Hermes-Skill claude-code-sessions
+updated: 2026-12-08T08:52:27Z
+---
+
+Aufgabe 14 des Hub-Auftrags. skills/claude-code-sessions/SKILL.md, tests/unit/test_skill.py. Prüfung: make test.
+
+Zurückgestellt: Die Skill beschreibt die Werkzeuge aus k14 (claude_hosts/claude_sessions/claude_inbox), die wegen des Gates angehalten sind; ohne sie wäre der Text Spekulation. Weiter nach der Entscheidung zu k13/k14.
+
+Schritt 1: rote Tests (hccs-test-writer) nach Festlegungen S1–S5.
+
+Step 1 (red tests): tests/unit/test_skill.py written, 8 of 13 red against the placeholder. Form for the skill: tool in backticks, action in backticks directly after (`claude_sessions` `open`); all three tools named; confirm named with hosts add, accept_entries, sessions remove, bypassPermissions. Report: task-14-test-report.md in the sdd dir.
+
+2026-12-08 07:51 Step 2 (skill): claude_code_sessions/skills/claude-code-sessions/SKILL.md written, 104 lines, English; covers S3 points 1-10, every tool/action checked against tools.SCHEMAS. Check: HERMES_HOME=.dev/home .dev/venv/bin/python -m pytest -q tests/unit/test_skill.py tests/contract/test_registration.py -> 14 passed (was 8 failed). Concern: send and result resolve the session from the same listing, so after no_session result finds nothing either; the result of an unlisted session cannot be read (S3 point 4 vs tools.py). Not checked: whether a real model follows the skill; not exercised on Windows. Report: task-14-report.md in the sdd dir.
+
+2026-12-08 07:51 Skill written (104 lines), skill and registration tests 14 passed at Hermes v0.23.6 (a6d60eda). Full suite red only in parallel cards (k13 hermes_host/watcher, k14 discard, k20 messenger). Open: S3.4 result after no_session finds nothing (tools.py); model behaviour not tested; not exercised on Windows.
+
+2026-12-08 07:54 Fix round 1: status question calls result first (never send/start), no_session from result -> no session listed there any more; no_session from send applies to tasks only. Open permission requests stay in claude_inbox list until answered, reported as still waiting. SKILL.md 106 lines; skill+registration tests 14 passed. Report section 'Fix-Runde 1' in task-14-report.md.
+
+Committed as ec1e23d (local, not pushed)
