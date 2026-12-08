@@ -8,17 +8,18 @@ description: Use when working in hermes-claude-code-sessions — the Hermes Agen
 ## Purpose
 
 A Hermes Agent plugin: what the Claude Code skill `claude-cross-session` does for a Claude
-session, made available inside Hermes. Which parts, through which Hermes extension points,
-is open until the design card (k1) is decided; the design lands in `docs/`. Source of the
-behaviour to carry over: skill `claude-cross-session`; Hermes side: skill
-`hermes-plugin-engineering`.
+session, made available inside Hermes. The design (card k1) is `docs/architecture.md`; the
+checked Hermes interfaces are in `docs/hermes-interfaces.md`, the acceptance scenarios in
+`docs/acceptance.md`. Source of the behaviour to carry over: skill `claude-cross-session`;
+Hermes side: skills `hermes-plugin-engineering` and `hermes-agent-docs`.
 
 ## State
 
-- New project, no code and no tests yet. The language is Hermes' own (Python); no runtime of
-  our own beside it.
-- Planned: the plugin package (`plugin.yaml`, Python entry point, a Hermes skill shipped to
-  users), pytest tests, a pinned Hermes revision in `.dev/` for contract tests.
+- The plugin package is `claude_code_sessions/` (`plugin.yaml`, the Python modules, the Hermes
+  skill shipped to users under `skills/`); pytest tests in `tests/` (unit, contract against the
+  pinned Hermes in `.dev/`, live). The language is Hermes' own (Python); no runtime of our own
+  beside it.
+- Not yet run on Windows; the target there is Hermes Desktop.
 
 ## Commands
 
