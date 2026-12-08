@@ -1,0 +1,27 @@
+---
+claimed_at: 2026-12-08T05:52:44Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-08T05:52:20Z
+created: 2026-12-08T05:16:11Z
+depends_on:
+- 2
+id: 4
+priority: high
+started: 2026-12-08T05:52:20Z
+status: done
+title: Hermes-Schnittstellen gegen den Pin prüfen (Gate)
+updated: 2026-12-08T05:55:20Z
+---
+
+Aufgabe 2 des Hub-Auftrags (agent-developer k32). Read-only gegen Hermes v0.23.6 (a6d60eda), Ergebnis mit Datei:Zeile in docs/hermes-interfaces.md: register_tool/register_skill, get_config, state, profile_name, Hermes-Home; spawn_task (Prozess, Lebensdauer, Unload); inject_message + session_key + allow_gateway_injection; ctx.llm; Telegram/clarify-Knöpfe oder Benachrichtigungsweg; Prozessaufbau Desktop/Telegram, ssh aus PATH. Gate: fehlt spawn_task oder inject_message oder läuft Telegram in anderem Prozess → Befund, Aufgaben 12/13 halten.
+
+2026-12-08 05:32 Zwischenstand: Schnittstellen am Pin gelesen und teils im Prozess ausprobiert. spawn_task vorhanden, aber aus einem Werkzeug-Handler nicht nutzbar (sync: RuntimeError no running event loop; async: Task bleibt auf der Worker-Schleife stehen). inject_message mit session_key vorhanden; Schlüssel kommt im Handler nur über die Kontextvariable HERMES_SESSION_KEY, nicht als Argument. Ein Gateway pro Rechner bedient Desktop und Telegram; ob Telegram beim Maintainer auf demselben Rechner läuft, ist aus dem Code nicht entscheidbar. Zwischendurch war die Platte voll (Schreiben schlug fehl), jetzt wieder frei.
+
+docs/hermes-interfaces.md written against v0.23.6 (a6d60eda). Gate: haelt an. spawn_task exists but cannot be used from a tool handler (no running loop / orphaned task, ran it). inject_message exists, needs allow_gateway_injection; a closed Desktop conversation is retired and refused (read only). Whether Telegram runs in the same process, and WSL vs native Windows, cannot be decided from code: question for the maintainer. make test: exit 5, no tests yet. Not run on Windows.
+
+Fix-Runde 1: review findings 2-5 worked into docs/hermes-interfaces.md. Async-hook alternative weighed (pre_gateway_dispatch / post_gateway_admission do not fire for local Desktop turns per the code; read, not exercised); inject_message True = scheduled only; keyless call; four citation fixes. Gate verdict unchanged: haelt an. make test red only through other cards' untracked tests (27 failed, 47 passed).
+
+2026-12-08 05:52 Commit e47011f. Gate haelt an; Frage an den Maintainer im Bericht.
+
+Commit message reworded to English, new hash ee37608 (old e47011f)
