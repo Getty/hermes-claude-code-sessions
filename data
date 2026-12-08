@@ -1,0 +1,29 @@
+---
+class: standard
+completed: 2026-12-08T12:18:37Z
+created: 2026-12-08T12:02:10Z
+id: 49
+priority: high
+started: 2026-12-08T12:03:18Z
+status: done
+tags:
+- skill
+title: Skill description cut at 60 characters in the system prompt
+updated: 2026-12-08T12:18:55Z
+---
+
+Found in the real Hermes run (k31). The pinned Hermes shows a skill description cut at about 60 characters: "Hermes tools for Claude Code sessions on this or another..." loses what the skill is for; the model picked another skill for "add host localhost". Done: a description that carries the purpose within the limit Hermes applies at the pin (test reads or names that limit), make test green.
+
+Step 1/4: failing test (hccs-test-writer). Authorized by the hub brief: a real-run error gets a small own fix commit.
+
+Step 1/4 done: failing contract test tests/contract/test_skill_description.py reads the limit from the pin (agent/skill_utils.py:850, SKILL_PROMPT_DESC_LIMIT = 60 via get_skill_desc_limit); description is 362 chars, shown cut at 60. Not exercised on Windows.
+
+Step 2/4: fix (hccs-worker).
+
+2026-12-08 12:10 Step 2/4 fix: SKILL.md description is now 'Use when work goes to Claude Code sessions, here or via ssh' (59 chars; limit 60 at v0.23.6, agent/skill_utils.py:846 SKILL_PROMPT_DESC_LIMIT, compared with len <= limit at :893). The brief's example 'Start, talk to and stop Claude Code sessions, here or via ssh' is 61 chars and lacks 'Use when', which tests/unit/test_skill.py:84 requires (S2), so it was not used. Body unchanged: the old use-when cases are already there (inbox at conversation start, 'how things stand', where the work goes, ssh hosts). make test: 690 passed. Not exercised on Windows, not checked live which skill the model picks.
+
+2026-12-08 12:10 Description cut to 59 chars, keeps 'Use when' (test_skill.py:84) and fits the pin's 60-char index limit; body unchanged. make test: 690 passed (pinned v0.23.6). Model's skill choice not re-checked live; not exercised on Windows.
+
+2026-12-08 12:15 Review (hccs-reviewer): PASS. make test (pinned Hermes v0.23.6): 690 passed, incl. tests/contract/test_skill_description.py. Checked at the pin: SKILL_PROMPT_DESC_LIMIT = 60 (agent/skill_utils.py:846), get_skill_desc_limit() clamps skills.index_desc_limit to 60..1024 (:853-864), clip at len > limit (:873-876). Plugin skills reach <available_skills> via _plugin_skill_prompt_rows (agent/prompt_builder.py:1198-1229), which clips the registered description; our register passes frontmatter['description'] (claude_code_sessions/__init__.py:60), so the test's extract_skill_description(frontmatter) matches the shown row. New description is 59 chars, keeps 'Use when' (test_skill.py). No other copy of the old description in the repo. Not checked live which skill the model picks; not exercised on Windows.
+
+Committed f0d2f19 (Changes entry added to the skill bullet). make test: 691 passed.
