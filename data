@@ -1,0 +1,30 @@
+---
+claimed_at: 2026-12-08T11:51:14Z
+claimed_by: hccs-release-manager
+class: standard
+completed: 2026-12-08T11:51:14Z
+created: 2026-12-08T11:24:01Z
+id: 36
+priority: high
+started: 2026-12-08T11:51:14Z
+status: done
+tags:
+- bug
+- watcher
+title: Watcher drops sessions tracked while a listing was running
+updated: 2026-12-08T11:51:14Z
+---
+
+Review finding S3. watcher._list starts claude agents --json; _observe then deletes every tracked record missing from that listing, including records tracked after the listing began (start during a listing): the new session is forgotten, its finish never reported. Done: only records tracked before the listing began are removed, a test for the race, make test green.
+
+Step 1/4: failing test (hccs-test-writer). Main's ruling: _observe removes only records that were tracked when the listing began (snapshot of tracked ids at the start of _list); review by main.
+
+Step 1 (failing test): tests/unit/test_watcher.py. Red: test_session_tracked_while_a_listing_runs_is_kept (beta tracked during list_sessions is gone after _list). Green guard: test_session_tracked_before_the_listing_and_missing_from_it_is_removed (test_watcher_stops_without_sessions already covers it via a full run). make test: 1 failed, 696 passed. Not exercised on Windows.
+
+Step 2/4: fix (hccs-worker) against test_session_tracked_while_a_listing_runs_is_kept.
+
+Step 2 (fix, hccs-worker): claude_code_sessions/watcher.py: _list() snapshots the tracked ids under _lock before the listing starts (line 282-283) and passes them to _observe (line 290); _observe(listing, known) (line 342) drops a record missing from the listing only when its id is in that snapshot (line 356); the rest of _observe unchanged. A session tracked during the listing stays working and is judged by the next listing. _stuck needs no change: its candidates must be in the listing (sid in by_id), so a session tracked after the listing began is never one. make test: 697 passed (red test green, guard green). Not exercised on Windows.
+
+Step 3/4 review (main): PASS. _list snapshots tracked ids under _lock before listing; _observe drops a missing record only if it was in the snapshot. make test 697 passed in 107 s, exit 0. Not exercised on Windows. Step 4/4: commit.
+
+Committed as a5c0d89. make test 697 passed. Not exercised on Windows.
