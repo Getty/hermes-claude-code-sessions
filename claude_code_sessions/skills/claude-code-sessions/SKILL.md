@@ -41,13 +41,14 @@ they are answered; say they still wait, not that they are new.
     in time, read it later with `claude_sessions` `result`. Do not resend and do not poll.
   - `not_sent`: it did not arrive. Say so; never report it as sent.
 - `claude_sessions` `result`: the session's last replies, read from its transcript.
-- `claude_sessions` `stop`: stops it; its conversation survives.
+- `claude_sessions` `stop`: stops it; its conversation survives. A stopped session is no longer
+  listed, at once.
 - Several sessions in one folder: the tool answers `ambiguous` with the list. Ask the user which
   one and pass its `id` as `session`. Never guess.
 
 The user asks how things stand: call `claude_sessions` `result` first, never `send` or `start`.
-A finished session stays listed until it is removed. If `result` answers `no_session`, tell the
-user that no session is listed there (any more).
+A session in state `done` stays listed until it is removed. If `result` answers `no_session`,
+tell the user that no session is listed there (any more).
 
 The user gives a task and `send` answers `no_session`: nothing runs in that place. Ask whether
 to start a session, or start one with that task as `prompt`.
@@ -63,7 +64,9 @@ description to the user and wait for the answer.
 - `claude_hosts` `accept_entries`: save entries, for example from the suggestions of `add` or
   `claude_hosts` `scan`. Set `confirm` only after the user's yes to that list.
 - `claude_sessions` `remove`: deletes the session and also its worktree. Set `confirm` only
-  after the user's yes; `stop` is enough to end a session.
+  after the user's yes. To only end a session, `stop` it. After `stop` it is no longer listed:
+  remove it by `host` + its `id` as `session` (by `entry` or `path` the tool answers
+  `no_session`).
 - `claude_sessions` `start` with `permission_mode` `bypassPermissions`: the session then runs
   every tool without asking anyone. Set `confirm` only after the user's yes.
 

@@ -158,3 +158,26 @@ def test_answer_only_on_the_users_explicit_word(skill):
 def test_actions_that_need_the_users_yes_name_confirm(skill, what, anchor):
     hits = [u for u in _units(skill["body"]) if anchor(u) and "confirm" in u.lower()]
     assert hits, f"S3.7: '{what}' must be named together with `confirm` (only after the user's yes)"
+
+
+# --- a stopped session is no longer listed (k27) ------------------------------------------------
+# Fact (k16 live acceptance A4): after `claude stop` the session is gone from `claude agents --json`
+# at once, `claude rm <id>` still works. So `remove` by entry answers `no_session`; `remove` with
+# `host` + `session` (the short id) works. A session in state done stays listed until removed.
+
+
+def test_a_stopped_session_is_said_to_be_no_longer_listed(skill):
+    hits = [u for u in _units(skill["body"]) if _has_pair(u, "claude_sessions", "stop")
+            and re.search(r"no longer|not (any longer |anymore )?listed|drops? out|disappear|gone from"
+                          r"|(is|are) not (shown|listed)", u, re.I)]
+    assert hits, "after `claude_sessions` `stop` the session is no longer listed; the skill must say so"
+
+
+def test_a_stopped_session_is_removed_by_its_id_not_by_its_place(skill):
+    hits = [u for u in _units(skill["body"]) if _has_pair(u, "claude_sessions", "remove")
+            and re.search(r"stop", u, re.I)
+            and re.search(r"\bid\b|`session`", u, re.I)
+            and not re.search(r"stop`? is enough", u, re.I)]
+    assert hits, ("`claude_sessions` `remove` after `stop` needs the session's id (`host` + `session`; "
+                  "by entry it answers `no_session`), or remove directly instead of stop then remove; "
+                  "`stop` is not 'enough' as a way to delete")
