@@ -1,0 +1,13 @@
+---
+class: standard
+created: 2026-12-08T17:30:15Z
+id: 70
+priority: low
+status: backlog
+tags:
+- sessions
+title: 'start: tie the mcp choice to the yes, resolve symlinked home spellings'
+updated: 2026-12-08T17:30:15Z
+---
+
+Non-blocking findings from the k68 review (round 2). (1) confirm_needed does not return mcp: an asking call with mcp "disable" followed by a confirming call without mcp enables the servers (default enable), though the user was told they stay off. Fix: return mcp in confirm_needed and treat a differing value like a differing server list. (2) The home check compares text only; a symlinked spelling of the home folder is not resolved, so trust could be written under another spelling of home. Done: tests for both, make test green.
