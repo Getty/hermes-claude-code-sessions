@@ -1,0 +1,31 @@
+---
+claimed_at: 2026-12-08T12:01:59Z
+claimed_by: hccs-release-manager
+class: standard
+completed: 2026-12-08T12:01:59Z
+created: 2026-12-08T11:24:06Z
+id: 37
+priority: high
+started: 2026-12-08T12:01:59Z
+status: done
+tags:
+- bug
+- watcher
+- tools
+title: No watcher after a Hermes restart until the next start or send
+updated: 2026-12-08T12:01:59Z
+---
+
+Review finding S2. After a restart or plugin reload no watcher runs for sessions Hermes still tracks as working, until start/send calls watcher.ensure. Done: claude_inbox list and claude_sessions list call watcher.ensure for every host with tracked working sessions, tests, make test green.
+
+Step 1/4: failing tests (hccs-test-writer). Main's ruling: claude_inbox list and claude_sessions list first call watcher.ensure for every host that has a tracked working record in the state (also hosts the call does not otherwise touch); a host whose watcher cannot be started is logged and skipped, the list still answers.
+
+Step 1 (failing tests): tests/unit/test_tools.py, section 'S2 ... (k37)'. 8 red (ensure never called for hosts with a working record: inbox+sessions list, filtered by host/entry, several hosts, mixed, failing ensure, unbuildable remote), 3 green guards (no ensure when no record works). make test: 8 failed, 699 passed. Tests seed state under watcher._SESSIONS_KEY and assert on watcher.ensure(hermes, remote) calls; no helper name assumed. Not exercised on Windows.
+
+Step 2/4: fix (hccs-worker) against the 8 red tests of step 1.
+
+Step 2 (fix, hccs-worker): claude_code_sessions/watcher.py: new resume(hermes, remote_for) (line 218) reads under _lock the hosts with at least one tracked record whose working is true, then calls ensure(hermes, remote_for(host)) outside the lock, each host on its own; a failing remote_for or ensure is logged (warning, exc_info) and the next host is tried. Module docstring names resume (line 5-6). tools.py: _sessions_list (line 307) and _inbox_list (line 462) call watcher.resume(deps.hermes, deps.remote) first; the lists answer as before. make test: 707 passed (8 red tests green, guard green; test_list_actions_start_nothing unchanged, it tracks nothing). Shipped skill: nothing now wrong, unchanged. docs/architecture.md 6.5 (decision after the gate) says the loop thread starts at first need ('erster Start, Bote oder Abfrage'); it does not state the old restart gap, but says nothing of list actions resuming watchers either - main's call whether to add it. Not exercised on Windows.
+
+Step 3/4 review (main): PASS. watcher.resume(hermes, remote_for): hosts with a working tracked record (read under _lock), ensure outside the lock, failures logged and skipped; called first in _sessions_list and _inbox_list. make test 707 passed in 112 s, exit 0 (then a docstring-only rewrap, test_watcher.py 85 passed). docs/architecture.md 6.5 gets one sentence (main). Not exercised on Windows. Step 4/4: commit.
+
+Committed as 3bd5002. make test 707 passed (then docstring rewrap, test_watcher 85 passed). Not exercised on Windows.
