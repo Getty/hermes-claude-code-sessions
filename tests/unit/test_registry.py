@@ -23,6 +23,7 @@ File format (fixed by these tests):
 The module is imported inside each test: a missing claude_code_sessions.registry must
 fail the tests, not skip them.
 """
+import re
 from pathlib import Path
 
 import pytest
@@ -281,3 +282,67 @@ def test_bad_model_in_file_is_reported_on_load(path):
     path.write_text(SAMPLE.replace("    path: ~/dev/proj\n", "    path: ~/dev/proj\n    model: --evil\n"))
     with pytest.raises(reg().RegistryError, match="model"):
         reg().load(path)
+
+
+# --- k76: a Windows host (docs/architecture.md 7.2): `os` and `bash` --------------------------
+
+GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
+
+
+def test_host_has_os_and_bash_with_posix_defaults():
+    h = host()
+    assert h.os == "posix" and h.bash is None
+    assert "os" in reg().Host.__dataclass_fields__ and "bash" in reg().Host.__dataclass_fields__
+
+
+def test_a_file_without_os_loads_as_posix(sample):
+    h = reg().load(sample).hosts["box1"]
+    assert (h.os, h.bash) == ("posix", None)
+
+
+def test_a_windows_host_roundtrips_with_os_and_bash(path):
+    reg().save_host(path, host("win1", os="windows", bash=GIT_BASH))
+    text = path.read_text(encoding="utf-8")
+    assert "os: windows" in text
+    loaded = reg().load(path).hosts["win1"]
+    assert (loaded.os, loaded.bash) == ("windows", GIT_BASH)
+    assert loaded == host("win1", os="windows", bash=GIT_BASH)
+
+
+def test_os_is_written_only_for_windows_so_old_files_stay_byte_identical(sample, path):
+    before = sample.read_bytes()
+    reg().save_host(sample, reg().load(sample).hosts["box1"])
+    assert sample.read_bytes() == before
+    reg().save_host(path, host("box1"))
+    text = path.read_text(encoding="utf-8")
+    assert "os" not in re.findall(r"^\s*(\w+):", text, re.M) and "bash" not in text
+
+
+def test_saving_a_posix_host_over_a_windows_one_drops_os_and_bash(path):
+    reg().save_host(path, host("box1", os="windows", bash=GIT_BASH))
+    reg().save_host(path, host("box1"))
+    text = path.read_text(encoding="utf-8")
+    assert "os:" not in text and "bash:" not in text
+    assert reg().load(path).hosts["box1"].os == "posix"
+
+
+def test_an_unknown_os_names_its_line(path):
+    path.write_text("hosts:\n  box1:\n    commands: [claude]\n    os: macos\n", encoding="utf-8")
+    with pytest.raises(reg().RegistryError) as caught:
+        reg().load(path)
+    assert "os" in str(caught.value) and "macos" in str(caught.value) and "line 4" in str(caught.value)
+
+
+def test_a_windows_host_without_bash_is_an_error_naming_a_line(path):
+    path.write_text("hosts:\n  win1:\n    commands: [claude]\n    os: windows\n", encoding="utf-8")
+    with pytest.raises(reg().RegistryError, match=r"bash.*line \d+|line \d+.*bash"):
+        reg().load(path)
+
+
+def test_saving_invalid_os_or_a_windows_host_without_bash_changes_nothing(sample):
+    before = sample.read_bytes()
+    with pytest.raises(reg().RegistryError, match="bash"):
+        reg().save_host(sample, host("win1", os="windows"))
+    with pytest.raises(reg().RegistryError, match="os"):
+        reg().save_host(sample, host("win1", os="macos"))
+    assert sample.read_bytes() == before

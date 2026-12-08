@@ -74,6 +74,15 @@ Revision history for hermes-claude-code-sessions
     answers reach the remote machine with LF line ends, so bash runs them.
   - On Windows the ssh calls start without a console window, so Hermes
     Desktop opens none per call.
+  - claude_hosts add detects a Windows host (probe `uname -s`) and records
+    its os and the Git for Windows bash found in the registry (REG_SZ
+    values only, read as UTF-8); without Git for Windows it reports a
+    clear error. Every call to such a host goes through one constant
+    PowerShell command, passes the script to Git-Bash on stdin and takes
+    the exit code from a trailer line. This works with the host's
+    DefaultShell set to Git-Bash or left at cmd.exe. Paths on Windows
+    hosts are not handled yet. Not exercised on Windows beyond one test
+    machine.
   - A session started while the watcher lists a machine is no longer
     forgotten: its finish is reported like any other.
   - After a Hermes restart, claude_inbox list and claude_sessions list

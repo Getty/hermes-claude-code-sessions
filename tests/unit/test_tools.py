@@ -42,6 +42,18 @@ Decisions of the test writer (not of the maintainer); the worker takes these nam
 - T14 (task-13-rulings.md): a `replied` result whose delivery carries an error also has `note`;
   checked as "the error's text is in `note`", so the worker may put words around it.
 
+Card k76 (the test writer's choices; the worker takes these names; Windows hosts, docs/architecture.md 7.2):
+- `claude_hosts add` calls `discovery.detect_os(remote)` first (right after the confirm and the registry
+  check, before `discover_commands`), with the remote of `deps.remote(alias)`; the answer has `.os` and
+  `.bash` (`discovery.HostOs`). The host is saved with `os`/`bash`, and every later step of the add
+  (`discover_commands`, `permissions.install`, `probe_messenger`, `scan_projects`) gets the Remote with
+  that os/bash. `discovery.GitForWindowsMissing` (or any error the tools already turn into a result)
+  becomes `status: error` with its text; nothing is saved then.
+- `tools.remote_factory(hermes) -> Callable[[str], Remote]` is what `Deps.remote` is in the plugin
+  (`__init__._register_tools` uses it): it reads the registry file at `hermes.registry_path` on every
+  call and builds `Remote(host=alias, ssh=hermes.ssh_command(), os=host.os, bash=host.bash)`; a host not
+  in the file (the add before it is saved) is posix.
+
 Card k26 (the test writer's choices; the worker takes these names):
 - `sessions.read_logs(remote, id) -> str` (`claude logs <id>`; faked here as `Env.logs[id]`, default
   clean) is what `start` reads after the session came up. A session whose logs satisfy
@@ -62,6 +74,7 @@ import re
 from concurrent.futures import Future
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -216,6 +229,8 @@ class Env:
         self.host_home = "/home/tester"
         self.start_errors = []   # exceptions the next sessions.start calls raise, one per call
         self.reads = []
+        self.detects = []        # k76: host aliases discovery.detect_os was asked about (not in `log`)
+        self.detected = {}       # alias -> HostOs-like (os, bash) or an exception to raise (default: posix)
         self.deps = tools.Deps(hermes=self.hermes, registry_path=path, remote=lambda alias: Remote(host=alias))
 
     def call(self, tool, **args):
@@ -315,6 +330,13 @@ def env(tmp_path, monkeypatch):
         e.record("discovery.scan_projects", (remote, roots), {})
         return list(e.projects.get(remote.host, []))
 
+    def detect_os(remote):
+        e.detects.append(remote.host)
+        found = e.detected.get(remote.host)
+        if isinstance(found, Exception):
+            raise found
+        return found if found is not None else SimpleNamespace(os="posix", bash=None)
+
     def probe_messenger(remote, command):
         e.record("discovery.probe_messenger", (remote, command), {})
         return True
@@ -371,6 +393,7 @@ def env(tmp_path, monkeypatch):
         (watcher, "inbox", inbox), (watcher, "drain", drain),
     ]:
         monkeypatch.setattr(module, name, fake)
+    monkeypatch.setattr(discovery, "detect_os", detect_os, raising=False)  # k76: new
     # discard is new in k14; its presence in the real module is checked by test_watcher_offers_discard
     monkeypatch.setattr(watcher, "discard", discard, raising=False)
     # k68: the host side of the trust and MCP dialogs (claude_config is new; the tests that need it fail)
@@ -2025,3 +2048,96 @@ def test_missing_user_words_rejection_carries_the_whole_original_task_reading(ba
     assert "genügt" not in text and "genuegt" not in text, text
     for word in ("ganze", "ursprünglich", "wörtlich"):
         assert word in text, "%r is missing from the rejection: %r" % (word, text)
+
+
+# --- k76: Windows hosts ----------------------------------------------------------------------
+
+GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
+
+
+def test_add_of_a_windows_host_records_os_and_bash_and_uses_a_windows_remote(env):
+    env.commands["win1"] = ["claude"]
+    env.projects["win1"] = []
+    env.detected["win1"] = SimpleNamespace(os="windows", bash=GIT_BASH)
+    out = env.call("claude_hosts", action="add", host="win1", confirm=True)
+    assert out["status"] == "ok", out
+    saved = registry.load(env.path).hosts["win1"]
+    assert (saved.os, saved.bash) == ("windows", GIT_BASH)
+    assert "os: windows" in env.path.read_text(encoding="utf-8")
+    assert (out["host"]["os"], out["host"]["bash"]) == ("windows", GIT_BASH)
+    assert env.detects == ["win1"]
+    for name in ("discovery.discover_commands", "permissions.install", "discovery.probe_messenger",
+                 "discovery.scan_projects"):
+        [(args, _kw)] = env.calls(name)
+        assert (args[0].host, args[0].os, args[0].bash) == ("win1", "windows", GIT_BASH), name
+
+
+def test_add_of_a_posix_host_stays_as_it_was(env):
+    env.commands["box3"] = ["claude"]
+    out = env.call("claude_hosts", action="add", host="box3", confirm=True)
+    assert out["status"] == "ok", out
+    assert env.detects == ["box3"]
+    saved = registry.load(env.path).hosts["box3"]
+    assert (saved.os, saved.bash) == ("posix", None)
+    assert "os:" not in env.path.read_text(encoding="utf-8").split("box3:")[1]
+    for name in ("discovery.discover_commands", "permissions.install", "discovery.scan_projects"):
+        [(args, _kw)] = env.calls(name)
+        assert args[0] == Remote(host="box3"), name
+
+
+def test_add_without_git_for_windows_is_an_error_and_saves_nothing(env):
+    env.commands["win1"] = ["claude"]
+    env.detected["win1"] = discovery.GitForWindowsMissing(
+        "win1 is a Windows host without Git for Windows; Claude Code needs it")
+    out = env.call("claude_hosts", action="add", host="win1", confirm=True)
+    assert out["status"] == "error"
+    assert "Git for Windows" in out["error"]
+    assert file_unchanged(env)
+    assert env.calls("discovery.discover_commands") == [] and env.calls("permissions.install") == []
+
+
+def test_add_without_confirm_does_not_probe(env):
+    out = env.call("claude_hosts", action="add", host="win1")
+    assert out["status"] == "confirm_needed"
+    assert env.detects == [] and env.log == []
+
+
+class _Hermes(FakeHermes):
+    def __init__(self, path):
+        super().__init__()
+        self.registry_path = path
+
+    def ssh_command(self):
+        return ("ssh", "-F", "/dev/null")
+
+
+def _with_windows_host(env):
+    registry.save_host(env.path, registry.Host(alias="win1", search_roots=["~/dev"], commands=["claude"],
+                                               os="windows", bash=GIT_BASH))
+
+
+def test_remote_factory_gives_the_hosts_os_and_bash(env):
+    _with_windows_host(env)
+    make = env.tools.remote_factory(_Hermes(env.path))
+    assert make("win1") == Remote(host="win1", ssh=("ssh", "-F", "/dev/null"), os="windows", bash=GIT_BASH)
+    assert make("box1") == Remote(host="box1", ssh=("ssh", "-F", "/dev/null"))
+    assert make("box1").os == "posix"
+    assert make("not-saved-yet") == Remote(host="not-saved-yet", ssh=("ssh", "-F", "/dev/null"))
+
+
+def test_remote_factory_reads_the_file_on_every_call(env):
+    make = env.tools.remote_factory(_Hermes(env.path))
+    assert make("win1").os == "posix"
+    _with_windows_host(env)
+    assert make("win1").os == "windows"
+
+
+def test_later_calls_for_a_windows_host_get_a_windows_remote(env):
+    _with_windows_host(env)
+    env.projects["win1"] = []
+    env.deps = env.tools.Deps(hermes=env.hermes, registry_path=env.path,
+                              remote=env.tools.remote_factory(_Hermes(env.path)))
+    out = env.call("claude_hosts", action="scan", host="win1")
+    assert out["status"] == "ok", out
+    [(args, _kw)] = env.calls("discovery.scan_projects")
+    assert (args[0].host, args[0].os, args[0].bash) == ("win1", "windows", GIT_BASH)

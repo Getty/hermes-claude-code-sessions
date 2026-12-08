@@ -9,9 +9,27 @@ The command is always built the same way:
 The login profile may print to stdout before the command runs. So every call first prints a
 marker line (random per call, a shell word of its own, after a newline that ends a banner
 without one); everything up to and including the first line that is exactly the marker is dropped.
+
+A Windows host (`Remote.os == "windows"`, docs/architecture.md 7.2) gets the same script, run by
+its Git-Bash, but never on a command line: sshd hands the command to its DefaultShell (cmd.exe,
+PowerShell or Git-Bash, each quoting differently), and Git-Bash splits its own Windows command line
+by MSYS rules, not by those of `list2cmdline`. So the command after `--` is always the constant
+`WINDOWS_COMMAND`, a PowerShell bootstrap, and everything else travels on stdin:
+
+1. the header line `<b64 exe> <b64 args> <b64 cwd or -> <marker>` (base64 of UTF-8; args is
+   one Windows command line); the bootstrap reads it byte by byte and starts exe with args in cwd
+   (`~` and `~/x` below the user's home), the remaining stdin and stdout/stderr inherited;
+2. for Git-Bash (exe = `Remote.bash`, args = `-lc BASH_READER`): the script, closed by a NUL;
+   bash reads it byte by byte too, then evals it;
+3. the caller's stdin.
+
+At the end the bootstrap prints `\n<marker> rc=<n>\n`: ssh's exit code is not the program's
+under a DefaultShell PowerShell, so rc comes from that line. No such line means the bootstrap
+did not finish: a RemoteError.
 """
 from __future__ import annotations
 
+import base64
 import re
 import secrets
 import shlex
@@ -24,14 +42,61 @@ from dataclasses import dataclass
 _HOST = re.compile(r"(?:[A-Za-z0-9_][A-Za-z0-9._-]*@)?[A-Za-z0-9_][A-Za-z0-9._-]*")
 
 
+# Read from stdin byte by byte by the Windows bootstrap below, then by BASH_READER. No cmdlets:
+# loading their module writes a CLIXML progress record to a redirected stderr. The console's output
+# code page goes to UTF-8 (65001) first: Windows programs such as reg.exe write to a pipe in that
+# code page, by default the OEM one (437, 850), which a path with "ü" does not survive. Without a
+# console the setter fails and the programs write as before.
+_BOOTSTRAP = r"""
+$ProgressPreference='SilentlyContinue'
+$ErrorActionPreference='Stop'
+trap{[Console]::Error.WriteLine('hccs: '+$_.Exception.Message);exit 127}
+try{[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)}catch{}
+$i=[Console]::OpenStandardInput()
+$m=[IO.MemoryStream]::new()
+while(($b=$i.ReadByte()) -ne -1 -and $b -ne 10){$m.WriteByte($b)}
+$f=[Text.Encoding]::ASCII.GetString($m.ToArray()).Trim().Split(' ')
+if($f.Count -ne 4){throw 'bad header'}
+function D($s){if($s -eq '-'){return $null};[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($s))}
+$k=$f[3]
+function T($r){[Console]::Out.Write("`n$k rc=$r`n");[Console]::Out.Flush();exit $r}
+$p=[Diagnostics.ProcessStartInfo]::new()
+$p.FileName=D $f[0]
+$p.Arguments=D $f[1]
+$c=D $f[2]
+if($c -eq $null -or $c -eq '~'){$c=$HOME}elseif($c.StartsWith('~/')){$c=[IO.Path]::Combine($HOME,$c.Substring(2))}
+if(-not [IO.Directory]::Exists($c)){[Console]::Error.WriteLine("hccs: no folder $c");T 1}
+$p.WorkingDirectory=$c
+$p.UseShellExecute=$false
+try{$x=[Diagnostics.Process]::Start($p)}catch{[Console]::Error.WriteLine('hccs: cannot start '+$p.FileName+': '+$_.Exception.Message);T 127}
+$x.WaitForExit()
+T $x.ExitCode
+"""
+
+# The command after `--` on a Windows host, the same for every call. Only [A-Za-z0-9 +/=-]: it reads
+# the same under cmd.exe, PowerShell and Git-Bash, and stays below Git-Bash's ~8190 `-c` limit.
+WINDOWS_COMMAND = ("powershell -NoProfile -NonInteractive -EncodedCommand "
+                   + base64.b64encode(_BOOTSTRAP.strip().encode("utf-16-le")).decode("ascii"))
+
+# Git-Bash's script on a Windows host: read the real script from stdin up to a NUL, run it. Only
+# this constant is on bash's command line (no backslash: MSYS and list2cmdline agree on it).
+BASH_READER = "IFS= read -r -d '' s && eval \"$s\""
+
+OSES = ("posix", "windows")
+
+
 @dataclass(frozen=True)
 class Remote:
     host: str
     ssh: tuple[str, ...] = ("ssh",)
+    os: str = "posix"            # "windows": every call through WINDOWS_COMMAND
+    bash: str | None = None      # Windows: the Git-Bash that runs the scripts
 
     def __post_init__(self):
         if not isinstance(self.host, str) or not _HOST.fullmatch(self.host):
             raise ValueError("invalid ssh host: %r" % (self.host,))
+        if self.os not in OSES:
+            raise ValueError("invalid os: %r" % (self.os,))
 
 
 @dataclass
@@ -151,6 +216,87 @@ class _MarkedStream:
         return getattr(self._stream, name)
 
 
+def _ssh(remote: Remote, command: str) -> list[str]:
+    return [*remote.ssh, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", remote.host, "--", command]
+
+
+class _TrailerStream:
+    """A text stream without the Windows bootstrap's end line `\\n<marker> rc=<n>\\n`.
+
+    Lines go out as they come. Only an empty line is held back, until the next line shows whether
+    it was the end line's leading newline. A last line without "\\n" from the program comes out
+    with the "\\n" of the end line.
+    """
+
+    def __init__(self, stream, marker: str):
+        self._stream = stream
+        self._trailer = _trailer(marker)
+        self._next = []    # a line read ahead
+        self._ended = False
+        self._rest = ""    # surplus of a read(size)
+
+    def _raw(self) -> str:
+        return self._next.pop() if self._next else self._stream.readline()
+
+    def _is_trailer(self, line: str) -> bool:
+        return self._trailer.fullmatch(line.rstrip("\r\n")) is not None
+
+    def readline(self) -> str:
+        if self._rest:
+            line, nl, rest = self._rest.partition("\n")
+            self._rest = rest
+            return line + nl if nl else line + self.readline()
+        if self._ended:
+            return ""
+        line = self._raw()
+        if line == "\n":
+            ahead = self._raw()
+            if self._is_trailer(ahead):
+                self._ended = True
+                return ""
+            if ahead:
+                self._next.append(ahead)
+        elif self._is_trailer(line):
+            self._ended = True
+            return ""
+        return line
+
+    def read(self, size: int = -1) -> str:
+        text = ""
+        while size < 0 or len(text) < size:
+            line = self.readline()
+            if not line:
+                break
+            text += line
+        if 0 <= size < len(text):
+            self._rest = text[size:] + self._rest
+            text = text[:size]
+        return text
+
+    def readlines(self, hint: int = -1) -> list[str]:
+        lines = []
+        total = 0
+        while hint <= 0 or total < hint:
+            line = self.readline()
+            if not line:
+                break
+            lines.append(line)
+            total += len(line)
+        return lines
+
+    def __iter__(self):
+        return self
+
+    def __next__(self) -> str:
+        line = self.readline()
+        if not line:
+            raise StopIteration
+        return line
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
 def _command_line(remote: Remote, argv: list[str], cwd: str | None, marker: str) -> list[str]:
     if not argv:
         raise ValueError("argv must not be empty")
@@ -158,14 +304,47 @@ def _command_line(remote: Remote, argv: list[str], cwd: str | None, marker: str)
     if cwd is not None:
         inner = _cd(cwd) + " && " + inner
     inner = "printf '\\n%s\\n' " + shlex.quote(marker) + " && " + inner
-    return [
-        *remote.ssh,
-        "-o", "BatchMode=yes",
-        "-o", "ConnectTimeout=10",
-        remote.host,
-        "--",
-        "bash -lc " + shlex.quote(inner),
-    ]
+    return _ssh(remote, "bash -lc " + shlex.quote(inner))
+
+
+def _b64(text: str | None) -> str:
+    return "-" if text is None else base64.b64encode(text.encode("utf-8", "replace")).decode("ascii")
+
+
+def _header(exe: str, args: list[str], cwd: str | None, marker: str) -> bytes:
+    """The first stdin line of a Windows call (see the module text)."""
+    return ("%s %s %s %s\n" % (_b64(exe), _b64(subprocess.list2cmdline(args)), _b64(cwd), marker)).encode("ascii")
+
+
+def _windows_stdin(remote: Remote, argv: list[str], cwd: str | None, marker: str) -> bytes:
+    """Header and script of a Windows call: Git-Bash runs the posix script (marker, exec argv);
+    the cwd is the bootstrap's."""
+    if not argv:
+        raise ValueError("argv must not be empty")
+    if not remote.bash:
+        raise ValueError("a Windows host needs the path of its Git-Bash: %s" % remote.host)
+    if any("\0" in a for a in argv) or (cwd is not None and "\0" in cwd):
+        raise ValueError("embedded null byte")  # as subprocess says it on a posix host
+    script = "printf '\\n%s\\n' " + shlex.quote(marker) + " && exec " + shlex.join(argv)
+    return _header(remote.bash, ["-lc", BASH_READER], cwd, marker) + script.encode("utf-8", "replace") + b"\0"
+
+
+def _trailer(marker: str) -> re.Pattern:
+    return re.compile(re.escape(marker) + r" rc=(-?[0-9]+)")
+
+
+def _windows_done(remote: Remote, proc, marker: str, *, login_output: bool) -> Completed:
+    """rc from the trailer line; without one the call did not finish (a RemoteError)."""
+    out, err = _decode(proc.stdout), _decode(proc.stderr)
+    end = out.rfind("\n" + marker + " rc=")
+    found = _trailer(marker).match(out, end + 1) if end >= 0 else None
+    if found is None:
+        reason = "auth" if proc.returncode == 255 and "Permission denied" in err else "unreachable"
+        detail = err.strip()
+        raise RemoteError(remote.host, reason, (detail + "; " if detail else "")
+                          + "no end line from the Windows bootstrap (ssh exit %d)" % proc.returncode)
+    out = out[:end]
+    return Completed(int(found.group(1)), strip_login_output(out, marker) if login_output else out, err)
 
 
 def _start_failed(remote: Remote, exc: OSError) -> RemoteError:
@@ -182,20 +361,48 @@ def _decode(data: bytes) -> str:
     return data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
 
 
-def run(remote: Remote, argv: list[str], *, cwd: str | None = None,
-        stdin: str | None = None, timeout: float = 30) -> Completed:
-    marker = _new_marker()
-    cmd = _command_line(remote, argv, cwd, marker)
+def _call(remote: Remote, cmd: list[str], data: bytes | None, timeout: float):
     # Binary mode: in text mode Popen on Windows writes every "\n" of the input as "\r\n".
     try:
-        proc = subprocess.run(
-            cmd, input=None if stdin is None else stdin.encode("utf-8", "replace"),
-            capture_output=True, timeout=timeout,
-            stdin=None if stdin is not None else subprocess.DEVNULL, creationflags=_no_window())
+        return subprocess.run(
+            cmd, input=data, capture_output=True, timeout=timeout,
+            stdin=None if data is not None else subprocess.DEVNULL, creationflags=_no_window())
     except subprocess.TimeoutExpired:  # run() has already killed the child
         raise RemoteError(remote.host, "timeout", "no answer within %ss" % timeout) from None
     except FileNotFoundError as exc:
         raise _start_failed(remote, exc) from None
+
+
+def run_raw(remote: Remote, command: str, *, timeout: float = 30) -> Completed:
+    """`command` as the host's DefaultShell takes it, nothing added and nothing dropped (the OS
+    probe of discovery.detect_os). ssh's exit 255 is a RemoteError, as in `run`."""
+    proc = _call(remote, _ssh(remote, command), None, timeout)
+    out, err = _decode(proc.stdout), _decode(proc.stderr)
+    if proc.returncode == 255:
+        reason = "auth" if "Permission denied" in err else "unreachable"
+        raise RemoteError(remote.host, reason, err.strip())
+    return Completed(proc.returncode, out, err)
+
+
+def run_native(remote: Remote, argv: list[str], *, timeout: float = 30) -> Completed:
+    """A Windows program started by the bootstrap itself, without Git-Bash (`reg query` before
+    the Git-Bash path is known). `out` keeps any login output: there is no start marker."""
+    if not argv:
+        raise ValueError("argv must not be empty")
+    marker = _new_marker()
+    proc = _call(remote, _ssh(remote, WINDOWS_COMMAND), _header(argv[0], argv[1:], None, marker), timeout)
+    return _windows_done(remote, proc, marker, login_output=False)
+
+
+def run(remote: Remote, argv: list[str], *, cwd: str | None = None,
+        stdin: str | None = None, timeout: float = 30) -> Completed:
+    marker = _new_marker()
+    data = None if stdin is None else stdin.encode("utf-8", "replace")
+    if remote.os == "windows":
+        head = _windows_stdin(remote, argv, cwd, marker)
+        proc = _call(remote, _ssh(remote, WINDOWS_COMMAND), head + (data or b""), timeout)
+        return _windows_done(remote, proc, marker, login_output=True)
+    proc = _call(remote, _command_line(remote, argv, cwd, marker), data, timeout)
     out, err = _decode(proc.stdout), _decode(proc.stderr)
     if proc.returncode == 255:
         reason = "auth" if "Permission denied" in err else "unreachable"
@@ -210,7 +417,11 @@ def spawn(remote: Remote, argv: list[str], *, cwd: str | None = None) -> subproc
     supported: it reads the raw pipe and would return the login output and the marker.
     """
     marker = _new_marker()
-    cmd = _command_line(remote, argv, cwd, marker)
+    if remote.os == "windows":
+        head = _windows_stdin(remote, argv, cwd, marker)
+        cmd = _ssh(remote, WINDOWS_COMMAND)
+    else:
+        cmd = _command_line(remote, argv, cwd, marker)
     try:
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True,
@@ -218,4 +429,11 @@ def spawn(remote: Remote, argv: list[str], *, cwd: str | None = None) -> subproc
     except FileNotFoundError as exc:
         raise _start_failed(remote, exc) from None
     proc.stdout = _MarkedStream(proc.stdout, marker)
+    if remote.os == "windows":
+        proc.stdout = _TrailerStream(proc.stdout, marker)
+        try:  # bytes: the text layer of a Windows Popen would write "\r\n"
+            proc.stdin.buffer.write(head)
+            proc.stdin.flush()
+        except OSError:  # ssh already ended: no trailer comes, stderr says why
+            pass
     return proc

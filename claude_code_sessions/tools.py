@@ -78,7 +78,8 @@ _SHORT_ID = re.compile(r"[0-9a-f]{8}")
 _NOT_NAME_CHAR = re.compile(r"[^A-Za-z0-9._-]+")
 
 # Expected failures of the modules below: reported as `error` with their text.
-_ERRORS = (RemoteError, RegistryError, SessionError, HookError, TranscriptError, ValueError)
+_ERRORS = (RemoteError, RegistryError, SessionError, HookError, TranscriptError, ValueError,
+           discovery.GitForWindowsMissing)
 
 
 @dataclass(frozen=True)
@@ -86,6 +87,20 @@ class Deps:
     hermes: Any                         # HermesHost: state, current_session_key(), config(), spawn()
     registry_path: Path                 # HermesHost.registry_path
     remote: Callable[[str], Remote]     # host alias -> Remote
+
+
+def remote_factory(hermes) -> Callable[[str], Remote]:
+    """`Deps.remote` of the plugin: the Remote of a host alias, with the os and Git-Bash its registry
+    record names (read anew on every call); a host not in the file is posix. The ssh setting is read
+    per Remote too: Hermes saves a changed setting without reloading the plugin."""
+
+    def make(alias: str) -> Remote:
+        host = registry.load(hermes.registry_path).hosts.get(alias)
+        if host is None:
+            return Remote(host=alias, ssh=hermes.ssh_command())
+        return Remote(host=alias, ssh=hermes.ssh_command(), os=host.os, bash=host.bash)
+
+    return make
 
 
 class _Done(Exception):
@@ -279,6 +294,8 @@ def _hosts_add(args: dict, deps: Deps) -> dict:
                                % (alias, permissions.HOOK_DIR)}
     reg = registry.load(deps.registry_path)  # a broken file stops here, before any ssh
     remote = deps.remote(alias)
+    found = discovery.detect_os(remote)  # Windows: every later call goes through its Git-Bash
+    remote = dataclasses.replace(remote, os=found.os, bash=found.bash)
     commands = discovery.discover_commands(remote)
     if "claude" not in commands:
         return {"status": "error", "host": alias, "commands": commands,
@@ -288,7 +305,8 @@ def _hosts_add(args: dict, deps: Deps) -> dict:
                 search_roots=list(old.search_roots) if old else list(DEFAULT_SEARCH_ROOTS),
                 commands=commands,
                 default_command=old.default_command if old and old.default_command in commands else "claude",
-                messenger_command=old.messenger_command if old and old.messenger_command in commands else "claude")
+                messenger_command=old.messenger_command if old and old.messenger_command in commands else "claude",
+                os=found.os, bash=found.bash)
     permissions.install(remote)
     messenger_ok = discovery.probe_messenger(remote, host.messenger_command)
     registry.save_host(deps.registry_path, host)

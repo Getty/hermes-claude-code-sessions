@@ -2,7 +2,7 @@
 
 Ergebnis von Karte k1. Stand: 8. Dezember 2026. Die Claude-Code-Fakten sind gegen Claude Code
 2.1.339 unter Linux ausprobiert (Spikes, siehe §10); die Hermes-Schnittstellen sind **noch nicht**
-gegen eine Hermes-Revision geprüft (§9). Nichts davon ist unter Windows geprüft.
+gegen eine Hermes-Revision geprüft (§9). Nichts davon ist unter Windows geprüft, außer was §7.2 nennt.
 
 Markierung: **[Entscheidung]** hat der Maintainer getroffen, **[Vorschlag]** ist eine Festlegung
 des Entwurfs, die er beim Lesen korrigieren kann, **[Bauende]** bleibt dem Bauenden überlassen.
@@ -401,6 +401,59 @@ Beim Bau zu klären: wie `--permission-mode` des Plugins mit der Freigabe-Einste
 Kit-Starters zusammenspielt (der Starter reicht `"$@"` weiter); ob Sitzungen eines Starters
 dieselben Sitzungs-Sockets nutzen wie `claude` (laut Skill `claude-cross-session` ja; im Spike
 nicht geprüft). Schlüssel liest, zeigt oder überträgt das Plugin dabei nie.
+
+### 7.2 Windows als Zielrechner [Vorschlag, k76–k79]
+
+Ein Zielrechner darf Windows sein (Claude Code nativ unter Windows, OpenSSH-Server von Windows),
+auch derselbe Rechner, auf dem Hermes läuft (`localhost`). Vorerhebung auf einer Windows-VM mit
+Claude Code 2.1.339 (Teil C des Auftrags vom 2026-12-08):
+
+- sshd übergibt den Befehl an die `DefaultShell` (Registry `HKLM\SOFTWARE\OpenSSH`): cmd.exe
+  bekommt ihn roh (`%VAR%` wird expandiert, kein Escaping), PowerShell scheitert an `&`, Git-Bash
+  kürzt `-c`-Texte still bei ~8 190 Zeichen. Der heutige Befehl (`bash -lc` + `shlex`) trägt nur
+  unter Git-Bash, und dort nicht für lange Aufträge.
+- Claude Code unter Windows setzt Git for Windows voraus und startet Hook-Befehle in dessen Bash;
+  der `sh`-Hook des Plugins lief dort unverändert, mit echter Abfrage und `deny`.
+- Pfade: `claude agents --json` meldet `cwd` als `C:\Users\…`, `~/.claude.json` schlüsselt
+  `C:/Users/…`, Git-Bash zeigt `/c/Users/…`.
+
+Entscheidung (meine, vorläufig; Bericht „Offene Fragen"):
+
+1. **Erkennen beim Aufnehmen.** `claude_hosts add` stellt mit einer Probe, die unter sh, cmd und
+   PowerShell harmlos ist, fest, ob der Rechner Windows ist, und vermerkt das am Rechner
+   (`os: windows`; ohne Vermerk gilt POSIX wie bisher). Unter Windows sucht es Git for Windows
+   (`HKLM`, dann `HKCU` `SOFTWARE\GitForWindows` `InstallPath` → `<…>\bin\bash.exe`, nicht
+   `usr\bin\bash.exe` und nicht ein nacktes `bash`, das auf WSL zeigen kann) und vermerkt den
+   Pfad. Nur `REG_SZ` zählt (so schreibt es der Installer; `REG_EXPAND_SZ` bräuchte die Umgebung
+   des Rechners, `reg.exe` zeigt es unaufgelöst). Der Bootstrap stellt die Ausgabe-Codepage auf
+   UTF-8, damit ein Pfad mit Umlauten heil ankommt (`reg.exe` schreibt sonst in der OEM-Codepage).
+   Fehlt Git for Windows: klare Meldung (Claude Code braucht es ohnehin).
+2. **Ein fester Befehl für jede `DefaultShell`.** Jeder Aufruf auf einem Windows-Rechner ist
+   derselbe konstante Befehl `powershell -NoProfile -NonInteractive -EncodedCommand <Bootstrap>`
+   (nur Buchstaben, Ziffern, Leerzeichen und `+/=-`, also unter cmd, PowerShell und Git-Bash
+   gleich). Programm, Argumente (nach Windows-Regeln) und Arbeitsordner in base64 und eine Marke
+   kommen als erste stdin-Zeile; der Bootstrap startet das Programm über `ProcessStartInfo` mit
+   geerbten Handles, der restliche stdin gehört dem Programm, der Rückgabecode kommt in einer Schlusszeile
+   `<Marke> rc=<n>` (eine `DefaultShell` PowerShell drückt ihn sonst auf 0/1).
+3. **Die Skripte des Plugins bleiben POSIX.** Das Programm ist das vermerkte Git-Bash mit `-lc`
+   und einem festen Leseskript; das eigentliche Skript samt Argumenten folgt auf stdin bis zu einem
+   NUL, danach der stdin des Aufrufers. Grund: Git-Bash zerlegt seine Befehlszeile nach eigenen
+   Regeln, nicht nach den Windows-Regeln (live: von 19 Argumenten kamen 8 an, ab `q\"q`). Die
+   bestehenden `sh`-Skripte (Befehle finden, Hook ablegen, Sitzungen, Vertrauen, Spool, stop/rm)
+   laufen dort unverändert; kein zweiter Satz Skripte in PowerShell. Die Grenze von Git-Bash `-c`
+   (~8 190 Zeichen) gilt nicht mehr; ein langer Auftrag ist nur noch durch die Windows-Befehlszeile
+   des gestarteten Programms begrenzt (32 767 Zeichen). Nur `reg query` beim Erkennen läuft direkt
+   über den Bootstrap, ohne Git-Bash.
+4. **Pfade.** Ein Eintrag auf einem Windows-Rechner wird als `C:/…` gespeichert (Laufwerk groß,
+   Schrägstriche vorwärts; die Form der Schlüssel in `~/.claude.json`); `C:\…` und `/c/…` werden
+   beim Aufnehmen und Vergleichen in diese Form gebracht. Sitzungen werden ihrem Eintrag über diese
+   Form zugeordnet; Suchwurzeln dürfen `C:/…` und `~/…` sein (heute liefert `C:/…` still nichts).
+5. **Einrichtung macht der Nutzer.** OpenSSH-Server einschalten, `DefaultShell` und Schlüssel sind
+   Admin-Schritte am Rechner; Skill und README führen dadurch, Hermes führt keine Admin-Befehle aus
+   und prüft danach mit `add`, auch für `localhost`.
+
+Nicht vorgesehen: WSL als Ziel (dort ist es ein Linux-Rechner), pwsh 7 als `DefaultShell` ungeprüft,
+Windows ohne Git for Windows.
 
 ## 8 Ausblick: Rechner einrichten (eigener Entwurf, eigene Karte)
 

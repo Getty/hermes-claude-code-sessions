@@ -20,7 +20,8 @@ PERMISSION_MODES = ("auto", "manual", "default", "acceptEdits", "dontAsk", "plan
 
 _ALIAS = re.compile(r"^[A-Za-z0-9._-]+$")
 _TOP_KEYS = ("hosts", "entries", "settings")
-_HOST_KEYS = ("search_roots", "commands", "default_command", "messenger_command")
+_HOST_KEYS = ("search_roots", "commands", "default_command", "messenger_command", "os", "bash")
+OSES = ("posix", "windows")
 _ENTRY_KEYS = ("host", "path", "description", "command", "permission_mode", "model")
 _SETTING_KEYS = ("reply_wait_s", "messenger_timeout_s")
 _MODEL = re.compile(r"^[A-Za-z0-9._:\[\]/-]+$")
@@ -37,6 +38,8 @@ class Host:
     commands: list[str]
     default_command: str = "claude"
     messenger_command: str = "claude"
+    os: str = "posix"           # "windows": every call goes through the Windows bootstrap (remote.py)
+    bash: str | None = None     # Windows only: the Git-Bash path found at add
 
 
 @dataclass
@@ -163,6 +166,12 @@ def _check_host(h: Host, where: str = "") -> None:
         value = getattr(h, key)
         if value not in h.commands:
             raise RegistryError(f"{what}: {key} {value!r} is not in commands {h.commands}{where}")
+    if h.os not in OSES:
+        raise RegistryError(f"{what}: os {h.os!r} must be one of {list(OSES)}{where}")
+    if h.os == "windows" and not (isinstance(h.bash, str) and h.bash):
+        raise RegistryError(f"{what}: os windows needs bash, the path of Git-Bash{where}")
+    if h.os != "windows" and h.bash is not None:
+        raise RegistryError(f"{what}: bash is only for os windows{where}")
 
 
 def _check_entry(e: Entry, hosts: dict[str, Host], where: str = "") -> None:
@@ -200,12 +209,17 @@ def _build(doc: CommentedMap) -> Registry:
             raise RegistryError(f"host {alias}: must be a mapping{where}")
         what = f"host {alias}"
         _unknown_keys(node, _HOST_KEYS, what)
+        os_ = _str(node, "os", what, default="posix")
+        if os_ not in OSES:
+            raise RegistryError(f"{what}: os {os_!r} must be one of {list(OSES)}{_where(node, 'os')}")
         host = Host(
             alias=str(alias),
             search_roots=_str_list(node, "search_roots", what),
             commands=_str_list(node, "commands", what),
             default_command=_str(node, "default_command", what, default="claude"),
             messenger_command=_str(node, "messenger_command", what, default="claude"),
+            os=os_,
+            bash=_str(node, "bash", what),
         )
         _check_host(host, where)
         hosts[host.alias] = host
@@ -324,6 +338,9 @@ def save_host(path: Path, host: Host) -> None:
         node["commands"] = _flow(list(host.commands))
         node["default_command"] = host.default_command
         node["messenger_command"] = host.messenger_command
+        # Written only for Windows: a posix host's lines stay as they were.
+        _set(node, "os", host.os if host.os != "posix" else None)
+        _set(node, "bash", host.bash)
 
     _edit(path, change)
 

@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""A stand-in for ssh to a Windows host in tests. Not exercised on Windows.
+
+It takes ssh's words like tests/fake_ssh (options, host, optional `--`, command) and plays the
+Windows side by what the command is:
+
+* the constant bootstrap `powershell -NoProfile -NonInteractive -EncodedCommand <base64>`: read
+  the header line from stdin one byte at a time (so the rest of stdin stays in the pipe for the
+  program), decode it (tests/winboot.py), print a login banner, run the program with the
+  arguments split by the Windows rules and the working directory (None or "~" = $HOME, "~/x" =
+  $HOME/x), pass the remaining stdin and the program's stdout/stderr through, then print the
+  trailer "\\n<marker> rc=<n>\\n" and exit like the bootstrap does. The bootstrap prints no
+  start marker of its own: the program (bash -lc script) does, as on a posix host. A `reg`
+  program answers `reg query <HKLM|HKCU>\\SOFTWARE\\GitForWindows /v InstallPath` from
+  FAKE_GIT_HKLM / FAKE_GIT_HKCU (value unset: key not found, rc 1), in reg.exe's output format
+  (value type REG_SZ, or the one in FAKE_GIT_HKLM_TYPE / FAKE_GIT_HKCU_TYPE).
+* any other command (the OS probe): answered by the DefaultShell in FAKE_WIN_SHELL:
+  "linux" (default; really run with `sh -c`), "gitbash" (prints the MINGW uname),
+  "cmd" and "powershell" (the command is not a program there: their "not recognized" error, rc 1).
+
+Switches (environment):
+  FAKE_SSH_LOG      file; ssh's argument list, one JSON line per call
+  FAKE_SSH_HEADERS  file; the header line of each bootstrap call, one per call
+  FAKE_SSH_MODE     run (default) | auth | refused | hang (as tests/fake_ssh)
+                    | cut      the program runs, then no trailer, stderr broken pipe, exit 255
+                    | notrailer  the program runs, no trailer, exit 0
+                    | bootfail   the bootstrap itself fails: stderr "hccs: boom", exit 127, no trailer
+  FAKE_SSH_COLLAPSE if "1": ssh exits 0 or 1 only (a DefaultShell PowerShell collapses the code)
+"""
+import json
+import ntpath
+import os
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import winboot  # noqa: E402
+
+WITH_VALUE = set("bcDEeFIiJLlmOopQRSWw")
+BOOTSTRAP = "powershell -NoProfile -NonInteractive -EncodedCommand "
+
+args = sys.argv[1:]
+log = os.environ.get("FAKE_SSH_LOG")
+if log:
+    with open(log, "a") as fh:
+        fh.write(json.dumps(args) + "\n")
+
+i = 0
+while i < len(args) and args[i].startswith("-") and args[i] != "--":
+    i += 2 if args[i][1:2] in WITH_VALUE and len(args[i]) == 2 else 1
+host = args[i] if i < len(args) else None
+rest = args[i + 1:]
+if rest[:1] == ["--"]:
+    rest = rest[1:]
+if host is None or not rest:
+    sys.stderr.write("fake_ssh_windows: usage: fake_ssh_windows [options] host [--] command\n")
+    sys.exit(2)
+command = " ".join(rest)
+
+mode = os.environ.get("FAKE_SSH_MODE", "run")
+if mode == "auth":
+    sys.stderr.write("%s: Permission denied (publickey).\n" % host)
+    sys.exit(255)
+if mode == "refused":
+    sys.stderr.write("ssh: connect to host %s port 22: Connection refused\n" % host)
+    sys.exit(255)
+if mode == "hang":
+    time.sleep(60)
+    sys.exit(255)
+
+
+def out(data):
+    os.write(1, data if isinstance(data, bytes) else data.encode("utf-8"))
+
+
+def finish(rc):
+    if os.environ.get("FAKE_SSH_COLLAPSE") == "1":
+        rc = 0 if rc == 0 else 1
+    sys.exit(rc)
+
+
+def reg_query(argv):
+    low = [a.lower() for a in argv]
+    if "query" not in low or "installpath" not in low:
+        return None
+    for key in argv:
+        k = key.replace("/", "\\").upper()
+        for short, long_, var in (("HKLM", "HKEY_LOCAL_MACHINE", "FAKE_GIT_HKLM"),
+                                  ("HKCU", "HKEY_CURRENT_USER", "FAKE_GIT_HKCU")):
+            if k in (short + "\\SOFTWARE\\GITFORWINDOWS", long_ + "\\SOFTWARE\\GITFORWINDOWS"):
+                value = os.environ.get(var)
+                if value is None:
+                    return 1, b"", b"ERROR: The system was unable to find the specified registry key or value.\r\n"
+                text = "\r\n%s\\SOFTWARE\\GitForWindows\r\n    InstallPath    %s    %s\r\n\r\n" % (
+                    long_, os.environ.get(var + "_TYPE", "REG_SZ"), value)
+                return 0, text.encode("utf-8"), b""
+    return None
+
+
+def bootstrap():
+    if not command.startswith(BOOTSTRAP) or " " in command[len(BOOTSTRAP):]:
+        sys.stderr.write("fake_ssh_windows: not the bootstrap command shape: %r\n" % command[:80])
+        sys.exit(99)
+    if os.environ.get("FAKE_WIN_SHELL", "linux") == "linux":
+        sys.stderr.write("bash: line 1: powershell: command not found\n")
+        sys.exit(127)
+    buf = b""
+    while True:
+        b = os.read(0, 1)
+        if not b or b == b"\n":
+            break
+        buf += b
+    hdrs = os.environ.get("FAKE_SSH_HEADERS")
+    if hdrs:
+        with open(hdrs, "ab") as fh:
+            fh.write(buf + b"\n")
+    if mode == "bootfail":
+        sys.stderr.write("hccs: boom\n")
+        sys.exit(127)
+    try:
+        exe, argstr, cwd, marker = winboot.decode_header(buf)
+    except Exception as exc:  # a malformed header is the bootstrap's own failure
+        sys.stderr.write("hccs: bad header: %s\n" % exc)
+        sys.exit(127)
+    out("Last login: banner of the box\r\n")
+    argv = winboot.split_command_line(argstr)
+    if ntpath.basename(exe).lower() in ("reg", "reg.exe"):
+        answer = reg_query(argv)
+        if answer is not None:
+            rc, so, se = answer
+            out(so)
+            os.write(2, se)
+            out("\n%s rc=%d\n" % (marker, rc))
+            finish(rc)
+    home = os.environ.get("HOME", "/")
+    if cwd is None or cwd == "~":
+        cwd = home
+    elif cwd.startswith("~/"):
+        cwd = os.path.join(home, cwd[2:])
+    try:
+        rc = subprocess.run([exe, *argv], cwd=cwd).returncode
+    except OSError as exc:
+        sys.stderr.write("hccs: cannot start %s: %s\n" % (exe, exc))
+        rc = 127
+    if mode == "cut":
+        sys.stderr.write("client_loop: send disconnect: Broken pipe\n")
+        sys.exit(255)
+    if mode == "notrailer":
+        sys.exit(0)
+    out("\n%s rc=%d\n" % (marker, rc))
+    finish(rc)
+
+
+def probe():
+    shell = os.environ.get("FAKE_WIN_SHELL", "linux")
+    if shell == "linux":
+        os.execvp("sh", ["sh", "-c", command])
+    word = command.split(" ")[0]
+    if shell == "gitbash":
+        out("MINGW64_NT-10.0-20348\n")
+        finish(0)
+    if shell == "cmd":
+        sys.stderr.write("'%s' is not recognized as an internal or external command,\r\n"
+                         "operable program or batch file.\r\n" % word)
+    else:
+        sys.stderr.write("%s : The term '%s' is not recognized as the name of a cmdlet, function, "
+                         "script file, or operable program.\r\n" % (word, word))
+    finish(1)
+
+
+if command.startswith("powershell "):
+    bootstrap()
+else:
+    probe()

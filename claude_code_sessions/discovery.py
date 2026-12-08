@@ -6,11 +6,13 @@ constant `bash -c '<script>' _ arg...`: values reach it as arguments, never as i
 """
 from __future__ import annotations
 
+import dataclasses
+import ntpath
 import re
 from dataclasses import dataclass
 
 from .registry import Host
-from .remote import Remote, RemoteError, run
+from .remote import Remote, RemoteError, run, run_native, run_raw
 
 COMMAND_RE = re.compile(r"^claude_with_[a-z0-9_]+$")
 
@@ -39,6 +41,54 @@ while IFS= read -r -d '' f; do
 done
 exit 0
 """
+
+
+# The OS probe, sent as the plain ssh command: a posix shell and Git-Bash run it (Git-Bash says
+# MINGW64_NT-...); cmd.exe and PowerShell find no such program and fail. No character any of them
+# reads specially.
+PROBE_COMMAND = "uname -s"
+_WINDOWS_UNAME = re.compile(r"^(MINGW|MSYS|CYGWIN)", re.MULTILINE)
+_GIT_KEYS = (r"HKLM\SOFTWARE\GitForWindows", r"HKCU\SOFTWARE\GitForWindows")
+# REG_SZ only, as the Git for Windows installer writes it: reg.exe shows a REG_EXPAND_SZ unexpanded
+# (%ProgramFiles%\Git), and expanding it would need the host's environment; such a value counts
+# as none. [ \t], not \s: an empty value must not reach into the next line.
+_INSTALL_PATH = re.compile(r"^[ \t]*InstallPath[ \t]+REG_SZ[ \t]+(\S.*?)[ \t]*\r?$", re.MULTILINE)
+
+
+class GitForWindowsMissing(Exception):
+    """A Windows host without Git for Windows (Claude Code needs it there)."""
+
+
+@dataclass(frozen=True)
+class HostOs:
+    os: str                 # "posix" or "windows"
+    bash: str | None = None  # Windows: <InstallPath>\bin\bash.exe of Git for Windows
+
+
+def detect_os(remote: Remote) -> HostOs:
+    """posix or Windows, and on Windows the Git-Bash to run every script with (docs/architecture.md
+    7.2 point 1). Git for Windows: InstallPath under HKLM, then HKCU; not usr\\bin\\bash.exe and
+    not a bare `bash`, which may be WSL's."""
+    probe = run_raw(remote, PROBE_COMMAND)
+    if probe.rc == 0 and not _WINDOWS_UNAME.search(probe.out):
+        return HostOs("posix")
+    windows = dataclasses.replace(remote, os="windows", bash=None)
+    for key in _GIT_KEYS:
+        bash = git_bash_at(windows, key)
+        if bash:
+            return HostOs("windows", bash)
+    raise GitForWindowsMissing(
+        "%s ist ein Windows-Rechner ohne Git for Windows (kein InstallPath vom Typ REG_SZ unter "
+        "HKLM oder HKCU SOFTWARE\\GitForWindows); Claude Code braucht es dort, die Installation "
+        "ist nicht Teil dieses Werkzeugs." % remote.host)
+
+
+def git_bash_at(windows: Remote, key: str) -> str | None:
+    """`<InstallPath>\\bin\\bash.exe` from the registry key `key` of a Windows host, None when the
+    key, the value or its text is missing."""
+    done = run_native(windows, ["reg", "query", key, "/v", "InstallPath"])
+    found = _INSTALL_PATH.search(done.out) if done.rc == 0 else None
+    return ntpath.join(found.group(1), "bin", "bash.exe") if found else None
 
 
 @dataclass
