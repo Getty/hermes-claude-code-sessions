@@ -1,0 +1,40 @@
+---
+class: standard
+completed: 2026-12-08T08:17:03Z
+created: 2026-12-08T05:17:11Z
+depends_on:
+- 4
+- 12
+id: 13
+priority: high
+started: 2026-12-08T08:17:03Z
+status: done
+title: 'Hintergrund und Rückmeldungen: HermesHost und Watcher'
+updated: 2026-12-08T08:17:03Z
+---
+
+Aufgabe 12 des Hub-Auftrags, nach dem Gate (k4). hermes_host.py, watcher.py, Unit- und Contract-Tests. Prüfung: make test.
+
+Gate entschieden (Hub, Nachtrag 2 des Auftrags, 2026-12-08): eigener Thread mit asyncio-Schleife, einer pro Prozess, Start bei erstem Bedarf, Ende über ctx.on_unload; Wecken nur lebender/angesehener Desktop-Unterhaltungen, sonst offene Ereignisse; Watcher fragt Zustand der Zielsitzung per claude agents --json ab; Telegram nur im selben Prozess, sonst Folgekarte. Entwurf §6.3/§6.5 angepasst.
+
+Schritt 1: rote Tests (hccs-test-writer) nach Festlegungen R1–R6 des Hauptagenten.
+
+2026-12-08 06:57 Schritt 1 (hccs-test-writer): rote Tests geschrieben: tests/unit/test_watcher.py (26), tests/unit/test_hermes_host_unit.py (19; Name wegen Basename-Kollision mit dem Contract-Test), tests/contract/test_hermes_host.py + hermes_host_probe.py (10). Alle rot mit ModuleNotFoundError (hermes_host/watcher fehlen). Prüfe noch, dass sie mit einer Wegwerf-Skizze außerhalb des Repos grün werden können.
+
+2026-12-08 07:05 Schritt 1 fertig (hccs-test-writer): 55 neue Tests rot, nur wegen fehlender Module (make test: 55 failed, 285 passed). Contract am Pin v0.23.6 a6d60eda: Plugin lädt, hermes_host fehlt. Gegen eine Wegwerf-Skizze außerhalb des Repos: 55 grün, 20 Mutationen gefangen. Festgelegte Namen und Signaturen (track/ensure/adopt/Watcher/inbox/drain, HermesHost) im Testbericht task-12-test-report.md. Nächster Schritt: Worker baut hermes_host.py und watcher.py.
+
+2026-12-08 07:11 Nachtrag R7–R9 (hccs-test-writer): 4 neue rote Tests in tests/unit/test_watcher.py (R7 Ende-Fenster über einen Haken im Fake-spawn, R8 Abfrage einer nach der letzten Liste verfolgten Sitzung, R9 zweimal: done hält den Watcher nicht am Leben, Eintrag bleibt und wird nicht erneut gemeldet); zwei bestehende Tests an R9 angepasst. make test: 59 failed (alle neu, nur fehlende Module), 315 passed. Bericht: Abschnitt 'Nachtrag R7–R9' in task-12-test-report.md.
+
+Schritt 2: Code (hccs-worker): hermes_host.py, watcher.py; 59 rote Tests.
+
+2026-12-08 07:25 Schritt 2 (hccs-worker): claude_code_sessions/hermes_host.py (HermesHost, ein Schleifen-Thread pro Prozess, Entladen bricht Tasks ab, letzter Host stoppt den Thread) und claude_code_sessions/watcher.py (track/ensure/adopt/Watcher/inbox/drain, R1-R11) gebaut; Belege am Pin v0.23.6 a6d60eda in docs/hermes-interfaces.md ergänzt (on_unload-Ablauf, state, llm.complete .text, register_auxiliary_task). Eigene Entscheidung: fertig = state done/failed, ohne state status idle (claude agents --json 2.1.339 lesend geprüft: working ohne status, interaktiv ohne state).
+
+2026-12-08 07:25 Fertig, Schritt 2: hermes_host.py + watcher.py, docs/hermes-interfaces.md ergänzt. Geprüft: k13-Unit 49 passed (6x wiederholt, auch -X dev ohne Thread-/Unraisable-Warnungen); Contract tests/contract/test_hermes_host.py am Pin v0.23.6 a6d60eda: 10 passed (echtes manager.unload beendet den Thread). make test: 374 passed, rot nur k14 (68 errors + 8 failed in test_tools.py/test_tools_contract.py: tools-Modul, watcher.discard, current_session_key fehlen). Bedenken: Prozessende wartet auf laufende to_thread-Aufrufe (ssh 30 s, Modell 60 s); nur mit Fakes bzw. ohne Gateway geprüft; nicht unter Windows. Bericht: .superpowers/sdd/2026-12-08-hccs-umsetzung/task-12-report.md.
+
+2026-12-08 07:59 Fix-Runde 1, Tests: 26 neue/erweiterte Tests zu W1, W2, G1, G2, G6-G9, G13 in den k13-Testdateien, agents.json um die 2.1.339-Formen ergaenzt (dazu zwei id-Listen in test_sessions.py). Pruefbefehl: 15 failed, 77 passed; die 15 roten sind W1 (Unit+Contract), W2, G1, G6, G7, G8, G9, jeweils aus dem erwarteten Grund. G2/G13 gruen, jede Review-Mutation in einer Kopie gefangen. Bericht: task-12-test-report.md, Abschnitt Fix-Runde 1. Naechster Schritt: Worker. Nicht unter Windows ausgefuehrt.
+
+2026-12-08 08:01 W2-Kopfzeile auf Englisch umgestellt (not an instruction, approval/consent). Pruefbefehl unveraendert: 15 failed, 77 passed, dieselben roten.
+
+Fix round 1 (worker): W1, W2, G1, G6, G7, G8, G9 fixed in hermes_host.py and watcher.py; evidence for W1 and G1 at the pin a6d60eda added to docs/hermes-interfaces.md section 8. Three k13 test files: 92 passed (5 runs). make test: 530 passed, 2 failed (only the k14 T8 tests test_watcher_offers_discard, test_session_key_read_from_bound_context). Report: task-12-report.md, section Fix-Runde 1. Not run on Windows.
+
+Committed as a603221 (standalone check: static import check by main agent, export denied)
