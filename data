@@ -1,0 +1,30 @@
+---
+claimed_at: 2026-12-08T05:44:14Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-08T05:44:14Z
+created: 2026-12-07T23:16:42Z
+depends_on:
+- 1
+- 2
+id: 3
+priority: medium
+started: 2026-12-08T05:44:14Z
+status: done
+title: Paketgerüst mit erstem Registrierungstest
+updated: 2026-12-08T05:44:20Z
+---
+
+plugin.yaml und Python-Einstieg nach dem Entwurf aus k1; zuerst ein fehlschlagender Test, dass Hermes das Plugin gegen die gepinnte Revision lädt und registriert, dann das Gerüst. Prüfung: make test.
+
+Wird Aufgabe 3 des Hub-Auftrags agent-developer k32; Paket claude_code_sessions/, OWNERS-Zeile trägt der Hauptagent ein.
+
+Schritt 1 (hccs-test-writer): roter Registrierungstest tests/contract/test_registration.py. Schnittstellen laut docs/hermes-interfaces.md §1 (register_skill(name, path, …), am Pin v0.23.6).
+
+2026-12-08 05:40 Test step: tests/contract/test_registration.py::test_plugin_loads_and_registers_skill (probe: tests/contract/hermes_registration_probe.py), make test -> 1 failed: 'Hermes did not discover the package' (package absent). Pin v0.23.6. Report: .superpowers/sdd/2026-12-08-hccs-umsetzung/task-3-test-report.md. Next: worker builds the package.
+
+Schritt 2 (hccs-worker): Paketgerüst claude_code_sessions/ (plugin.yaml, __init__.register, SKILL.md-Platzhalter) bis der Registrierungstest grün ist.
+
+2026-12-08 05:41 Package scaffold green: tests/contract/test_registration.py passes, make doctor OK at v0.23.6. make test still red only on tests/unit/test_remote.py (k5). Report: .superpowers/sdd/2026-12-08-hccs-umsetzung/task-3-report.md
+
+2026-12-08 05:44 Committed 900d24e (Add the plugin package scaffold with its bundled skill placeholder). Reviewed pass, tests/contract green at Hermes v0.23.6 (a6d60eda). Not exercised on Windows.
