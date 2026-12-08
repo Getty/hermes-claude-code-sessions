@@ -1,0 +1,21 @@
+---
+claimed_at: 2026-12-08T18:26:13Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-08T18:26:13Z
+created: 2026-12-08T14:29:38Z
+id: 62
+priority: high
+started: 2026-12-08T18:26:13Z
+status: done
+tags:
+- sessions
+- live
+- design
+title: 'Start prompt: announce Hermes as the relay of the user''s answers'
+updated: 2026-12-08T18:26:13Z
+---
+
+Real Hermes run (k31, step 3): after k57 a haiku session still refused answers sent by Hermes as peer messages, bare or labelled. It accepted them every time (haiku 2/2, sonnet 3/3) once the start prompt said that Hermes answers on the user behalf and a message from Hermes counts as the user answer, and the answer came as "Hier ist Hermes, im Auftrag des Nutzers: ...". Decision for the maintainer: should start add such a line (e.g. --append-system-prompt) for every Hermes-started session? It raises the weight of any peer message claiming to be Hermes. Until then the guide tells the user to put the sentence into the task.
+
+2026-12-08 18:26 Decided and implemented by k69 (aa77576): the start prompt of every Hermes-started session carries the start note explaining the [From Hermes] format.
