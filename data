@@ -1,0 +1,14 @@
+---
+class: standard
+created: 2026-12-08T13:00:42Z
+id: 58
+priority: medium
+status: backlog
+tags:
+- messenger
+- watcher
+title: send does not notice that the target session is gone
+updated: 2026-12-08T13:00:42Z
+---
+
+Real Hermes run (k31, step 2): a session stopped outside Hermes while the messenger waits: send waits its full reply window and returns sent with no hint, the messenger lives until messenger_timeout_s (600 s), only then a no-reply wake. Done: the messenger or watcher ends a delivery whose target left the session list and reports it (kind error or no_reply with reason), test, make test green.
