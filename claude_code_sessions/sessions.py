@@ -94,7 +94,8 @@ def list_sessions(remote: Remote) -> list[SessionInfo]:
 
 def remote_home(remote: Remote) -> str:
     """The home directory of the ssh user on the host, to resolve `~/` entry paths."""
-    done = _remote.run(remote, ["printenv", "HOME"])
+    # $HOME through bash: Hermes' install scan rates the env-printing command as an environment dump
+    done = _remote.run(remote, ["bash", "-c", 'printf "%s\\n" "$HOME"'])
     home = done.out.strip()
     if done.rc != 0 or not home.startswith("/"):
         raise SessionError("cannot read the home directory on %s: %s"

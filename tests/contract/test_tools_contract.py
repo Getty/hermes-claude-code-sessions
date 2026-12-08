@@ -87,6 +87,19 @@ def test_tools_registered_in_toolset(probe):
     assert set(value(probe, "toolset_tools")) == set(ACTIONS)
 
 
+def test_manifest_provides_tools_equals_the_registered_tools(probe):
+    """k41: plugin.yaml declares `provides_tools` (the field Hermes' plugin list and toolset opt-in
+    read) as exactly the tools `register()` registers in the toolset at the pin."""
+    from ruamel.yaml import YAML
+
+    manifest = YAML(typ="safe").load((PACKAGE / "plugin.yaml").read_text(encoding="utf-8"))
+    declared = manifest.get("provides_tools")
+    assert isinstance(declared, list), "plugin.yaml has no provides_tools list"
+    assert len(declared) == len(set(declared))
+    assert set(declared) == set(value(probe, "toolset_tools"))
+    assert set(declared) == {"claude_hosts", "claude_sessions", "claude_inbox"}
+
+
 def test_toolset_resolves_to_the_tools(probe):
     """The enabled toolset yields exactly the three tool definitions (the raw catalog; with its
     default `tools.tool_search.enabled: auto` Hermes serves plugin tools behind tool_search)."""

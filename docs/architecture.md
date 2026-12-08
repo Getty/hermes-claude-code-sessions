@@ -112,7 +112,8 @@ Pro Eintrag:
 - Befehl (aus der Liste des Rechners), Freigabemodus (`auto`, `manual`, `acceptEdits`,
   `bypassPermissions`, … wie `--permission-mode` **[Entscheidung]**), optional Modell.
 
-Allgemein: Frist des Boten, Frist der Freigabe-Hooks, Benachrichtigungsziel (§6.5).
+Allgemein: Frist des Boten, Benachrichtigungsziel (§6.5). Die Frist der Freigabe-Hooks ist keine
+Einstellung der Datei: der Hook liest `HCCS_HOOK_TIMEOUT` auf dem Rechner, Vorgabe 600 s (k41).
 
 ### 5.2 Wer schreibt
 
@@ -267,7 +268,9 @@ Nach dem Gate (k4, `docs/hermes-interfaces.md` §9) entschieden **[Entscheidung,
 
 - Hintergrundarbeit läuft in einem plugin-eigenen Thread mit eigener asyncio-Schleife, einer pro
   Prozess, gestartet beim ersten Bedarf (erster Start, Bote oder Abfrage) und beendet über
-  `ctx.on_unload`. `ctx.spawn_task` ist aus einem Werkzeug-Handler nicht nutzbar, ein async
+  `ctx.on_unload`. Nach einem Neustart von Hermes starten `claude_inbox list` und
+  `claude_sessions list` die Watcher der Rechner wieder, auf denen eine verfolgte Sitzung noch
+  als arbeitend gilt (k37). `ctx.spawn_task` ist aus einem Werkzeug-Handler nicht nutzbar, ein async
   Gateway-Hook startet im reinen Desktop-Betrieb nie.
 - Geweckt werden nur lebende bzw. angesehene Desktop-Unterhaltungen; alles andere geht in die
   offenen Ereignisse (`claude_inbox list`), die die Skill zu Beginn einer Unterhaltung liest.
@@ -395,8 +398,11 @@ Windows; alle Hermes-Schnittstellen.
 ## 11 Bestätigung durch den Maintainer [Vorschlag]
 
 Nur nach ausdrücklicher Bestätigung: Sitzung entfernen (`rm` löscht auch ihren Worktree), Start im
-Modus `bypassPermissions`, Rechner aufnehmen (legt Hook-Dateien dort ab), Einträge übernehmen.
-Frei: auflisten, schreiben, Ergebnis lesen, stoppen, normal starten, wenn ein Auftrag es verlangt.
+Modus `bypassPermissions`, Rechner aufnehmen (legt Hook-Dateien dort ab), Einträge übernehmen,
+eine Sitzung stoppen, die Hermes nicht gestartet hat (k39). Die Rückfrage zu `stop` und `remove`
+nennt Kennung, Namen und Ordner der Sitzung.
+Frei: auflisten, schreiben, Ergebnis lesen, eine von Hermes gestartete Sitzung stoppen, normal
+starten, wenn ein Auftrag es verlangt.
 
 ## 12 Dem Bauenden überlassen
 

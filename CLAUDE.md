@@ -2,8 +2,8 @@
 
 A Hermes Agent plugin that brings Claude Code's cross-session work — starting, listing,
 addressing and stopping Claude Code sessions — into Hermes. Written in Hermes' own language
-(Python), with no runtime of its own. The design is open until card k1 is decided; it will
-live in `docs/`.
+(Python), with no runtime of its own. The design (card k1) is in `docs/architecture.md`; the
+plugin package is `claude_code_sessions/`.
 
 ## The agent team
 

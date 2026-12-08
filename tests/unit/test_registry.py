@@ -19,7 +19,6 @@ File format (fixed by these tests):
     settings:                   # optional, all keys optional
       reply_wait_s: 60
       messenger_timeout_s: 600
-      hook_timeout_s: 600
 
 The module is imported inside each test: a missing claude_code_sessions.registry must
 fail the tests, not skip them.
@@ -95,7 +94,7 @@ def test_load_reads_hosts_entries_and_settings(sample):
         name="proj", host="box1", path="~/dev/proj", description="a project"
     )
     assert r.settings.reply_wait_s == 30
-    assert r.settings.messenger_timeout_s == 600 and r.settings.hook_timeout_s == 600
+    assert r.settings.messenger_timeout_s == 600
 
 
 def test_roundtrip_keeps_comments(sample):
@@ -129,6 +128,18 @@ def test_unknown_command_rejected(sample):
     with pytest.raises(reg().RegistryError, match="claude_with_nope"):
         reg().save_host(sample, host("box1", messenger_command="claude_with_nope"))
     assert sample.read_bytes() == before
+
+
+def test_settings_have_no_hook_timeout_s():
+    """k41: the hook's timeout is not a setting of the hosts file (the hook script keeps 600 s)."""
+    assert not hasattr(reg().Settings(), "hook_timeout_s")
+    assert "hook_timeout_s" not in reg().Settings.__dataclass_fields__
+
+
+def test_hook_timeout_s_in_a_hosts_file_is_rejected_like_any_unknown_setting(path):
+    path.write_text(SAMPLE.replace("  reply_wait_s: 30\n", "  reply_wait_s: 30\n  hook_timeout_s: 300\n"))
+    with pytest.raises(reg().RegistryError, match="hook_timeout_s"):
+        reg().load(path)
 
 
 def test_unknown_command_in_hand_edited_file_is_reported_on_load(path):

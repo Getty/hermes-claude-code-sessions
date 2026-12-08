@@ -9,8 +9,9 @@ The logic here does not touch Hermes. It gets its dependencies in `Deps` (the He
 registry file, a factory for `Remote`); `__init__.register` binds them and registers the tools.
 Every module function is called through its module, so the tests can replace it.
 
-Confirmation (architecture 11): removing a session, starting in `bypassPermissions`, adding a
-host and accepting entries do nothing without `confirm: true`; they describe what would happen.
+Confirmation (architecture 11): removing a session, stopping one Hermes did not start (k39),
+starting in `bypassPermissions`, adding a host and accepting entries do nothing without
+`confirm: true`; they describe what would happen.
 A start command must be on the host's allow list (`Host.commands`).
 """
 from __future__ import annotations
@@ -180,21 +181,30 @@ def _target(args: dict, deps: Deps, reg: registry.Registry):
     return host, entry, remote, _choose(entry, own, _text(args, "session", required=False))
 
 
-def _managed(args: dict, deps: Deps) -> tuple[Host, Remote, str]:
-    """(host, remote, short id) for stop and remove: `host` + `session`, or a place as for send."""
+def _managed(args: dict, deps: Deps, *, look_up: bool) -> tuple[Host, Remote, str, sessions.SessionInfo | None]:
+    """(host, remote, short id, the host's listing of it) for stop and remove: `host` + `session`,
+    or a place as for send. A bare short id is looked up in the listing only with `look_up`;
+    the listing is None when the host does not list it or it was not looked up."""
     reg = registry.load(deps.registry_path)
     if args.get("entry") or args.get("path"):
         host, _entry, remote, info = _target(args, deps, reg)
-        return host, remote, info.id
+        return host, remote, info.id, info
     host = _known_host(reg, _text(args, "host"))
     remote = deps.remote(host.alias)
     wanted = _text(args, "session")
+    if _SHORT_ID.fullmatch(wanted) and not look_up:
+        return host, remote, wanted, None
+    for info in sessions.list_sessions(remote):  # the short id, a name or the session UUID
+        if wanted in (info.id, info.name, info.session_id):
+            return host, remote, info.id, info
     if _SHORT_ID.fullmatch(wanted):
-        return host, remote, wanted
-    for info in sessions.list_sessions(remote):  # a name or session UUID
-        if wanted in (info.name, info.session_id):
-            return host, remote, info.id
+        return host, remote, wanted, None
     raise _not_found("keine Sitzung %r auf %s" % (wanted, host.alias))
+
+
+def _tracked_record(deps: Deps, host: Host, short_id: str) -> dict | None:
+    """The watcher's record of a session Hermes started on `host`, working or not."""
+    return watcher._tracked(deps.hermes.state, host.alias).get(short_id)
 
 
 # --- claude_hosts ----------------------------------------------------------------------------
@@ -304,6 +314,7 @@ def _hosts_accept(args: dict, deps: Deps) -> dict:
 
 
 def _sessions_list(args: dict, deps: Deps) -> dict:
+    watcher.resume(deps.hermes, deps.remote)
     reg = registry.load(deps.registry_path)
     only_entry = None
     name = _text(args, "entry", required=False)
@@ -385,7 +396,7 @@ def _sessions_send(args: dict, deps: Deps) -> dict:
         delivery = handle.wait(min(reg.settings.reply_wait_s, REPLY_WAIT_CAP_S))
         where = {"host": host.alias, "id": target.id, "name": target.name}
         if delivery is None:
-            watcher.adopt(handle, host=host.alias, target_session_id=target.id,
+            watcher.adopt(deps.hermes, handle, host=host.alias, target_session_id=target.id,
                           origin=deps.hermes.current_session_key())
             adopted = True
             watcher.ensure(deps.hermes, remote)
@@ -414,19 +425,38 @@ def _sessions_result(args: dict, deps: Deps) -> dict:
 
 
 def _sessions_stop(args: dict, deps: Deps) -> dict:
-    host, remote, short_id = _managed(args, deps)
+    """A session Hermes started on that host is stopped right away; any other one only with
+    confirm, and only when the host lists it (k39)."""
+    host, remote, short_id, info = _managed(args, deps, look_up=False)
+    if _tracked_record(deps, host, short_id) is None:
+        if info is None:
+            info = next((i for i in sessions.list_sessions(remote) if i.id == short_id), None)
+        if info is None:
+            raise _not_found("keine Sitzung %r auf %s" % (short_id, host.alias))
+        if not _confirmed(args):
+            return {"status": "confirm_needed", "host": host.alias, "id": short_id, "name": info.name,
+                    "cwd": info.cwd,
+                    "description": "Diese Sitzung hat nicht Hermes gestartet. claude stop beendet sie; "
+                                   "die Unterhaltung bleibt. Erst mit confirm: true."}
     sessions.stop(remote, short_id)
     return {"status": "ok", "host": host.alias, "id": short_id,
             "note": "Gestoppt; die Unterhaltung bleibt, claude --resume geht weiter."}
 
 
 def _sessions_remove(args: dict, deps: Deps) -> dict:
-    if not _confirmed(args):
-        what = {k: args[k] for k in ("host", "entry", "path", "session") if args.get(k)}
-        return {"status": "confirm_needed", **what,
+    """Always asks first, naming the session: from the listing, else from Hermes' record of it
+    (a stopped session is no longer listed, k27), else by its id alone."""
+    confirmed = _confirmed(args)
+    host, remote, short_id, info = _managed(args, deps, look_up=not confirmed)
+    if not confirmed:
+        if info is not None:
+            name, cwd = info.name, info.cwd
+        else:
+            record = _tracked_record(deps, host, short_id)
+            name, cwd = None, (record["entry"]["path"] if record else None)
+        return {"status": "confirm_needed", "host": host.alias, "id": short_id, "name": name, "cwd": cwd,
                 "description": "claude rm entfernt die Sitzung und auch ihren Worktree (worktree), wenn "
                                "das sicher geht. Erst mit confirm: true."}
-    host, remote, short_id = _managed(args, deps)
     sessions.remove(remote, short_id)
     return {"status": "ok", "host": host.alias, "id": short_id}
 
@@ -458,6 +488,7 @@ def _sessions_open(args: dict, deps: Deps) -> dict:
 
 def _inbox_list(args: dict, deps: Deps) -> dict:
     """All open events; afterwards only the doubts stay (they wait for `answer`)."""
+    watcher.resume(deps.hermes, deps.remote)
     events = watcher.inbox(deps.hermes.state)
     read = [ev["id"] for ev in events if ev.get("kind") != "doubt"]
     if read:
@@ -487,8 +518,13 @@ def _inbox_answer(args: dict, deps: Deps) -> dict:
         permissions.answer(deps.remote(doubt["host"]), doubt["request_id"], decision, message)
     except NotPending:
         watcher.discard(state, [doubt["id"]])
+        session = doubt.get("session") or ""
+        attach = "claude attach %s auf %s" % (session, doubt["host"]) if session else \
+            "claude attach mit ihrer Kennung auf %s" % doubt["host"]
         return {"status": "not_pending", "id": doubt["id"],
-                "note": "Die Abfrage wartet nicht mehr (beantwortet oder abgelaufen)."}
+                "note": "Die Abfrage wartet nicht mehr (beantwortet, oder der Freigabe-Hook hat nach "
+                        "höchstens 600 s aufgegeben). Wartet die Sitzung noch an ihrer eigenen "
+                        "Freigabe-Abfrage: %s." % attach}
     request = PermissionRequest(id=doubt["request_id"], session_id=doubt.get("session", ""), cwd="",
                                 tool_name=doubt.get("tool_name", ""), tool_input=doubt.get("tool_input") or {},
                                 suggestions=[])

@@ -294,8 +294,8 @@ def env(tmp_path, monkeypatch):
         done.set_result(None)
         return done
 
-    def adopt(handle, *, host, target_session_id, origin):
-        e.record("watcher.adopt", (handle,), dict(host=host, target_session_id=target_session_id, origin=origin))
+    def adopt(hermes, handle, *, host, target_session_id, origin):
+        e.record("watcher.adopt", (hermes, handle), dict(host=host, target_session_id=target_session_id, origin=origin))
 
     def inbox(state):
         return [dict(ev) for ev in e.events]
@@ -694,7 +694,7 @@ def test_send_hands_open_messenger_to_adopt(env):
     assert out["status"] == "sent", out
     [handle] = env.handles
     [(args, kw)] = env.calls("watcher.adopt")
-    assert args[0] is handle
+    assert args[0] is env.hermes and args[1] is handle
     assert kw == {"host": "box1", "target_session_id": S_A.id, "origin": KEY}
     assert not handle.closed, "the adopted messenger was closed"
     [(eargs, _)] = env.calls("watcher.ensure")
@@ -749,7 +749,18 @@ def test_result_without_session_is_no_session(env):
     assert env.calls("transcript.read_result") == []
 
 
+def track_record(env, host, short_id, path="/srv/dev/alpha", working=True):
+    """A session Hermes tracks on `host`, put into the watcher state (the tools only read it)."""
+    from claude_code_sessions import watcher
+    all_tracked = env.hermes.state.get(watcher._SESSIONS_KEY, None) or {}
+    all_tracked.setdefault(host, {})[short_id] = {
+        "entry": {"name": "alpha", "host": host, "path": path, "description": "d"},
+        "task": "t", "origin": "", "session_id": None, "working": working}
+    env.hermes.state.set(watcher._SESSIONS_KEY, all_tracked)
+
+
 def test_stop_needs_no_confirm(env):
+    track_record(env, "box1", S_A.id)  # k39: a session Hermes tracks is stopped without asking
     out = env.call("claude_sessions", action="stop", host="box1", session=S_A.id)
     assert out["status"] == "ok", out
     [(args, _kw)] = env.calls("sessions.stop")
@@ -787,6 +798,154 @@ def test_stop_and_remove_unknown_name_is_not_found_and_touches_nothing(env, acti
     out = env.call("claude_sessions", action=action, host="box1", session="no-such-session", confirm=True)
     assert out["status"] == "not_found", out
     assert env.calls("sessions.stop") == [] and env.calls("sessions.remove") == []
+
+
+# --- k39 (S4): stop asks for a session Hermes did not start; remove shows which session goes ---
+
+
+def stopped_or_removed(env):
+    return env.calls("sessions.stop") + env.calls("sessions.remove")
+
+
+@pytest.mark.parametrize("working", [True, False])
+def test_stop_of_a_tracked_session_needs_no_confirm(env, working):
+    env.sessions["box1"] = [S_A]
+    track_record(env, "box1", S_A.id, working=working)
+
+    out = env.call("claude_sessions", action="stop", host="box1", session=S_A.id)
+
+    assert out["status"] == "ok", out
+    [(args, _kw)] = env.calls("sessions.stop")
+    assert (args[0].host, args[1]) == ("box1", S_A.id)
+
+
+def test_stop_of_a_tracked_session_by_entry_needs_no_confirm(env):
+    env.sessions["box1"] = [S_A]
+    track_record(env, "box1", S_A.id)
+
+    out = env.call("claude_sessions", action="stop", entry="alpha")
+
+    assert out["status"] == "ok", out
+    assert [a[1] for a, _k in env.calls("sessions.stop")] == [S_A.id]
+
+
+def test_a_record_on_another_host_does_not_make_a_session_tracked(env):
+    env.sessions["box1"] = [S_A]
+    track_record(env, "box2", S_A.id)
+
+    out = env.call("claude_sessions", action="stop", host="box1", session=S_A.id)
+
+    assert out["status"] == "confirm_needed", out
+    assert stopped_or_removed(env) == []
+
+
+def test_stop_of_an_untracked_session_without_confirm_shows_it_and_stops_nothing(env):
+    env.sessions["box1"] = [S_OUT]
+
+    out = env.call("claude_sessions", action="stop", host="box1", session=S_OUT.id)
+
+    assert out["status"] == "confirm_needed", out
+    assert (out["host"], out["id"], out["name"], out["cwd"]) == ("box1", S_OUT.id, S_OUT.name, S_OUT.cwd)
+    assert isinstance(out["description"], str) and out["description"]
+    assert stopped_or_removed(env) == [], "claude stop ran without the confirm"
+
+
+def test_stop_of_an_untracked_session_by_entry_asks_too(env):
+    env.sessions["box1"] = [S_A]
+
+    out = env.call("claude_sessions", action="stop", entry="alpha")
+
+    assert out["status"] == "confirm_needed", out
+    assert out["id"] == S_A.id and out["cwd"] == S_A.cwd
+    assert stopped_or_removed(env) == []
+
+
+@pytest.mark.parametrize("handle", ["name", "uuid"])
+def test_stop_of_an_untracked_session_by_name_or_uuid_asks_with_the_short_id(env, handle):
+    env.sessions["box1"] = [S_OUT]
+    wanted = {"name": S_OUT.name, "uuid": S_OUT.session_id}[handle]
+
+    out = env.call("claude_sessions", action="stop", host="box1", session=wanted)
+
+    assert out["status"] == "confirm_needed", out
+    assert out["id"] == S_OUT.id and out["name"] == S_OUT.name
+    assert stopped_or_removed(env) == []
+
+
+def test_stop_of_an_untracked_session_with_confirm_stops_it(env):
+    env.sessions["box1"] = [S_OUT]
+
+    out = env.call("claude_sessions", action="stop", host="box1", session=S_OUT.id, confirm=True)
+
+    assert out["status"] == "ok", out
+    [(args, _kw)] = env.calls("sessions.stop")
+    assert (args[0].host, args[1]) == ("box1", S_OUT.id)
+
+
+@pytest.mark.parametrize("confirm", ["yes", 1, "true"])
+def test_stop_of_an_untracked_session_with_a_look_alike_confirm_stops_nothing(env, confirm):
+    env.sessions["box1"] = [S_OUT]
+
+    out = env.call("claude_sessions", action="stop", host="box1", session=S_OUT.id, confirm=confirm)
+
+    assert out["status"] == "confirm_needed", out
+    assert env.calls("sessions.stop") == []
+
+
+def test_stop_of_an_untracked_session_the_host_does_not_list_is_not_found(env):
+    env.sessions["box1"] = [S_A]
+
+    out = env.call("claude_sessions", action="stop", host="box1", session="deadbeef")
+
+    assert out["status"] == "not_found", out
+    assert env.calls("sessions.stop") == []
+
+
+def test_remove_without_confirm_names_the_session_from_the_listing(env):
+    env.sessions["box1"] = [S_OUT]
+
+    out = env.call("claude_sessions", action="remove", host="box1", session=S_OUT.id)
+
+    assert out["status"] == "confirm_needed", out
+    assert (out["host"], out["id"], out["name"], out["cwd"]) == ("box1", S_OUT.id, S_OUT.name, S_OUT.cwd)
+    assert "worktree" in json.dumps(out).lower()
+    assert env.calls("sessions.remove") == []
+
+
+def test_remove_of_a_tracked_session_still_needs_confirm(env):
+    env.sessions["box1"] = [S_A]
+    track_record(env, "box1", S_A.id)
+
+    out = env.call("claude_sessions", action="remove", host="box1", session=S_A.id)
+
+    assert out["status"] == "confirm_needed", out
+    assert (out["id"], out["name"], out["cwd"]) == (S_A.id, S_A.name, S_A.cwd)
+    assert env.calls("sessions.remove") == []
+
+
+def test_remove_of_an_unlisted_tracked_session_takes_cwd_from_the_entry(env):
+    env.sessions["box1"] = []  # stopped: no longer listed (k27)
+    track_record(env, "box1", S_A.id, path="/srv/dev/alpha")
+
+    out = env.call("claude_sessions", action="remove", host="box1", session=S_A.id)
+
+    assert out["status"] == "confirm_needed", out
+    assert (out["host"], out["id"], out["name"], out["cwd"]) == ("box1", S_A.id, None, "/srv/dev/alpha")
+    assert env.calls("sessions.remove") == []
+
+
+def test_remove_of_an_unlisted_untracked_session_is_no_error(env):
+    env.sessions["box1"] = []
+
+    out = env.call("claude_sessions", action="remove", host="box1", session="deadbeef")
+
+    assert out["status"] == "confirm_needed", out
+    assert (out["host"], out["id"], out["name"], out["cwd"]) == ("box1", "deadbeef", None, None)
+    assert env.calls("sessions.remove") == []
+
+    again = env.call("claude_sessions", action="remove", host="box1", session="deadbeef", confirm=True)
+    assert again["status"] == "ok", again
+    assert [a[1] for a, _k in env.calls("sessions.remove")] == ["deadbeef"]
 
 
 # k14 finding 2: only the boolean True confirms; truthy look-alikes do not.
@@ -879,6 +1038,20 @@ def test_inbox_answer_not_pending_clears_doubt(env):
     assert env.events == []
 
 
+def test_inbox_answer_not_pending_note_says_how_to_reach_a_session_still_waiting(env):
+    """k38 (S5): the hook gives up after 600 s and Claude Code then asks in the session's own
+    prompt. The doubt event carries `host` and `session` (the short id); the note names both."""
+    env.events[:] = [dict(DOUBT)]
+    env.raises["permissions.answer"] = NotPending("box1", "req-7")
+
+    out = env.call("claude_inbox", action="answer", id="ev-1", decision="allow")
+
+    assert out["status"] == "not_pending", out
+    assert "claude attach %s" % S_A.id in out["note"]
+    assert "box1" in out["note"]
+    assert "600" in out["note"]
+
+
 def test_inbox_answer_unknown_id_or_bad_decision_answers_nothing(env):
     env.events[:] = [dict(DOUBT), dict(FINISHED)]
     assert env.call("claude_inbox", action="answer", id="ev-9", decision="allow")["status"] == "not_found"
@@ -912,6 +1085,114 @@ def test_list_actions_start_nothing(env):
         assert env.calls(name) == [], name
 
 
+# --- S2: listing resumes the watchers of sessions the state still tracks as working (k37) -----
+#
+# After a Hermes restart no watcher runs for such sessions until a start/send calls
+# watcher.ensure. `claude_inbox list` and `claude_sessions list` call it for every host that has a
+# tracked record with working true, whatever host the list itself asks about.
+
+
+def tracked(env, **hosts):
+    """Put tracked records into the state: tracked(env, box1={"3f9a1c20": True, ...}) (id -> working)."""
+    from claude_code_sessions import watcher
+    env.hermes.state.set(watcher._SESSIONS_KEY, {
+        host: {sid: {"entry": {}, "task": "t", "origin": "", "session_id": None, "working": working}
+               for sid, working in records.items()}
+        for host, records in hosts.items()})
+
+
+def ensured_hosts(env):
+    return sorted(a[1].host for a, _k in env.calls("watcher.ensure"))
+
+
+@pytest.mark.parametrize("tool, args", [("claude_inbox", {}), ("claude_sessions", {})])
+def test_list_ensures_the_watcher_of_a_host_with_a_working_record(env, tool, args):
+    tracked(env, box1={S_A.id: True})
+
+    out = env.call(tool, action="list", **args)
+
+    assert out["status"] == "ok", out
+    assert ensured_hosts(env) == ["box1"]
+    assert all(a[0] is env.hermes for a, _k in env.calls("watcher.ensure"))
+
+
+@pytest.mark.parametrize("args", [{"host": "box2"}, {"entry": "gamma"}])
+def test_sessions_list_ensures_working_hosts_the_list_does_not_ask_about(env, args):
+    tracked(env, box1={S_A.id: True})
+
+    out = env.call("claude_sessions", action="list", **args)
+
+    assert out["status"] == "ok", out
+    assert [a[0].host for a, _k in env.calls("sessions.list_sessions")] == ["box2"]
+    assert ensured_hosts(env) == ["box1"]
+
+
+def test_list_ensures_every_host_with_working_records_once(env):
+    tracked(env, box1={S_A.id: True, S_B.id: True}, box2={S_OUT.id: True})
+
+    env.call("claude_inbox", action="list")
+
+    assert ensured_hosts(env) == ["box1", "box2"]
+
+
+@pytest.mark.parametrize("tool", ["claude_inbox", "claude_sessions"])
+def test_list_ensures_no_host_whose_records_are_all_not_working(env, tool):
+    tracked(env, box1={S_A.id: False, S_B.id: False}, box2={S_OUT.id: False})
+
+    out = env.call(tool, action="list")
+
+    assert out["status"] == "ok", out
+    assert env.calls("watcher.ensure") == []
+
+
+def test_list_ensures_only_the_host_with_a_working_record_among_mixed(env):
+    tracked(env, box1={S_A.id: False, S_B.id: True}, box2={S_OUT.id: False})
+
+    env.call("claude_inbox", action="list")
+
+    assert ensured_hosts(env) == ["box1"]
+
+
+def test_inbox_list_survives_a_failing_ensure_and_still_tries_the_other_host(env, monkeypatch):
+    from claude_code_sessions import watcher
+    tracked(env, box1={S_A.id: True}, box2={S_OUT.id: True})
+    env.events[:] = [dict(FINISHED)]
+    seen = []
+
+    def ensure(hermes, remote):
+        seen.append(remote.host)
+        if remote.host == "box1":
+            raise RuntimeError("cannot start a watcher")
+        return Future()
+
+    monkeypatch.setattr(watcher, "ensure", ensure)
+
+    out = env.call("claude_inbox", action="list")
+
+    assert out["status"] == "ok", out
+    assert [ev["id"] for ev in out["events"]] == ["ev-2"]
+    assert sorted(seen) == ["box1", "box2"], "one host failing must not stop the others"
+
+
+def test_sessions_list_survives_a_remote_that_cannot_be_built(env):
+    tracked(env, box1={S_A.id: True}, box2={S_OUT.id: True})
+    env.sessions["box1"] = [S_A]
+
+    def remote_for(alias):
+        if alias == "box2":
+            raise RemoteError(alias, "unreachable", "no route")
+        return Remote(host=alias)
+
+    env.deps = env.tools.Deps(hermes=env.hermes, registry_path=env.path, remote=remote_for)
+
+    out = env.call("claude_sessions", action="list", host="box1")
+
+    assert out["status"] == "ok", out
+    [row] = out["hosts"]
+    assert row["host"] == "box1" and [s["id"] for s in row["sessions"]] == [S_A.id]
+    assert ensured_hosts(env) == ["box1"]
+
+
 BROKEN = "hosts:\n  box1: [unclosed\n"
 
 
@@ -934,7 +1215,8 @@ BROKEN = "hosts:\n  box1: [unclosed\n"
                 e.raises.__setitem__("transcript.read_result", TranscriptError("cannot read transcript"))),
      "transcript"),
     ("claude_sessions", {"action": "stop", "host": "box1", "session": S_A.id},
-     lambda e: e.raises.__setitem__("sessions.stop", SessionError("claude stop failed on box1")), "stop"),
+     lambda e: (track_record(e, "box1", S_A.id),
+                e.raises.__setitem__("sessions.stop", SessionError("claude stop failed on box1"))), "stop"),
     ("claude_sessions", {"action": "open", "project": "a/b"}, None, "a/b"),
     ("claude_hosts", {"action": "list"}, lambda e: e.path.write_text(BROKEN, encoding="utf-8"), "line"),
     ("claude_hosts", {"action": "accept_entries", "entries": NEW_ENTRIES, "confirm": True},

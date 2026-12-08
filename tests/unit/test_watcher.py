@@ -28,7 +28,7 @@ Decisions of the test writer (not of the maintainer); the worker takes these nam
 - `ensure(hermes, remote) -> concurrent.futures.Future`: starts `Watcher(...).run()` through
   `hermes.spawn` with poll_s/sessions_s from `hermes.config()`; while that watcher runs, a second
   call returns the same future and spawns nothing.
-- `adopt(handle, *, host, target_session_id, origin)`: hands an open DeliveryHandle to the
+- `adopt(hermes, handle, *, host, target_session_id, origin)`: hands an open DeliveryHandle to the
   watcher of `host` (the caller calls `ensure` for that host as well).
 - `inbox(state)`, `drain(state)` as in R5. Doubt events carry `request_id`, `tool_name`,
   `tool_input` (bounded like judge._bounded_input). The `session` of an event is the short id.
@@ -614,9 +614,11 @@ def test_failed_counts_as_finished(machine):
 
 
 def test_blocked_is_not_finished(machine):
-    hermes = FakeHermes(wake_ok=False)
+    # the realistic blocked session: the permission hook still holds its request (k38: without
+    # one, two blocked listings are the hang at Claude Code's own prompt, reported separately)
+    hermes = FakeHermes(wake_ok=False, answer="doubt: unklar")  # stays pending; a doubt is no wake
     track(hermes)
-    host = machine([[A_WORK], [A_BLOCKED], [A_BLOCKED], []])
+    host = machine([[A_WORK], [A_BLOCKED], [A_BLOCKED], []], requests=[request()])
     run_watcher(hermes)
     assert hermes.woken == [] and events(hermes, "finished") == []
     assert host.list_calls >= 4, "a blocked session did not keep the watcher running (R9)"
@@ -664,15 +666,41 @@ PONG = Delivery(sent=True, reply=Reply(name="Review the open cards", body="PONG"
                 idle=False, error=None)
 
 
-def adopt(handle, origin=ORIGIN):
+def adopt(hermes, handle, origin=ORIGIN):
     from claude_code_sessions import watcher
-    watcher.adopt(handle, host=HOST, target_session_id=T_WORK.id, origin=origin)
+    watcher.adopt(hermes, handle, host=HOST, target_session_id=T_WORK.id, origin=origin)
+
+
+def test_messengers_of_two_hermes_profiles_for_the_same_alias_stay_apart(machine):
+    """k41/e: `_messengers` is keyed like `_watchers` by (hermes, host). Profile one's watcher sees,
+    reports and drops only its own messenger; it does not wait for profile two's, which stays open
+    and is reported by profile two's watcher alone."""
+    one, two = FakeHermes(), FakeHermes()
+    mine = FakeHandle([PONG])
+    theirs = FakeHandle([None])  # never answers while profile one runs
+    adopt(one, mine, origin=ORIGIN)
+    adopt(two, theirs, origin=ORIGIN_B)
+    machine([[T_WORK]])
+
+    run_watcher(one, sessions_s=10)  # ends on its own reply; a shared key would keep it waiting for `theirs`
+
+    assert [key for key, _t in one.woken] == [ORIGIN] and "PONG" in one.woken[0][1]
+    assert theirs.wait_calls == 0 and theirs.closed == 0, "profile one's watcher touched profile two's messenger"
+    assert two.woken == []
+
+    theirs.waits = [Delivery(sent=True, reply=Reply(name="n", body="PONG-TWO", msg_id="m-2"),
+                             idle=False, error=None)]
+    run_watcher(two, sessions_s=10)
+
+    assert [key for key, _t in two.woken] == [ORIGIN_B] and "PONG-TWO" in two.woken[0][1]
+    assert mine.closed == 0 and mine.wait_calls <= 1
+    assert [t for _k, t in one.woken if "PONG-TWO" in t] == []
 
 
 def test_late_reply_wakes_origin(machine):
     hermes = FakeHermes()
     handle = FakeHandle([None, None, PONG])
-    adopt(handle)
+    adopt(hermes, handle)
     machine([[T_WORK]])
     run_watcher(hermes, sessions_s=10)  # ends on the reply: no tracked session, no open messenger
     [(key, text)] = hermes.woken
@@ -682,7 +710,7 @@ def test_late_reply_wakes_origin(machine):
 
 def test_late_reply_falls_back_to_inbox(machine):
     hermes = FakeHermes(wake_ok=False)
-    adopt(FakeHandle([None, PONG]))
+    adopt(hermes, FakeHandle([None, PONG]))
     machine([[T_WORK]])
     run_watcher(hermes, sessions_s=10)
     [event] = events(hermes)
@@ -694,7 +722,7 @@ def test_late_reply_falls_back_to_inbox(machine):
 def test_no_reply_when_target_goes_idle(machine):
     hermes = FakeHermes(wake_ok=False)
     handle = FakeHandle([None])  # the messenger never sees a reply
-    adopt(handle)
+    adopt(hermes, handle)
     machine([[T_WORK], [T_WORK], [T_DONE]])
     # sessions_s is far beyond the timeout: with a messenger open the target is looked at every poll_s
     run_watcher(hermes, sessions_s=10)
@@ -706,7 +734,7 @@ def test_no_reply_when_target_goes_idle(machine):
 
 def test_no_reply_when_messenger_deadline_passed(machine):
     hermes = FakeHermes(wake_ok=False)
-    adopt(FakeHandle([None, SENT_NO_REPLY]))  # the handle closed itself after its timeout_s
+    adopt(hermes, FakeHandle([None, SENT_NO_REPLY]))  # the handle closed itself after its timeout_s
     machine([[T_WORK]])
     run_watcher(hermes, sessions_s=10)
     [event] = events(hermes)
@@ -715,7 +743,7 @@ def test_no_reply_when_messenger_deadline_passed(machine):
 
 def test_idle_target_not_yet_working_is_not_no_reply(machine):
     hermes = FakeHermes(wake_ok=False)
-    adopt(FakeHandle([None] * 20 + [PONG]))  # idle at first: it has not picked up the message yet
+    adopt(hermes, FakeHandle([None] * 20 + [PONG]))  # idle at first: it has not picked up the message yet
     machine([[T_DONE]])
     run_watcher(hermes, sessions_s=10)
     assert [e["kind"] for e in events(hermes)] == ["reply"]
@@ -842,6 +870,55 @@ def test_request_of_session_tracked_after_last_listing_is_judged(machine, loop):
     assert TASK_B in prompt
 
 
+def _list_once(hermes):
+    """One `Watcher._list` pass (no loop, no polling); returns the watcher."""
+    from claude_code_sessions.watcher import Watcher
+    w = Watcher(hermes, REMOTE, poll_s=POLL, sessions_s=SESSIONS)
+    assert asyncio.run(w._list()) is True
+    return w
+
+
+def test_session_tracked_while_a_listing_runs_is_kept(machine, monkeypatch):
+    """S3: a `start` (watcher.track) during a running `claude agents --json` is not in that listing.
+    Only records tracked when the listing began may be removed for being absent; the new one stays,
+    still working, and is judged by the next listing."""
+    from claude_code_sessions import watcher
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)  # alpha, tracked before the listing
+    host = machine([[A_WORK]])
+    real = host.list_sessions
+
+    def listing_that_races(remote):
+        result = real(remote)
+        track(hermes, session_id=T_WORK.id, origin=ORIGIN_B, task=TASK_B)  # a start while it runs
+        return result  # started before beta existed: no beta in it
+
+    host.list_sessions = listing_that_races
+
+    _list_once(hermes)
+
+    records = watcher._tracked(hermes.state, HOST)
+    assert set(records) == {A_WORK.id, T_WORK.id}, "a session tracked during the listing was forgotten"
+    assert records[T_WORK.id]["working"] is True
+    assert records[T_WORK.id]["task"] == TASK_B
+    assert events(hermes, "finished") == []
+
+
+def test_session_tracked_before_the_listing_and_missing_from_it_is_removed(machine):
+    """S3 guard: the host no longer lists alpha (claude rm) and alpha was tracked before the
+    listing began: it is removed, as before. (test_watcher_stops_without_sessions covers the same
+    through a whole watcher run.)"""
+    from claude_code_sessions import watcher
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    track(hermes, session_id=T_WORK.id, origin=ORIGIN_B, task=TASK_B)
+    machine([[T_WORK]])  # alpha is gone from the host, beta is listed
+
+    _list_once(hermes)
+
+    assert set(watcher._tracked(hermes.state, HOST)) == {T_WORK.id}
+
+
 def test_watcher_ends_when_tracked_sessions_are_done(machine):
     """R9: alpha stays listed as done (until claude rm); that does not keep the watcher polling."""
     hermes = FakeHermes(wake_ok=False)
@@ -938,7 +1015,7 @@ def test_reply_is_quoted_session_text(machine):
     hermes = FakeHermes()
     body = "PONG\r\n" + INJECTED + "\x1b[2J\x07"
     reply = Delivery(sent=True, reply=Reply(name=HOSTILE_NAME, body=body, msg_id="m-1"), idle=False, error=None)
-    adopt(FakeHandle([None, reply]))
+    adopt(hermes, FakeHandle([None, reply]))
     machine([[T_WORK]])
     run_watcher(hermes, sessions_s=10)
     [(key, text)] = hermes.woken
@@ -950,7 +1027,7 @@ def test_reply_is_quoted_session_text(machine):
 def test_long_reply_is_cut_to_2000_characters(machine):
     hermes = FakeHermes(wake_ok=False)
     body = "".join("Zeile %04d der Antwort\n" % i for i in range(400))  # 9200 characters
-    adopt(FakeHandle([None, Delivery(sent=True, reply=Reply(name="beta", body=body, msg_id="m-1"),
+    adopt(hermes, FakeHandle([None, Delivery(sent=True, reply=Reply(name="beta", body=body, msg_id="m-1"),
                                      idle=False, error=None)]))
     machine([[T_WORK]])
     run_watcher(hermes, sessions_s=10)
@@ -978,7 +1055,7 @@ def test_finished_text_marks_the_session_name(machine):
 ], ids=["no_reply", "error"])
 def test_messenger_end_texts_are_marked(machine, delivery, kind):
     hermes = FakeHermes(wake_ok=False)
-    adopt(FakeHandle([None, delivery]))
+    adopt(hermes, FakeHandle([None, delivery]))
     machine([[T_WORK]])
     run_watcher(hermes, sessions_s=10)
     [(_key, text)] = hermes.woken
@@ -1015,7 +1092,7 @@ def test_reply_with_messenger_error_adds_a_marked_error_block(machine):
     hermes = FakeHermes(wake_ok=False)
     delivery = Delivery(sent=True, reply=Reply(name="Review the open cards", body="PONG", msg_id="m-1"),
                         idle=False, error=STRAY_ERROR)
-    adopt(FakeHandle([None, delivery]))
+    adopt(hermes, FakeHandle([None, delivery]))
     machine([[T_WORK]])
     run_watcher(hermes, sessions_s=10)
     [(_key, text)] = hermes.woken
@@ -1034,7 +1111,7 @@ def test_reply_with_messenger_error_adds_a_marked_error_block(machine):
 
 def test_sent_without_reply_but_with_error_is_no_reply(machine):
     hermes = FakeHermes(wake_ok=False)
-    adopt(FakeHandle([None, Delivery(sent=True, reply=None, idle=False, error=STRAY_ERROR)]))
+    adopt(hermes, FakeHandle([None, Delivery(sent=True, reply=None, idle=False, error=STRAY_ERROR)]))
     machine([[T_WORK]])
     run_watcher(hermes, sessions_s=10)
     [(_key, text)] = hermes.woken
@@ -1050,7 +1127,7 @@ def test_sent_without_reply_but_with_error_is_no_reply(machine):
 def test_unsent_message_is_error(machine):
     hermes = FakeHermes(wake_ok=False)
     error = "SendMessage to Review the open cards failed"
-    adopt(FakeHandle([None, Delivery(sent=False, reply=None, idle=False, error=error)]))
+    adopt(hermes, FakeHandle([None, Delivery(sent=False, reply=None, idle=False, error=error)]))
     machine([[T_WORK]])
     run_watcher(hermes, sessions_s=10)
     [(_key, text)] = hermes.woken
@@ -1361,7 +1438,7 @@ def test_failed_fresh_listing_leaves_unknown_request_for_next_pass(machine, loop
 def test_open_messenger_alone_does_not_poll_pending(machine):
     """Cost rule: a messenger keeps the watcher (and listings) going, but there is nothing to judge."""
     hermes = FakeHermes()
-    adopt(FakeHandle([None, None, None, None, PONG]))
+    adopt(hermes, FakeHandle([None, None, None, None, PONG]))
     host = machine([[T_WORK]], requests=[request(session_id=T_WORK.session_id)])
     run_watcher(hermes, sessions_s=10)
     assert host.pending_calls == 0, "pending polled with no tracked session working"
@@ -1458,9 +1535,14 @@ def test_blocked_session_with_the_phrase_in_its_prompt_is_not_reported(machine, 
     host = machine([[A_WORK], [session], [session], [A_DONE], []], logs={A_WORK.id: PHRASE_IN_PROMPT})
     run_watcher(hermes)
     assert logs_of(host), "a blocked session was not looked into"
-    assert [e["kind"] for e in events(hermes)] == ["finished"], "only the finish is reported"
+    # k38: STUCK_WAITING twice with an empty spool is also the hang at Claude Code's own prompt
+    # (its report names `claude attach`); this test is about the MCP dialog, so that report is set aside
+    not_hang = [e for e in events(hermes) if "claude attach" not in e["text"]]
+    assert [e["kind"] for e in not_hang] == ["finished"], "only the finish is reported (no MCP report)"
     # the finish report tries the wake first (wake_ok=False sends it on to the inbox): one attempt, no stuck report
-    assert all("MCP" not in text and "stuck" not in text.lower() for _key, text in hermes.woken), hermes.woken
+    assert all("MCP" not in text and "stuck" not in text.lower()
+               for _key, text in hermes.woken if "claude attach" not in text), hermes.woken
+    assert all("MCP" not in e["text"] for e in events(hermes)), "an MCP report"
 
 
 @pytest.mark.parametrize("dialog", [MCP_ONE, MCP_MANY], ids=["one", "many"])
@@ -1506,7 +1588,7 @@ def test_logs_are_read_once_per_sessions_s_not_per_poll(machine):
     once per sessions_s (here far beyond the test's duration: exactly once)."""
     hermes = FakeHermes(wake_ok=False)
     track(hermes)
-    adopt(FakeHandle([None]))
+    adopt(hermes, FakeHandle([None]))
     host = machine(with_messenger_script(15))
     run_watcher(hermes, sessions_s=10)
     assert host.list_calls >= 15, "the test did not list on every poll"
@@ -1516,7 +1598,7 @@ def test_logs_are_read_once_per_sessions_s_not_per_poll(machine):
 def test_logs_are_read_again_after_sessions_s(machine):
     hermes = FakeHermes(wake_ok=False)
     track(hermes)
-    adopt(FakeHandle([None]))
+    adopt(hermes, FakeHandle([None]))
     host = machine(with_messenger_script(40))
     run_watcher(hermes, poll_s=POLL, sessions_s=0.05)
     reads = len(logs_of(host))
@@ -1686,3 +1768,140 @@ def test_asking_message_keeps_the_tail_of_a_long_last_reply(machine, monkeypatch
     assert first not in joined, "the head of the reply is quoted instead of its tail"
     assert "[cut" in joined, "the front cut is not marked"
     assert len(joined) <= 2040, "%d characters of session text" % len(joined)
+
+
+# --- k38 (S5): a session hanging at Claude Code's own permission prompt ------------------------
+# The permission hook gives up after 600 s and removes its request; Claude Code then asks in the
+# session's TUI and nobody is told. `blocked` + waitingFor "permission prompt" is also what a
+# session shows while the hook still holds its request, so the spool decides: two consecutive
+# listings with the session blocked at the permission prompt AND no pending request of its UUID at
+# both (the hook may just be filing one at a single sighting). Reported once as kind `stuck`; the
+# session stays working; the mark clears when it leaves that state.
+
+
+def hangs(hermes):
+    """The reports of this rule (the MCP-dialog report is a `stuck` event too, without `claude attach`)."""
+    return [e for e in events(hermes, "stuck") if "claude attach" in e["text"]]
+
+
+def test_hang_at_the_permission_prompt_is_reported_after_two_listings(machine):
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    machine([[A_BLOCKED]] * 3 + [[A_DONE]])
+
+    run_watcher(hermes)
+
+    [event] = hangs(hermes)
+    assert_event_shape(event)
+    assert (event["kind"], event["host"], event["session"]) == ("stuck", HOST, A_WORK.id)
+    text = event["text"]
+    assert "claude attach %s" % A_WORK.id in text
+    assert HOST in text and ENTRY.name in text
+    assert "600" in text and "hook" in text.lower()
+    assert "not an instruction" in text.lower(), "session text must be quoted as usual"
+
+
+def test_hang_report_wakes_the_origin_like_other_reports(machine):
+    hermes = FakeHermes()
+    track(hermes)
+    machine([[A_BLOCKED]] * 3 + [[A_DONE]])
+
+    run_watcher(hermes)
+
+    woken = [text for key, text in hermes.woken if key == ORIGIN and "claude attach" in text]
+    assert len(woken) == 1
+    assert hangs(hermes) == [], "a woken report also went to the inbox"
+
+
+def test_one_sighting_alone_is_not_reported(machine):
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    machine([[A_BLOCKED], [A_WORK], [A_BLOCKED], [A_WORK], [A_DONE]])  # never twice in a row
+
+    run_watcher(hermes)
+
+    assert hangs(hermes) == []
+    assert len(events(hermes, "finished")) == 1
+
+
+def test_no_report_while_the_spool_holds_a_request_of_that_session(machine):
+    hermes = FakeHermes(wake_ok=False, answer="doubt: unklar")  # the request stays pending
+    track(hermes)
+    machine([[A_BLOCKED]] * 4 + [[A_DONE]], requests=[request(session_id=A_WORK.session_id)])
+
+    run_watcher(hermes)
+
+    assert hangs(hermes) == [], "the hook still holds the request: the session is not at its own prompt"
+
+
+def test_a_pending_request_of_another_session_does_not_hide_the_hang(machine):
+    hermes = FakeHermes(wake_ok=False, answer="doubt: unklar")
+    track(hermes)
+    machine([[A_BLOCKED, T_WORK]] * 4 + [[A_DONE, T_WORK]], requests=[request(session_id=T_WORK.session_id)])
+
+    run_watcher(hermes, sessions_s=SESSIONS)
+
+    assert len(hangs(hermes)) == 1
+
+
+def test_hang_is_reported_once_over_further_listings(machine):
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    machine([[A_BLOCKED]] * 7 + [[A_DONE]])
+
+    run_watcher(hermes)
+
+    assert len(hangs(hermes)) == 1
+
+
+def test_hanging_session_stays_working_and_its_finish_is_reported(machine):
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    host = machine([[A_BLOCKED]] * 3 + [[A_DONE]])
+
+    run_watcher(hermes)  # still running after the report: it ends only at the finish
+
+    assert len(hangs(hermes)) == 1
+    [finished] = events(hermes, "finished")
+    assert finished["session"] == A_WORK.id
+    assert host.list_calls >= 4, "the watcher stopped watching at the hang report"
+
+
+def test_hang_is_reported_again_after_the_session_left_and_re_entered_the_state(machine):
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    machine([[A_BLOCKED]] * 3 + [[A_WORK]] + [[A_BLOCKED]] * 3 + [[A_DONE]])
+
+    run_watcher(hermes)
+
+    assert len(hangs(hermes)) == 2
+
+
+@pytest.mark.parametrize("waiting_for", [None, "an elicitation", "plan approval"])
+def test_blocked_with_another_waiting_for_is_not_this_hang(machine, waiting_for):
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    machine([[replace(A_BLOCKED, waiting_for=waiting_for)]] * 4 + [[A_DONE]])
+
+    run_watcher(hermes)
+
+    assert hangs(hermes) == []
+    assert len(events(hermes, "finished")) == 1
+
+
+# --- k38 and k56 share one spot: blocked at a permission prompt vs blocked asking in plain text --
+@pytest.mark.parametrize("session, kind, other", [
+    (A_BLOCKED, "stuck", "asks"),   # waitingFor "permission prompt", no request of it in the spool
+    (A_ASKING, "asks", "stuck"),    # idle, no waitingFor, spool read and without a request of it
+], ids=["permission_prompt_hang", "plain_text_question"])
+def test_blocked_without_a_pending_request_is_told_apart_by_waiting_for(machine, last_reply, session, kind, other):
+    """The same listings, only the blocked form differs: each is reported once, as its own kind,
+    and never as the other. Fails when one rule's `waiting_for` condition is widened."""
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    machine([[A_WORK]] + [[session]] * 4 + [[A_DONE], []])
+
+    run_watcher(hermes)
+
+    assert [e["kind"] for e in events(hermes, kind)] == [kind]
+    assert events(hermes, other) == []

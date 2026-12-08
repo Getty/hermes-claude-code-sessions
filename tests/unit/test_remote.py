@@ -207,6 +207,59 @@ def test_output_comes_back_as_text_whatever_mode_the_child_is_read_in(monkeypatc
     assert done.err == ""
 
 
+def record_subprocess_run(monkeypatch):
+    """Wrap subprocess.run as the remote module sees it; return the list of captured kwargs."""
+    calls = []
+    real = subprocess.run
+
+    def spy(cmd, **kwargs):
+        calls.append(kwargs)
+        return real(cmd, **kwargs)
+
+    monkeypatch.setattr(remote_mod().subprocess, "run", spy)
+    return calls
+
+
+def test_stdin_goes_to_subprocess_as_utf8_bytes_with_lf_kept(monkeypatch):
+    # In text mode Windows turns "\n" into "\r\n" on the way to the child; the Linux host's bash
+    # then fails on the CRLF script. Bytes are written as they are, on every OS.
+    calls = record_subprocess_run(monkeypatch)
+    text = "#!/bin/bash\necho 'gr\u00fc\u00dfe \u2603'\n\nexit 0\n"
+
+    done = remote_mod().run(make_remote(), ["cat"], stdin=text)
+
+    [kwargs] = calls
+    assert isinstance(kwargs["input"], bytes)
+    assert kwargs["input"] == text.encode("utf-8")
+    assert b"\r" not in kwargs["input"]
+    assert not kwargs.get("text") and not kwargs.get("universal_newlines")
+    assert kwargs.get("encoding") is None and kwargs.get("errors") is None
+    assert done.rc == 0, done.err
+    assert done.out == text
+
+
+def test_stdin_bytes_leave_output_as_utf8_str_and_banner_stripped(login_profile, monkeypatch):
+    calls = record_subprocess_run(monkeypatch)
+    login_profile("echo 'banner line'")
+
+    done = remote_mod().run(make_remote(), ["cat"], stdin="a\nb \u00e4\n")
+
+    assert isinstance(calls[0]["input"], bytes)
+    assert isinstance(done.out, str) and isinstance(done.err, str)
+    assert done.out == "a\nb \u00e4\n"
+
+
+def test_no_stdin_still_hands_devnull_and_no_input(monkeypatch):
+    calls = record_subprocess_run(monkeypatch)
+
+    done = remote_mod().run(make_remote(), ["cat"])
+
+    [kwargs] = calls
+    assert kwargs.get("input") is None
+    assert kwargs["stdin"] == subprocess.DEVNULL
+    assert done.out == ""
+
+
 def test_timeout_raises_remote_error(monkeypatch):
     monkeypatch.setenv("FAKE_SSH_MODE", "hang")
     mod = remote_mod()
@@ -673,3 +726,128 @@ def test_spawn_marker_line_ending_in_crlf_is_still_found(login_profile, crlf_rem
     assert rc == 0
     assert text.replace("\r", "") == "real\n"
     assert "Welcome" not in text
+
+
+# --- no console window under Hermes Desktop on Windows (k35) ---------------------------------
+
+CREATE_NO_WINDOW = 0x08000000
+
+
+class _FakeProc:
+    """Stands in for a Popen: spawn() only needs attributes it can wrap or replace."""
+
+    def __init__(self):
+        import io
+
+        self.stdin, self.stdout, self.stderr = io.StringIO(), io.StringIO(""), io.StringIO("")
+
+
+def _pretend(monkeypatch, windows):
+    """Make the remote module see Windows (sys.platform 'win32' and subprocess.CREATE_NO_WINDOW
+    present) or not (sys.platform 'linux', no CREATE_NO_WINDOW). The decision must be taken per
+    call, not at import time, or this switch cannot reach it. os.name is left alone."""
+    if windows:
+        monkeypatch.setattr(sys, "platform", "win32")
+        monkeypatch.setattr(subprocess, "CREATE_NO_WINDOW", CREATE_NO_WINDOW, raising=False)
+    else:
+        monkeypatch.setattr(sys, "platform", "linux")
+        monkeypatch.delattr(subprocess, "CREATE_NO_WINDOW", raising=False)
+
+
+def _stub_run(monkeypatch):
+    calls = []
+
+    def fake(cmd, **kwargs):
+        calls.append(kwargs)
+        return subprocess.CompletedProcess(cmd, 0, b"", b"")
+
+    monkeypatch.setattr(remote_mod().subprocess, "run", fake)
+    return calls
+
+
+def _stub_popen(monkeypatch):
+    calls = []
+
+    def fake(cmd, **kwargs):
+        calls.append(kwargs)
+        return _FakeProc()
+
+    monkeypatch.setattr(remote_mod().subprocess, "Popen", fake)
+    return calls
+
+
+def test_run_hides_the_console_window_on_windows(monkeypatch):
+    """Contract: on Windows every ssh started by remote.run carries
+    creationflags=subprocess.CREATE_NO_WINDOW (0x08000000), so Hermes Desktop opens no console.
+
+    Hook relied on: sys.platform == "win32" and subprocess.CREATE_NO_WINDOW, both read at call time."""
+    _pretend(monkeypatch, windows=True)
+    calls = _stub_run(monkeypatch)
+
+    remote_mod().run(make_remote(), ["true"])
+
+    [kwargs] = calls
+    assert kwargs.get("creationflags") == CREATE_NO_WINDOW
+
+
+def test_spawn_hides_the_console_window_on_windows(monkeypatch):
+    """Contract: on Windows remote.spawn starts its ssh with
+    creationflags=subprocess.CREATE_NO_WINDOW (0x08000000).
+
+    Hook relied on: sys.platform == "win32" and subprocess.CREATE_NO_WINDOW, both read at call time."""
+    _pretend(monkeypatch, windows=True)
+    calls = _stub_popen(monkeypatch)
+
+    remote_mod().spawn(make_remote(), ["true"])
+
+    [kwargs] = calls
+    assert kwargs.get("creationflags") == CREATE_NO_WINDOW
+
+
+def test_run_passes_no_creationflags_elsewhere(monkeypatch):
+    """Contract: off Windows remote.run passes no non-zero creationflags (POSIX raises
+    ValueError on them), and still runs the command."""
+    _pretend(monkeypatch, windows=False)
+    calls = record_subprocess_run(monkeypatch)
+
+    done = remote_mod().run(make_remote(), ["echo", "hi"])
+
+    assert done.rc == 0 and done.out == "hi\n"
+    assert not calls[0].get("creationflags")
+
+
+def test_spawn_passes_no_creationflags_elsewhere(monkeypatch):
+    """Contract: off Windows remote.spawn passes no non-zero creationflags, and still starts."""
+    _pretend(monkeypatch, windows=False)
+    calls = []
+    real = subprocess.Popen
+
+    def spy(cmd, **kwargs):
+        calls.append(kwargs)
+        return real(cmd, **kwargs)
+
+    monkeypatch.setattr(remote_mod().subprocess, "Popen", spy)
+
+    proc = remote_mod().spawn(make_remote(), ["echo", "hi"])
+    try:
+        assert proc.stdout.readline() == "hi\n"
+    finally:
+        proc.stdin.close()
+        proc.wait(timeout=10)
+        proc.stdout.close()
+        proc.stderr.close()
+
+    assert not calls[0].get("creationflags")
+
+
+def test_lone_surrogate_in_stdin_does_not_raise_and_is_replaced(monkeypatch):
+    # json.loads of tool arguments can yield a lone surrogate; a strict encode would raise.
+    calls = record_subprocess_run(monkeypatch)
+    text = "a\ud800b"
+
+    done = remote_mod().run(make_remote(), ["cat"], stdin=text)
+
+    [kwargs] = calls
+    assert kwargs["input"] == b"a?b" == text.encode("utf-8", "replace")
+    assert done.rc == 0, done.err
+    assert done.out == "a?b"

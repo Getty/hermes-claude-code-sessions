@@ -51,8 +51,7 @@ Revision history for hermes-claude-code-sessions
     (kind stuck) for a blocked session.
   - The ssh_command setting (default ["ssh"], a program plus fixed
     arguments, e.g. Windows OpenSSH) sets the ssh every remote call uses;
-    the registry_path setting is gone, the hosts file is always
-    <HERMES_HOME>/claude-code-sessions.yaml.
+    the hosts file is always <HERMES_HOME>/claude-code-sessions.yaml.
   - A question a session started by Hermes asks the user (AskUserQuestion)
     is denied without a model call, with the instruction to ask in plain
     text and end the turn; the denial tells it that Hermes answers on the
@@ -65,4 +64,19 @@ Revision history for hermes-claude-code-sessions
     instructions cover the question, and otherwise asks the user.
   - Text sent to a remote command over ssh arrives as exactly its UTF-8,
     also when Hermes runs on Windows: the permission hook script and the
-    answers no longer reach the Linux host with CRLF line ends.
+    answers reach the remote machine with LF line ends, so bash runs them.
+  - On Windows the ssh calls start without a console window, so Hermes
+    Desktop opens none per call.
+  - A session started while the watcher lists a machine is no longer
+    forgotten: its finish is reported like any other.
+  - After a Hermes restart, claude_inbox list and claude_sessions list
+    start the watchers again for hosts with sessions still tracked as
+    working.
+  - A session left at Claude Code's own permission prompt after the hook
+    gave up is reported once (kind stuck, needs claude attach); answering
+    such a request that no longer waits says the same.
+  - Stopping a session Hermes did not start needs confirm; the confirm
+    question of stop and remove names the session's id, name and folder.
+  - A README says what the plugin does and how to install it; Hermes
+    0.23.6's install scan rates the plugin safe.
+  - plugin.yaml declares provides_tools, the three registered tools.

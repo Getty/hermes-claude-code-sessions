@@ -418,3 +418,40 @@ def test_read_logs_failure_raises_session_error(fake_claude, monkeypatch):
 
     with pytest.raises(s.SessionError):
         s.read_logs(make_remote(), "4d925968")
+
+
+# ---- remote_home without `printenv` (k40, S7) ---------------------------------------------------
+# Hermes' install-time scan rates any `printenv` as `dump_all_env` (high), which alone makes the plugin
+# CAUTION. The home must come from the host some other way.
+
+
+def run_spy(monkeypatch):
+    """Record the argv remote.run is given for the call, then run it for real (through fake_ssh)."""
+    seen = []
+    real = remote_mod().run
+
+    def spy(remote, argv, **kw):
+        seen.append(list(argv))
+        return real(remote, argv, **kw)
+
+    monkeypatch.setattr(remote_mod(), "run", spy)
+    return seen
+
+
+def test_remote_home_runs_no_printenv_and_returns_the_hosts_home(fake_claude, monkeypatch):
+    seen = run_spy(monkeypatch)
+
+    home = sessions_mod().remote_home(make_remote())
+
+    assert home == str(fake_claude / "home")
+    [argv] = seen
+    assert not any("printenv" in word for word in argv), argv
+
+
+@pytest.mark.parametrize("done", [(1, "", "boom"), (0, "\n", ""), (0, "relative\n", "")])
+def test_remote_home_still_rejects_failure_empty_and_relative_output(monkeypatch, done):
+    monkeypatch.setattr(remote_mod(), "run", lambda remote, argv, **kw: remote_mod().Completed(*done))
+
+    with pytest.raises(sessions_mod().SessionError):
+        sessions_mod().remote_home(make_remote())
+

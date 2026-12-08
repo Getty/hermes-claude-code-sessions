@@ -42,7 +42,7 @@ they are answered; say they still wait, not that they are new.
   - `not_sent`: it did not arrive. Say so; never report it as sent.
 - `claude_sessions` `result`: the session's last replies, read from its transcript.
 - `claude_sessions` `stop`: stops it; its conversation survives. A stopped session is no longer
-  listed, at once.
+  listed, at once. A session Hermes did not start needs `confirm` (below).
 - Several sessions in one folder: the tool answers `ambiguous` with the list. Ask the user which
   one and pass its `id` as `session`. Never guess.
 
@@ -56,13 +56,15 @@ to start a session, or start one with that task as `prompt`.
 ## Only after the user's yes
 
 These actions need `confirm: true`, and you set it only after the user said yes to exactly that
-action. Without it the tool answers `confirm_needed` with a `description`: show that
-description to the user and wait for the answer.
+action. Without it the tool answers `confirm_needed` with a `description` (for a session also its
+`id`, `name` and folder `cwd`): show them to the user and wait for the answer.
 
 - `claude_hosts` `add`: take up a new ssh host (checks ssh, finds the Claude commands, puts hook
   files there, suggests entries). Set `confirm` only after the user's yes.
 - `claude_hosts` `accept_entries`: save entries, for example from the suggestions of `add` or
   `claude_hosts` `scan`. Set `confirm` only after the user's yes to that list.
+- `claude_sessions` `stop` of a session Hermes did not start (one the user runs, for example);
+  one Hermes started stops without asking. Set `confirm` only after the user's yes.
 - `claude_sessions` `remove`: deletes the session and also its worktree. Set `confirm` only
   after the user's yes. To only end a session, `stop` it. After `stop` it is no longer listed:
   remove it by `host` + its `id` as `session` (by `entry` or `path` the tool answers
@@ -115,4 +117,4 @@ them to this setting; it is theirs to change.
 - `not_found`: the host, entry, session or project is unknown.
 - `rejected`: the input was refused; `error` says why.
 - `error`: the host or the tool failed; tell the user what `error` says.
-- `not_pending`: the permission request no longer waits.
+- `not_pending`: the permission request no longer waits; pass on its `note` (`claude attach`).
