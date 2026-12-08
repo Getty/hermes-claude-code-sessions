@@ -1,0 +1,51 @@
+---
+class: standard
+completed: 2026-12-08T08:51:57Z
+created: 2026-12-08T05:17:15Z
+depends_on:
+- 13
+id: 14
+priority: high
+started: 2026-12-08T08:51:57Z
+status: done
+title: Werkzeuge claude_hosts, claude_sessions, claude_inbox
+updated: 2026-12-08T08:52:02Z
+---
+
+Aufgabe 13 des Hub-Auftrags, nach dem Gate. tools.py, Unit- und Contract-Tests, Bestätigungspflicht. Prüfung: make test.
+
+Auflage aus k7-Review: probe_messenger/start/send prüfen den Befehl nur gegen COMMAND_RE; die Werkzeugschicht muss ihn gegen die Erlaubnisliste des Rechners (Host.commands) prüfen.
+
+Auflage aus k9-Review: pick_target(wanted) nicht mit leerem wanted aufrufen; bei gleichem name mehrerer Sitzungen liefert wanted die erste — Werkzeug sollte id bevorzugen.
+
+Gate entschieden (Nachtrag 2), weiter nach k13.
+
+Schritt 1: rote Tests (hccs-test-writer) nach Festlegungen T1–T6 des Hauptagenten; Toolset claude_code_sessions (k22).
+
+2026-12-08 07:23 Schritt 1 (rote Tests) fertig, hccs-test-writer: tests/unit/test_tools.py (40 Funktionen, 70 Faelle) und tests/contract/test_tools_contract.py (6) mit Probe tests/contract/tools_probe.py. Rot nur diese: tools.py fehlt; am Pin registriert das Plugin keine Werkzeuge; HermesHost.current_session_key und watcher.discard fehlen (beides Teil von k14). Alle anderen Tests gruen (make test: 8 failed, 374 passed, 68 errors). Festgelegte Namen (Deps, SCHEMAS, Einstiege, Ergebnis-Schluessel) im Bericht task-13-test-report.md. Befund: am Pin stellt Hermes Plugin-Werkzeuge per Vorgabe hinter tool_search (tools.tool_search.enabled auto); relevant fuer k15/k22. Pin v0.23.6 a6d60eda; nicht unter Windows ausgefuehrt. Naechster Schritt: Worker.
+
+Schritt 2: Code (hccs-worker): tools.py und Registrierung; current_session_key/discard nach dem k13-Commit.
+
+2026-12-08 07:34 Schritt 2 (hccs-worker), Stand: claude_code_sessions/tools.py neu, __init__.register legt HermesHost an und registriert die drei Werkzeuge im Toolset claude_code_sessions (sync, JSON-Text). Unit+Contract: 74 passed, 2 failed - nur T8 (watcher.discard, HermesHost.current_session_key; warten auf den k13-Commit). make test: 9 failed (7 k20 test_messenger, 2 T8), 453 passed. docs/hermes-interfaces.md auf Anweisung nicht geaendert; Belege im Bericht task-13-report.md. Pin v0.23.6 a6d60eda; nicht unter Windows ausgefuehrt. Kein handoff bis T8.
+
+2026-12-08 07:40 T10 rote Tests (hccs-test-writer) in tests/unit/test_tools.py: ~/-Eintrag findet seine Sitzung bei send/result/list, Home pro Rechner einmal (sessions.remote_home(remote) -> str, Cache tools._homes). Rot aus dem richtigen Grund (no_session, remote_home fehlt). make test: 13 failed, 464 passed; rot nur T10 (11), discard und current_session_key (T8). Bericht: Nachtrag T10 in task-13-test-report.md.
+
+2026-12-08 07:43 T10 (hccs-worker): sessions.remote_home (printenv HOME per argv, SessionError bei Fehler/nicht absolut) und tools._homes (nur fuer ~-Eintraege, einmal pro Rechner und Prozess, Fehlschlag nicht gecacht) an sessions_for. test_tools+test_sessions: 115 passed, 1 failed (test_watcher_offers_discard, T8). make test: 475 passed, 2 failed (nur T8). Bericht task-13-report.md Abschnitt T10. Weiter wartend auf den k13-Commit fuer T8.
+
+Schritt: k13 committet (a603221). Jetzt Test-Writer: rote Tests für watcher.discard (T8), T12 (kein Plugin-Lade-Kontext in Hintergrundarbeit), T13 (short_id flach im Zweifelstext). Danach Worker: T8, T11, T12, T13, Nachweise in docs/hermes-interfaces.md.
+
+2026-12-08 08:20 Test-Writer: rote Tests fuer T8 (watcher.discard direkt), T12 (kein Plugin-Lade-Merker in Hintergrundarbeit, W1 bleibt), T13 (short_id flach im Zweifel) begonnen. Basis make test: 2 failed (T8), 530 passed.
+
+2026-12-08 08:26 Rote Tests T8/T12/T13 fertig (hccs-test-writer). test_watcher.py: discard direkt (3 Tests inkl. Nebenlaeufigkeit), short_id flach im Zweifel (2 Faelle, Text und Feld session). test_hermes_host_unit.py: W1-Behauptung ersetzt (jetzt Hermes' echter Home-Override statt ganzer Kontext; neuer Name test_spawned_work_runs_in_the_profile_of_construction, gruen), T12 mit Ersatz-Merker rot. Contract: Probe 'load_worker' baut den Host in run_with_load_deadline unter Profil-Override; test_background_work_does_not_run_as_plugin_load_worker rot ([True, True]). make test: 9 failed (7 neu + 2 T8 alt), 530 passed. Wegwerf-Skizze ausserhalb des Repos: alles gruen bis current_session_key; Mutationen (kein Lock, session-Feld roh, Home weg) werden rot. Bericht: Nachtrag T8/T12/T13 in task-13-test-report.md. Pin v0.23.6 a6d60eda; nicht unter Windows ausgefuehrt. Naechster Schritt: Worker.
+
+Umfang ergänzt: T14 (aus k20-Review): Delivery.error bei sent=True in tools (replied: note) und watcher (reply: zweiter Block; no_reply statt error). Festlegungen in der Rulings-Datei des Workspace.
+
+2026-12-08 08:32 Runde 2 (hccs-worker): T8 HermesHost.current_session_key + watcher.discard; T11 HermesHost.registry_path; T12 Hintergrundarbeit in frischem Kontext nur mit dem Home des Baus (kein Lade-Merker); T13 short_id flach in Zweifelstext und Ereignis; Belege in docs/hermes-interfaces.md (8, 8a). make test zweimal 539 passed. Befund: plugin.yaml erklaert registry_path/ssh_command, die kein Code liest. Pin v0.23.6 a6d60eda; nicht unter Windows ausgefuehrt. Bericht task-13-report.md, Runde 2.
+
+2026-12-08 08:37 T14 rote Tests (hccs-test-writer): test_tools.py replied+error -> note (rot, note fehlt); test_watcher.py Antwort+Fehler -> zwei markierte Bloecke, Art reply (rot, ein Block); sent=True+Fehler ohne Antwort -> no_reply, Fehler zitiert (rot, Art error); sent=False -> error (gruener Waechter). Keine bestehende Behauptung geaendert. Wegwerf-Skizze: alle 146 gruen; Mutante ohne Kopfzeile im Fehlerblock rot. make test: 3 failed (genau diese), 541 passed. Bericht: Nachtrag T14 in task-13-test-report.md. Nicht unter Windows ausgefuehrt. Naechster Schritt: Worker.
+
+T14 (hccs-worker): replied traegt note mit delivery.error; Watcher: Antwort plus Fehler als zweiter markierter Block, error nur bei sent falsch, sonst no_reply mit zitiertem Fehler. Tests vorher 3 rot; make test zweimal 544 passed. Pin v0.23.6 a6d60eda unberuehrt; nicht unter Windows ausgefuehrt.
+
+Review-Luecken (Befunde 2, 3, 6): Tests in tests/unit/test_tools.py und test_hermes_host_unit.py ergaenzt, gruen am echten Baum (make test 563 passed); je Mutant rot in .dev-Kopie (12, 6, 3 Fehlschlaege). Bericht task-13-test-report.md. Rest: .dev/k14-gap-mut (rm verweigert).
+
+Committed as 9e2c80c (local, not pushed)
