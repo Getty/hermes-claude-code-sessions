@@ -1,0 +1,25 @@
+---
+claimed_at: 2026-12-08T05:38:11Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-08T05:38:11Z
+created: 2026-12-07T23:16:41Z
+depends_on:
+- 1
+id: 2
+priority: high
+started: 2026-12-08T05:38:11Z
+status: done
+title: 'Dev-Umgebung: gepinntes Hermes und make test'
+updated: 2026-12-08T05:38:17Z
+---
+
+Wie verksted: eine gepinnte Hermes-Revision in .dev/ (Wegwerf-Home, plugins.enabled in config.yaml statt hermes plugins enable), .venv mit pytest, Makefile-Ziele dev-env und test. Nie gegen das eigene Hermes-Home des Nutzers. Prüfung: make test läuft grün.
+
+Wird Aufgabe 1 des Hub-Auftrags agent-developer k32; Pin = Hermes-Desktop-Version des Maintainers auf Windows, bis dahin ad2b705.
+
+Hermes-Pin: v0.23.6 = a6d60eda2aa6d0bf59189a79647ca8e35600a141 (Maintainer, 2026-12-08), ersetzt ad2b705. Frage nach der Desktop-Version damit beantwortet.
+
+2026-12-08 05:25 Dev env done: Makefile + pytest.ini; Hermes v0.23.6 (a6d60eda) in .dev, make dev-env green, hermes --version shows v0.23.6, make test exits 5 (no tests yet, passed through). Report: .superpowers/sdd/2026-12-08-hccs-umsetzung/task-1-report.md
+
+2026-12-08 05:38 Committed as 700ad69 (Add the dev environment: Hermes v0.23.6 pinned in .dev, make test). Review passed; second make dev-env run not checkable (disk full, environment). No Changes entry: not user-visible. Not pushed.
