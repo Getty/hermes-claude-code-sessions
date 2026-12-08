@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""A stand-in for ssh in tests: runs the remote command locally with `sh -c`.
+
+Like ssh it takes options, a host, then the command (after an optional `--`, the words
+joined by spaces). Options and host are ignored, except that every call can be recorded.
+
+Behaviour is steered by environment variables, so one script covers every case:
+
+  FAKE_SSH_LOG   file; the received argument list is appended there as one JSON line
+  FAKE_SSH_MODE  unset/"run"  run the command, pass its exit code through
+                 "auth"       stderr "Permission denied (publickey).", exit 255
+                 "refused"    stderr "ssh: connect to host ... Connection refused", exit 255
+                 "hang"       never answers (sleeps), as an unreachable host that swallows packets
+"""
+import json
+import os
+import sys
+import time
+
+# ssh options that take a value as the next word.
+WITH_VALUE = set("bcDEeFIiJLlmOopQRSWw")
+
+args = sys.argv[1:]
+
+log = os.environ.get("FAKE_SSH_LOG")
+if log:
+    with open(log, "a") as fh:
+        fh.write(json.dumps(args) + "\n")
+
+i = 0
+while i < len(args) and args[i].startswith("-") and args[i] != "--":
+    i += 2 if args[i][1:2] in WITH_VALUE and len(args[i]) == 2 else 1
+host = args[i] if i < len(args) else None
+rest = args[i + 1:]
+if rest[:1] == ["--"]:
+    rest = rest[1:]
+if host is None or not rest:
+    sys.stderr.write("fake_ssh: usage: fake_ssh [options] host [--] command\n")
+    sys.exit(2)
+
+mode = os.environ.get("FAKE_SSH_MODE", "run")
+if mode == "auth":
+    sys.stderr.write("%s: Permission denied (publickey).\n" % host)
+    sys.exit(255)
+if mode == "refused":
+    sys.stderr.write("ssh: connect to host %s port 22: Connection refused\n" % host)
+    sys.exit(255)
+if mode == "hang":
+    time.sleep(60)
+    sys.exit(255)
+
+os.execvp("sh", ["sh", "-c", " ".join(rest)])
