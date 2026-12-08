@@ -1,0 +1,44 @@
+---
+claimed_at: 2026-12-08T11:03:55Z
+claimed_by: hccs-release-manager
+class: standard
+completed: 2026-12-08T11:03:55Z
+created: 2026-12-08T08:40:50Z
+id: 25
+priority: medium
+started: 2026-12-08T10:39:14Z
+status: done
+tags:
+- config
+- drift
+title: 'plugin.yaml declares settings no code reads: registry_path, ssh_command'
+updated: 2026-12-08T11:03:55Z
+---
+
+Found during k14. claude_code_sessions/plugin.yaml config_schema declares registry_path and ssh_command; Hermes shows both as user-changeable settings, but the code reads neither: the registry path is fixed at <HERMES_HOME>/claude-code-sessions.yaml (k14 ruling T11) and ssh is not configurable. Decide: wire them up (with tests) or drop them from config_schema. Done: settings shown by Hermes match what the code reads; make test green.
+
+Brief (Nachtrag 3): wire ssh_command (default ["ssh"], with test; on Windows the user picks e.g. Windows OpenSSH with it), drop registry_path from config_schema (fixed <HERMES_HOME>/claude-code-sessions.yaml, so in skill and docs). Step 1/4: failing tests except test_skill.py (hccs-test-writer); the skill part follows after k27 is committed.
+
+Step 1/4 done (hccs-test-writer): red tests in tests/unit/test_ssh_command.py (14) and tests/contract/test_hermes_host.py::test_ssh_command_reads_plugin_settings (+ ssh_command check in hermes_host_probe.py). API: HermesHost.ssh_command() -> tuple[str,...], invalid -> ('ssh',) + one warning; register builds Remote(host, ssh=hermes.ssh_command()); plugin.yaml drops registry_path. make test: 15 failed, 669 passed, all 15 mine; test_skill.py untouched, green. Not exercised on Windows.
+
+Step 2/4: code fix (hccs-worker): HermesHost.ssh_command, register wiring, plugin.yaml; skill/docs part after k27's commit.
+
+2026-12-08 10:48 Step 2/4 done (hccs-worker), not handed off (skill/docs step follows): HermesHost.ssh_command() (hermes_host.py) reads ctx.get_config('ssh_command', ['ssh']); not a non-empty list of non-empty strings -> ('ssh',) + one warning naming ssh_command. register builds Remote(host, ssh=hermes.ssh_command()) per Remote (only Remote construction in the package; tools/watcher/messenger use Deps.remote), because Hermes saves a setting without reloading the plugin (tui_gateway/methods_tools.py:1875-1903). plugin.yaml: registry_path dropped, ssh_command description says what it is for. Checked at Hermes a6d60eda2aa6: type list -> json field in the Plugins hub/hermes plugins config (hermes_cli/plugins_settings/fields.py:25-31); saving refuses a string but accepts a mapping, caught by ssh_command(); load-time type mismatch only warns (plugins_manifest.py:207-233). Recorded in docs/hermes-interfaces.md 8b. make test: 684 passed. Not exercised on Windows (Windows OpenSSH path).
+
+Code part green (684). docs/architecture.md §3/§5.2 updated by main. Step 1b: skill test (hccs-test-writer).
+
+2026-12-08 10:55 Step 1b skill tests: tests/unit/test_skill.py names claude-code-sessions.yaml in the Hermes home and the ssh_command setting; red until SKILL.md says so (skill at 110 of 120 lines).
+
+Step 2b: SKILL.md (hccs-worker) against 2 red skill tests.
+
+2026-12-08 11:00 Step 2b done (hccs-worker): SKILL.md gets a section 'Hosts file and ssh' (110 -> 118 of 120 lines): hosts and entries in <HERMES_HOME>/claude-code-sessions.yaml (fixed, read anew per call, hand-editable, invalid file refused); ssh program from plugin setting ssh_command, JSON list of program + fixed args (default ["ssh"], e.g. Windows OpenSSH path), set in Hermes' plugin settings or 'hermes plugins config claude_code_sessions'. Checked at Hermes a6d60eda2aa6: list -> json field (hermes_cli/plugins_settings/fields.py:25-31), CLI parse_json_value (plugins_settings/cli.py:145-159), command plugins_cmd.py:1193. make test: before 2 failed/684 passed (the two skill tests), after 686 passed. Not exercised on Windows.
+
+2026-12-08 11:00 k25 complete for review: ssh_command wired (HermesHost.ssh_command, Remote per call), registry_path dropped from plugin.yaml, docs 8b, skill section 'Hosts file and ssh'. make test: 686 passed. Hermes pin a6d60eda2aa6. Not exercised on Windows.
+
+Step 3/4: review (hccs-reviewer).
+
+2026-12-08 11:03 Review (hccs-reviewer): PASS, stays in review. make test: 686 passed, exit 0 (no skips). Wiring: the only Remote construction in the package is __init__.py:33 (Deps.remote -> Remote(host, ssh=hermes.ssh_command())); tools, discovery, permissions install/pending/answer, messenger (start_delivery), transcript, sessions and watcher all take the Remote from Deps.remote. ssh argv is a list into subprocess.run/Popen (remote.py:180,203), no shell=True on the Hermes side. Validation: mapping {a: b}, str, [], [''], non-str, None, int -> ('ssh',) + one warning (test_ssh_command.py parametrized). Hermes claims checked at a6d60eda2aa6: plugins_manifest.py:44-47, :143-160, :207-233; plugins_loader.py:582-600; plugins.py:624; plugins_settings/fields.py:25-35, :90-153; cli.py:145-164; methods_tools.py:1705, :1875-1903; plugin-settings-form.tsx:116,132-140,226; plugins_cmd.py:1193 + subcommands/plugins.py:218; ctx.get_config plugins_context.py:75-85 reads config per call (signature-cached). Non-blocking: (1) a running watcher keeps the Remote of its first ensure (watcher.py:211,223), so a changed ssh_command reaches its polls/answers only once it ends; __init__.py:31 and hermes-interfaces.md:249 say per Remote, true for tool calls only. (2) SKILL.md:107 'the host needs another ssh' - the setting is global on the Hermes side, not per host. (3) Pre-existing drift, candidate for its own card: poll_s/sessions_s are read (hermes_host.py:191-203) but not declared in config_schema, so Hermes shows them nowhere and its hub/CLI refuse them (fields.py:136-137); done criterion 'match' holds only in the declared->read direction. Not exercised on Windows.
+
+Review passed. Step 4/4: commit (hccs-release-manager); includes main's docs/architecture.md §3/§5.2. Review notes 1-3 go to new cards.
+
+Committed f87c1ac (hccs-release-manager); not pushed.
