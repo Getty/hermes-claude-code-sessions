@@ -156,6 +156,59 @@ def test_stdin_reaches_the_command():
     assert done.out == "line one\nline two\n"
 
 
+def record_subprocess_run(monkeypatch):
+    """Wrap subprocess.run as the remote module sees it; return the list of captured kwargs."""
+    calls = []
+    real = subprocess.run
+
+    def spy(cmd, **kwargs):
+        calls.append(kwargs)
+        return real(cmd, **kwargs)
+
+    monkeypatch.setattr(remote_mod().subprocess, "run", spy)
+    return calls
+
+
+def test_stdin_goes_to_subprocess_as_utf8_bytes_with_lf_kept(monkeypatch):
+    # In text mode Windows turns "\n" into "\r\n" on the way to the child; the Linux host's bash
+    # then fails on the CRLF script. Bytes are written as they are, on every OS.
+    calls = record_subprocess_run(monkeypatch)
+    text = "#!/bin/bash\necho 'gr\u00fc\u00dfe \u2603'\n\nexit 0\n"
+
+    done = remote_mod().run(make_remote(), ["cat"], stdin=text)
+
+    [kwargs] = calls
+    assert isinstance(kwargs["input"], bytes)
+    assert kwargs["input"] == text.encode("utf-8")
+    assert b"\r" not in kwargs["input"]
+    assert not kwargs.get("text") and not kwargs.get("universal_newlines")
+    assert kwargs.get("encoding") is None and kwargs.get("errors") is None
+    assert done.rc == 0, done.err
+    assert done.out == text
+
+
+def test_stdin_bytes_leave_output_as_utf8_str_and_banner_stripped(login_profile, monkeypatch):
+    calls = record_subprocess_run(monkeypatch)
+    login_profile("echo 'banner line'")
+
+    done = remote_mod().run(make_remote(), ["cat"], stdin="a\nb \u00e4\n")
+
+    assert isinstance(calls[0]["input"], bytes)
+    assert isinstance(done.out, str) and isinstance(done.err, str)
+    assert done.out == "a\nb \u00e4\n"
+
+
+def test_no_stdin_still_hands_devnull_and_no_input(monkeypatch):
+    calls = record_subprocess_run(monkeypatch)
+
+    done = remote_mod().run(make_remote(), ["cat"])
+
+    [kwargs] = calls
+    assert kwargs.get("input") is None
+    assert kwargs["stdin"] == subprocess.DEVNULL
+    assert done.out == ""
+
+
 def test_timeout_raises_remote_error(monkeypatch):
     monkeypatch.setenv("FAKE_SSH_MODE", "hang")
     mod = remote_mod()

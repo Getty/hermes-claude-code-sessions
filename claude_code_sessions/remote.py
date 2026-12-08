@@ -172,23 +172,31 @@ def _start_failed(remote: Remote, exc: OSError) -> RemoteError:
     return RemoteError(remote.host, "unreachable", "cannot start %s: %s" % (remote.ssh[0], exc))
 
 
+def _decode(data: bytes) -> str:
+    """UTF-8 with universal newlines, as text mode would have read it."""
+    return data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
+
+
 def run(remote: Remote, argv: list[str], *, cwd: str | None = None,
         stdin: str | None = None, timeout: float = 30) -> Completed:
     marker = _new_marker()
     cmd = _command_line(remote, argv, cwd, marker)
+    # Bytes, not text mode: on Windows text mode writes "\n" as "\r\n", and the Linux host's
+    # bash then fails on a script sent this way.
+    data = stdin.encode("utf-8") if stdin is not None else None
     try:
         proc = subprocess.run(
-            cmd, input=stdin, capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=timeout,
-            stdin=None if stdin is not None else subprocess.DEVNULL)
+            cmd, input=data, capture_output=True, timeout=timeout,
+            stdin=None if data is not None else subprocess.DEVNULL)
     except subprocess.TimeoutExpired:  # run() has already killed the child
         raise RemoteError(remote.host, "timeout", "no answer within %ss" % timeout) from None
     except FileNotFoundError as exc:
         raise _start_failed(remote, exc) from None
+    out, err = _decode(proc.stdout), _decode(proc.stderr)
     if proc.returncode == 255:
-        reason = "auth" if "Permission denied" in proc.stderr else "unreachable"
-        raise RemoteError(remote.host, reason, proc.stderr.strip())
-    return Completed(proc.returncode, strip_login_output(proc.stdout, marker), proc.stderr)
+        reason = "auth" if "Permission denied" in err else "unreachable"
+        raise RemoteError(remote.host, reason, err.strip())
+    return Completed(proc.returncode, strip_login_output(out, marker), err)
 
 
 def spawn(remote: Remote, argv: list[str], *, cwd: str | None = None) -> subprocess.Popen:

@@ -283,6 +283,43 @@ def test_install_sends_content_over_stdin_not_the_command_line(home, tmp_path):
     assert "PermissionRequest" not in log
 
 
+def record_stdin_inputs(monkeypatch):
+    """Capture every `input` the remote layer hands to subprocess.run."""
+    inputs = []
+    real = subprocess.run
+
+    def spy(cmd, **kwargs):
+        inputs.append(kwargs.get("input"))
+        return real(cmd, **kwargs)
+
+    monkeypatch.setattr(remote_mod().subprocess, "run", spy)
+    return inputs
+
+
+def test_install_writes_files_as_bytes_without_carriage_returns(home, monkeypatch):
+    # Text-mode stdin turns "\n" into "\r\n" on Windows; the hook script would then fail in bash.
+    inputs = record_stdin_inputs(monkeypatch)
+
+    permissions_mod().install(make_remote())
+
+    sent = [i for i in inputs if i is not None]
+    assert sent, "install sent nothing over stdin"
+    assert all(isinstance(i, bytes) for i in sent)
+    assert all(b"\r" not in i for i in sent)
+    assert HOOK.read_bytes() in sent
+
+
+def test_answer_sends_body_as_bytes_without_carriage_returns(home, monkeypatch):
+    put_req(home, "req-6", "2026-12-08T10:00:02Z")
+    inputs = record_stdin_inputs(monkeypatch)
+
+    permissions_mod().answer(make_remote(), "req-6", "deny", "n\u00f6 danke")
+
+    sent = [i for i in inputs if i is not None]
+    assert len(sent) == 1 and isinstance(sent[0], bytes)
+    assert b"\r" not in sent[0] and sent[0].endswith(b"\n")
+
+
 def test_install_is_idempotent(home):
     first = permissions_mod().install(make_remote())
     leftover = spool(home) / "keep.req"

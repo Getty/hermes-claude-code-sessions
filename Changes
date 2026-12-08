@@ -52,3 +52,5 @@ Revision history for hermes-claude-code-sessions
     arguments, e.g. Windows OpenSSH) sets the ssh every remote call uses;
     the registry_path setting is gone, the hosts file is always
     <HERMES_HOME>/claude-code-sessions.yaml.
+  - On Windows the permission hook script and its spool files reach the
+    remote machine with LF line ends, so bash runs them.
