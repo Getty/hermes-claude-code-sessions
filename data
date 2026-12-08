@@ -1,0 +1,16 @@
+---
+class: standard
+created: 2026-12-08T12:02:36Z
+id: 54
+priority: medium
+status: backlog
+tags:
+- skill
+title: 'Skill: model acts on trust and MCP dialogs itself instead of passing them
+  on'
+updated: 2026-12-08T17:34:18Z
+---
+
+Real Hermes run (k31): on "Workspace not trusted" from start, the model opened claude in tmux through the terminal tool and answered the trust and MCP dialogs on the user behalf; asked to fix missing hook files it read the plugin source and ran permissions.install through terminal. The skill should say plainly: pass such warnings to the user with what to do (open claude once in that folder), never work around them through terminal. Done: skill wording plus a skill test, make test green.
+
+Skill part landed in the k68 commit f1e5898 (skill forbids terminal/tmux on the host for the trust and MCP dialogs). Model-behaviour part stays open, checked live later.
