@@ -1,0 +1,21 @@
+---
+class: standard
+completed: 2026-12-08T09:33:49Z
+created: 2026-12-08T06:49:58Z
+id: 22
+priority: medium
+started: 2026-12-08T09:33:49Z
+status: done
+tags:
+- interfaces
+title: 'Toolset name for the Claude Code tools: hermes-verksted relies on claude_code_sessions'
+updated: 2026-12-08T09:33:54Z
+---
+
+From hermes-verksted k15 (2026-12-08, decision D1 a): a Verksted child session must not steer Claude Code sessions unless its .verksted.yaml names the hccs toolset explicitly. Verksted refuses a child start whose effective toolsets contain `claude_code_sessions` without an explicit list (desktop/plugin.js NAMED_ONLY_TOOLSETS). At HEAD 5205b75 hccs registers no tool yet, so the name was taken from the plugin name. Task here (with k14, tools.py): register claude_hosts/claude_sessions/claude_inbox under toolset `claude_code_sessions`, or note the chosen name on hermes-verksted k15 so Verksted follows it.
+
+Note from k14 (2026-12-08): the three tools register under toolset claude_code_sessions as planned. At the pin Hermes hides plugin tools behind tool_search/tool_describe/tool_call by default (tools.tool_search.enabled: auto); the model reaches them through tool_search.
+
+Erfüllt durch k14-Commit 9e2c80c: die drei Werkzeuge registrieren unter toolset claude_code_sessions; tests/contract/test_tools_contract.py prüft den Namen gegen den Pin v0.23.6. Wird mit dem nächsten Release-Manager-Lauf auf done gesetzt.
+
+Erfüllt durch 9e2c80c (k14)
