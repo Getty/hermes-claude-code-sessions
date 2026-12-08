@@ -10,9 +10,12 @@ one line (`notify_doubt`) and always into the open events. Every `sessions_s` (e
 a messenger is open) it lists the host's sessions: a tracked session that turns from working to
 finished wakes the conversation it came from, a session the host no longer lists drops out, a
 blocked one whose `claude logs` end on the new-MCP-servers dialog (read at most once per
-`sessions_s`) is reported once as stuck and no longer counts as working. A late reply of an adopted
-messenger, or its end without one, wakes that conversation too. Whatever cannot wake its
-conversation goes into the open events (`inbox`, `drain`, `discard`).
+`sessions_s`) is reported once as stuck and no longer counts as working. A working one that two
+consecutive listings show blocked at the permission prompt, with no request of it in the spool at
+either, hangs at Claude Code's own prompt (the hook gave up): reported once as stuck, it stays
+working; again only after it left that state. A late reply of an adopted messenger, or its end
+without one, wakes that conversation too. Whatever cannot wake its conversation goes into the open
+events (`inbox`, `drain`, `discard`).
 
 The watcher ends when none of its host's tracked sessions is working or blocked and no messenger
 is open; a session that is done or failed stays tracked (its task and origin are kept for a later
@@ -243,6 +246,11 @@ class Watcher:
         self._listed_at = float("-inf")    # when the last listing attempt started
         self._verdicts: dict[str, _judge.Verdict] = {}  # judged, answer not yet delivered
         self._logs_read_at: dict[str, float] = {}  # short id -> when its `claude logs` were last read
+        # the hang at Claude Code's own permission prompt (k38): see _note_prompts and _hanging
+        self._at_prompt: set[str] = set()      # working sessions the last listing shows at the prompt
+        self._prompt_checked = True            # the spool was read since that listing
+        self._sightings: dict[str, int] = {}   # short id -> consecutive listings at the prompt, spool empty
+        self._hang_reported: set[str] = set()  # reported, until the session leaves that state
 
     async def run(self) -> None:
         try:
@@ -302,6 +310,7 @@ class Watcher:
             return False
         self._listing, self._listing_at = listing, started
         finished = self._observe(listing, known)
+        self._note_prompts(listing)
         for short_id, record, info in finished:
             entry = _entry(record)
             text = _marked("Session %s on %s (entry %s) has finished (%s). Its name follows."
@@ -387,6 +396,44 @@ class Watcher:
                 _set_tracked(state, self.host, records)
         return finished
 
+    def _note_prompts(self, listing: list[sessions.SessionInfo]) -> None:
+        """Remember the working tracked sessions this listing shows blocked at the permission prompt;
+        the next read of the spool (`_hanging`) decides whether the hook still holds their request."""
+        records = _tracked(self.hermes.state, self.host)
+        at_prompt = {info.id for info in listing
+                     if info.state == "blocked" and info.waiting_for == "permission prompt"
+                     and (records.get(info.id) or {}).get("working")}
+        if not self._prompt_checked:  # the last listing was never held against the spool
+            self._sightings = {}
+        self._sightings = {sid: n for sid, n in self._sightings.items() if sid in at_prompt}
+        self._hang_reported &= at_prompt
+        self._at_prompt, self._prompt_checked = at_prompt, not at_prompt
+
+    def _hanging(self, requests) -> list[tuple[str, dict]]:
+        """The sessions that hang at Claude Code's own permission prompt, each reported once.
+
+        A session hangs there when two consecutive listings show it blocked at the permission
+        prompt and at both the spool holds no request of its UUID: the hook gave up on it.
+        Called with the first spool read after a listing.
+        """
+        if self._prompt_checked:
+            return []
+        self._prompt_checked = True
+        held = {r.session_id for r in requests}
+        records = _tracked(self.hermes.state, self.host)
+        hanging = []
+        for short_id in sorted(self._at_prompt):
+            record = records.get(short_id) or {}
+            uuid = record.get("session_id")
+            if not record.get("working") or not uuid or uuid in held:
+                self._sightings.pop(short_id, None)
+                continue
+            self._sightings[short_id] = self._sightings.get(short_id, 0) + 1
+            if self._sightings[short_id] >= 2 and short_id not in self._hang_reported:
+                self._hang_reported.add(short_id)
+                hanging.append((short_id, record))
+        return hanging
+
     # --- permission requests -------------------------------------------------------------------
 
     async def _requests(self) -> None:
@@ -395,6 +442,13 @@ class Watcher:
         except Exception:
             log.warning("claude_code_sessions: reading the requests on %s failed", self.host, exc_info=True)
             return
+        for short_id, record in self._hanging(requests):
+            text = _marked("Session %s on %s (entry %s) waits at Claude Code's own permission prompt: the "
+                           "permission hook no longer holds the request (it gives up after 600 s at most). "
+                           "Answer it in the session: claude attach %s on %s."
+                           % (_one_line(short_id), _one_line(self.host), _one_line(_entry(record).name),
+                              _one_line(short_id), _one_line(self.host)))
+            await self._deliver("stuck", record.get("origin", ""), short_id, text)
         judged = self._judged(requests)
         new = [r for r in requests if r.id not in judged]
         if not new:

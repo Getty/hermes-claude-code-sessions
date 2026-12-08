@@ -879,6 +879,20 @@ def test_inbox_answer_not_pending_clears_doubt(env):
     assert env.events == []
 
 
+def test_inbox_answer_not_pending_note_says_how_to_reach_a_session_still_waiting(env):
+    """k38 (S5): the hook gives up after 600 s and Claude Code then asks in the session's own
+    prompt. The doubt event carries `host` and `session` (the short id); the note names both."""
+    env.events[:] = [dict(DOUBT)]
+    env.raises["permissions.answer"] = NotPending("box1", "req-7")
+
+    out = env.call("claude_inbox", action="answer", id="ev-1", decision="allow")
+
+    assert out["status"] == "not_pending", out
+    assert "claude attach %s" % S_A.id in out["note"]
+    assert "box1" in out["note"]
+    assert "600" in out["note"]
+
+
 def test_inbox_answer_unknown_id_or_bad_decision_answers_nothing(env):
     env.events[:] = [dict(DOUBT), dict(FINISHED)]
     assert env.call("claude_inbox", action="answer", id="ev-9", decision="allow")["status"] == "not_found"

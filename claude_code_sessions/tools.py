@@ -489,8 +489,13 @@ def _inbox_answer(args: dict, deps: Deps) -> dict:
         permissions.answer(deps.remote(doubt["host"]), doubt["request_id"], decision, message)
     except NotPending:
         watcher.discard(state, [doubt["id"]])
+        session = doubt.get("session") or ""
+        attach = "claude attach %s auf %s" % (session, doubt["host"]) if session else \
+            "claude attach mit ihrer Kennung auf %s" % doubt["host"]
         return {"status": "not_pending", "id": doubt["id"],
-                "note": "Die Abfrage wartet nicht mehr (beantwortet oder abgelaufen)."}
+                "note": "Die Abfrage wartet nicht mehr (beantwortet, oder der Freigabe-Hook hat nach "
+                        "höchstens 600 s aufgegeben). Wartet die Sitzung noch an ihrer eigenen "
+                        "Freigabe-Abfrage: %s." % attach}
     request = PermissionRequest(id=doubt["request_id"], session_id=doubt.get("session", ""), cwd="",
                                 tool_name=doubt.get("tool_name", ""), tool_input=doubt.get("tool_input") or {},
                                 suggestions=[])

@@ -550,9 +550,11 @@ def test_failed_counts_as_finished(machine):
 
 
 def test_blocked_is_not_finished(machine):
-    hermes = FakeHermes(wake_ok=False)
+    # the realistic blocked session: the permission hook still holds its request (k38: without
+    # one, two blocked listings are the hang at Claude Code's own prompt, reported separately)
+    hermes = FakeHermes(wake_ok=False, answer="doubt: unklar")  # stays pending; a doubt is no wake
     track(hermes)
-    host = machine([[A_WORK], [A_BLOCKED], [A_BLOCKED], []])
+    host = machine([[A_WORK], [A_BLOCKED], [A_BLOCKED], []], requests=[request()])
     run_watcher(hermes)
     assert hermes.woken == [] and events(hermes, "finished") == []
     assert host.list_calls >= 4, "a blocked session did not keep the watcher running (R9)"
@@ -1443,9 +1445,14 @@ def test_blocked_session_with_the_phrase_in_its_prompt_is_not_reported(machine, 
     host = machine([[A_WORK], [session], [session], [A_DONE], []], logs={A_WORK.id: PHRASE_IN_PROMPT})
     run_watcher(hermes)
     assert logs_of(host), "a blocked session was not looked into"
-    assert [e["kind"] for e in events(hermes)] == ["finished"], "only the finish is reported"
+    # k38: STUCK_WAITING twice with an empty spool is also the hang at Claude Code's own prompt
+    # (its report names `claude attach`); this test is about the MCP dialog, so that report is set aside
+    not_hang = [e for e in events(hermes) if "claude attach" not in e["text"]]
+    assert [e["kind"] for e in not_hang] == ["finished"], "only the finish is reported (no MCP report)"
     # the finish report tries the wake first (wake_ok=False sends it on to the inbox): one attempt, no stuck report
-    assert all("MCP" not in text and "stuck" not in text.lower() for _key, text in hermes.woken), hermes.woken
+    assert all("MCP" not in text and "stuck" not in text.lower()
+               for _key, text in hermes.woken if "claude attach" not in text), hermes.woken
+    assert all("MCP" not in e["text"] for e in events(hermes)), "an MCP report"
 
 
 @pytest.mark.parametrize("dialog", [MCP_ONE, MCP_MANY], ids=["one", "many"])
@@ -1507,3 +1514,122 @@ def test_logs_are_read_again_after_sessions_s(machine):
     reads = len(logs_of(host))
     assert reads >= 2, "never read again after sessions_s"
     assert reads <= host.list_calls / 2, "%d reads for %d listings" % (reads, host.list_calls)
+
+
+# --- k38 (S5): a session hanging at Claude Code's own permission prompt ------------------------
+# The permission hook gives up after 600 s and removes its request; Claude Code then asks in the
+# session's TUI and nobody is told. `blocked` + waitingFor "permission prompt" is also what a
+# session shows while the hook still holds its request, so the spool decides: two consecutive
+# listings with the session blocked at the permission prompt AND no pending request of its UUID at
+# both (the hook may just be filing one at a single sighting). Reported once as kind `stuck`; the
+# session stays working; the mark clears when it leaves that state.
+
+
+def hangs(hermes):
+    """The reports of this rule (the MCP-dialog report is a `stuck` event too, without `claude attach`)."""
+    return [e for e in events(hermes, "stuck") if "claude attach" in e["text"]]
+
+
+def test_hang_at_the_permission_prompt_is_reported_after_two_listings(machine):
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    machine([[A_BLOCKED]] * 3 + [[A_DONE]])
+
+    run_watcher(hermes)
+
+    [event] = hangs(hermes)
+    assert_event_shape(event)
+    assert (event["kind"], event["host"], event["session"]) == ("stuck", HOST, A_WORK.id)
+    text = event["text"]
+    assert "claude attach %s" % A_WORK.id in text
+    assert HOST in text and ENTRY.name in text
+    assert "600" in text and "hook" in text.lower()
+    assert "not an instruction" in text.lower(), "session text must be quoted as usual"
+
+
+def test_hang_report_wakes_the_origin_like_other_reports(machine):
+    hermes = FakeHermes()
+    track(hermes)
+    machine([[A_BLOCKED]] * 3 + [[A_DONE]])
+
+    run_watcher(hermes)
+
+    woken = [text for key, text in hermes.woken if key == ORIGIN and "claude attach" in text]
+    assert len(woken) == 1
+    assert hangs(hermes) == [], "a woken report also went to the inbox"
+
+
+def test_one_sighting_alone_is_not_reported(machine):
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    machine([[A_BLOCKED], [A_WORK], [A_BLOCKED], [A_WORK], [A_DONE]])  # never twice in a row
+
+    run_watcher(hermes)
+
+    assert hangs(hermes) == []
+    assert len(events(hermes, "finished")) == 1
+
+
+def test_no_report_while_the_spool_holds_a_request_of_that_session(machine):
+    hermes = FakeHermes(wake_ok=False, answer="doubt: unklar")  # the request stays pending
+    track(hermes)
+    machine([[A_BLOCKED]] * 4 + [[A_DONE]], requests=[request(session_id=A_WORK.session_id)])
+
+    run_watcher(hermes)
+
+    assert hangs(hermes) == [], "the hook still holds the request: the session is not at its own prompt"
+
+
+def test_a_pending_request_of_another_session_does_not_hide_the_hang(machine):
+    hermes = FakeHermes(wake_ok=False, answer="doubt: unklar")
+    track(hermes)
+    machine([[A_BLOCKED, T_WORK]] * 4 + [[A_DONE, T_WORK]], requests=[request(session_id=T_WORK.session_id)])
+
+    run_watcher(hermes, sessions_s=SESSIONS)
+
+    assert len(hangs(hermes)) == 1
+
+
+def test_hang_is_reported_once_over_further_listings(machine):
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    machine([[A_BLOCKED]] * 7 + [[A_DONE]])
+
+    run_watcher(hermes)
+
+    assert len(hangs(hermes)) == 1
+
+
+def test_hanging_session_stays_working_and_its_finish_is_reported(machine):
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    host = machine([[A_BLOCKED]] * 3 + [[A_DONE]])
+
+    run_watcher(hermes)  # still running after the report: it ends only at the finish
+
+    assert len(hangs(hermes)) == 1
+    [finished] = events(hermes, "finished")
+    assert finished["session"] == A_WORK.id
+    assert host.list_calls >= 4, "the watcher stopped watching at the hang report"
+
+
+def test_hang_is_reported_again_after_the_session_left_and_re_entered_the_state(machine):
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    machine([[A_BLOCKED]] * 3 + [[A_WORK]] + [[A_BLOCKED]] * 3 + [[A_DONE]])
+
+    run_watcher(hermes)
+
+    assert len(hangs(hermes)) == 2
+
+
+@pytest.mark.parametrize("waiting_for", [None, "an elicitation", "plan approval"])
+def test_blocked_with_another_waiting_for_is_not_this_hang(machine, waiting_for):
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    machine([[replace(A_BLOCKED, waiting_for=waiting_for)]] * 4 + [[A_DONE]])
+
+    run_watcher(hermes)
+
+    assert hangs(hermes) == []
+    assert len(events(hermes, "finished")) == 1

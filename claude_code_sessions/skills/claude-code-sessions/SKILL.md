@@ -115,4 +115,4 @@ them to this setting; it is theirs to change.
 - `not_found`: the host, entry, session or project is unknown.
 - `rejected`: the input was refused; `error` says why.
 - `error`: the host or the tool failed; tell the user what `error` says.
-- `not_pending`: the permission request no longer waits.
+- `not_pending`: the permission request no longer waits; pass on its `note` (`claude attach`).

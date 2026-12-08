@@ -61,3 +61,6 @@ Revision history for hermes-claude-code-sessions
   - After a Hermes restart, claude_inbox list and claude_sessions list
     start the watchers again for hosts with sessions still tracked as
     working.
+  - A session left at Claude Code's own permission prompt after the hook
+    gave up is reported once (kind stuck, needs claude attach); answering
+    such a request that no longer waits says the same.
