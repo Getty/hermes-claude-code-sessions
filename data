@@ -1,0 +1,14 @@
+---
+class: standard
+created: 2026-12-09T01:22:39Z
+id: 83
+priority: low
+status: backlog
+tags:
+- windows
+- wrappers
+title: Wrapper commands (claude_with_*) as start command on a Windows host
+updated: 2026-12-09T01:22:39Z
+---
+
+k77 starts Claude Code natively on Windows hosts and rejects a claude_with_* start there: ACK wrappers on Windows are a bash script plus a .cmd shim (@"<bash.exe>" "%~dp0claude_with_<name>" %*), so they cannot be started natively; through the .cmd, cmd.exe interprets & | ^ %VAR% in a prompt, through bash.exe Git-Bash rewrites posix-looking arguments, and switching that off leaks into the Claude Code daemon (k77 step 6). Find a way (e.g. resolve what the wrapper sets and start claude natively with that env, or pass the prompt on stdin) and check it live. Check: make test, live on the Windows test VM.
