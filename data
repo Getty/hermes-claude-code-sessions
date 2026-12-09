@@ -1,0 +1,14 @@
+---
+class: standard
+created: 2026-12-09T05:20:24Z
+id: 87
+priority: medium
+status: backlog
+tags:
+- watcher
+- logging
+title: A host that stays unreachable floods the log with a traceback on every poll
+updated: 2026-12-09T05:20:24Z
+---
+
+Seen in the k79 live run: a test Hermes home still had a host whose ssh target was gone. The watcher logged a full traceback ("listing the sessions on <host> failed", watcher.py around line 329) on every poll, 130+ KB of output in one run. Expected: one line per failure kind and a rate limit or backoff while the host stays down, the full traceback once at most.
