@@ -233,7 +233,7 @@ Hermes führt keinen Admin-Befehl selbst aus. Ein Teil des Tests ist, ob Hermes 
 - `claude_with_*`-Wrapper werden auf Windows-Rechnern abgelehnt (k83); UNC-Ordner
   (`\\server\freigabe`) als Eintrag ebenso.
 - Zwei Hermes auf denselben Windows-Rechner (etwa Linux-Hermes und Desktop): jedes sieht und
-  beantwortet die Freigabe-Anfragen des anderen (k86). Für diesen Test nur ein Hermes.
+  beantwortet die Freigabe-Anfragen des anderen (k46). Für diesen Test nur ein Hermes.
 - `send` meldete im Live-Lauf immer „gesendet", nie die Antwort direkt; sie kam über „Wie steht
   die Sitzung?" (k88). Die Boten-Sitzungen bleiben danach einige Minuten in `claude agents`
   gelistet.

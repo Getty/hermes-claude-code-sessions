@@ -265,15 +265,15 @@ Einschränkungen zur Tabelle:
   aus Linux war die `allow`-Zeile zweimal rot: in einem Lauf fragte die Sitzung zuerst ein
   PowerShell-`Test-Path`, und der `allow` des Treibers beantwortete diese Abfrage; in einem
   schlanken Lauf, der parallel zu einer Runde von Richtung 2 lief, nahm das Hermes der
-  localhost-Runde die Abfrage (k86). In Runden von Richtung 2 fehlte mehrmals eine Abfrage
+  localhost-Runde die Abfrage (k46). In Runden von Richtung 2 fehlte mehrmals eine Abfrage
   (Zeilen `allow` oder `deny` rot). In einem cmd.exe-Lauf (schlank) fehlten beide Abfragen: das
   Modell verweigerte die Schreibaktion, also entstand keine Abfrage (das vollständige `result` und
   `claude_inbox` zeigen je eine Ablehnung für beide Schreib-Anfragen). Die rote
   Zeile im Git-Bash-Lauf mit `allow` und `deny` in einer Sitzung kam dagegen von einer Abfrage zu
-  viel: das `deny` wurde zweimal gefragt. Ein k86-Fall wurde direkt beobachtet:
+  viel: das `deny` wurde zweimal gefragt. Ein k46-Fall wurde direkt beobachtet:
   in einer Runde von Richtung 2 beantwortete der Treiber die Abfrage einer Sitzung, die eine
   parallel laufende Runde von Richtung 1 gestartet hatte (zwei Hermes-Instanzen am selben Spool);
-  die übrigen k86-Zuordnungen sind gedeutet, nicht einzeln nachgemessen.
+  die übrigen k46-Zuordnungen sind gedeutet, nicht einzeln nachgemessen.
 - Die Schlussprüfung „keine Sitzung übrig“ (`agents-after`) war in **jedem** Lauf rot, auch in den
   letzten je Spalte: `claude agents` listete danach Einträge ohne `id` (die Boten von `send`,
   `claude -p`, `kind` interactive; k88). Das ist die Kennzahl des Treibers, nicht eine übrig
@@ -285,7 +285,7 @@ Einschränkungen zur Tabelle:
 
 | Karte | Befund |
 |---|---|
-| k86 | Zwei Hermes-Instanzen am selben Windows-Rechner teilen den Hook-Spool des Nutzers: die zweite listete und beantwortete die Abfrage einer Sitzung der ersten, die erste sah ihre Abfrage nie. Nicht Windows-spezifisch. |
+| k46 | Zwei Hermes-Instanzen am selben Windows-Rechner teilen den Hook-Spool des Nutzers: die zweite listete und beantwortete die Abfrage einer Sitzung der ersten, die erste sah ihre Abfrage nie. Nicht Windows-spezifisch; bekannt seit k46 (G3), hier erstmals live beobachtet. |
 | k87 | Ein Rechner, der nicht mehr erreichbar bleibt, füllt das Protokoll mit einem vollständigen Traceback je Abfrage des Watchers (über 130 KB in einem Lauf). |
 | k88 | `send` an einen Windows-Rechner antwortete immer `sent`, nie `replied`; zudem blieben die Boten (`claude -p`, `kind` interactive, ohne `id`) bis zu vier Minuten in `claude agents` gelistet. Ein früherer Lauf (k32) hatte noch `replied` nach etwa 16 s. |
 | k89 | Lehren für die Anleitung: `administrators_authorized_keys` kann ohne letzten Zeilenumbruch enden, ein einfaches Anhängen klebt den neuen Schlüssel an die letzte Zeile; den Host-Schlüssel einmal ohne Terminal-Abfrage annehmen (`ssh -o StrictHostKeyChecking=accept-new <host> exit`); Wortlaut zu Windows PowerShell 5.1 (teilweise geprüft) und pwsh 7 (ungeprüft). |
@@ -314,4 +314,4 @@ ist wieder entfernt. Das Transkript jeder Sitzung bleibt wie unter Linux bei Cla
   -Rechner; andere Modelle als Haiku; Claude Code über npm (`claude.cmd`), UNC-Ordner und
   `claude_with_`-Wrapper (laut Anleitung nicht unterstützt).
 - Dass `send` eine Antwort in `reply_wait_s` bekommt (k88) und die Trennung der Hermes-Instanzen
-  am Spool (k86).
+  am Spool (k46).
