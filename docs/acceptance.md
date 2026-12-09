@@ -1,7 +1,8 @@
 # Abnahme unter Linux (k16)
 
 Gefahren am 2026-12-08 mit `tests/live/test_acceptance.py` (nur mit `HCCS_LIVE=1`, sonst
-übersprungen). **Nicht unter Windows ausgeführt**; die Windows-Abnahme ist eine eigene Karte.
+übersprungen). **Nicht unter Windows ausgeführt**; die Abnahme mit Windows als Zielrechner (k79) steht im
+letzten Abschnitt dieser Datei.
 
 | | |
 |---|---|
@@ -176,7 +177,7 @@ rm` behält die Unterhaltung); der Test lässt sie dort liegen.
 
 ## Nicht geprüft
 
-- Windows, Hermes Desktop, ein echtes Hermes-Gateway, echte Unterhaltungen (Weck-Texte nur
+- Windows (dieser Abschnitt; siehe „Abnahme mit Windows als Zielrechner (k79)“ unten), Hermes Desktop, ein echtes Hermes-Gateway, echte Unterhaltungen (Weck-Texte nur
   aufgezeichnet), ein echtes Modell für die Beurteilung.
 - Echtes ssh zu einem anderen Rechner; Login-Profile anderer Rechner.
 - `deny` und `claude_inbox answer` (ein Zweifel als offenes Ereignis kam in den Läufen 4–9 vor,
@@ -186,3 +187,131 @@ rm` behält die Unterhaltung); der Test lässt sie dort liegen.
   nicht.
 - Ein Projektordner, der am MCP-Dialog hängt, ist nur beobachtet (erster Lauf), nicht als Test
   festgehalten.
+
+# Abnahme mit Windows als Zielrechner (k79)
+
+Gefahren am 2026-12-09 von Hand-Treibern, die die Werkzeuge über Hermes' `handle_function_call`
+rufen (kein Test unter `tests/live/`; Treiber und Rohdaten liegen unter `.dev/` und gehören nicht
+ins Repository). Die Schritte folgen Architektur 7.2. **Auf Windows ausgeführt, aber nur auf
+einem einzigen Windows-Testrechner (eine VM) und nur mit Haiku**; andere Windows-Fassungen,
+Hermes Desktop und ein echtes Gateway sind nicht geprüft.
+
+| | |
+|---|---|
+| Plugin | Commit `559ccfd` |
+| Claude Code | 2.1.340 auf dem Windows-Testrechner |
+| Hermes-Pin | v0.23.6 = `a6d60eda2aa6d0bf59189a79647ca8e35600a141` (`.dev/hermes-agent`, Python aus `.dev/venv`) |
+| Modell der Sitzungen | Haiku (Eintrag `model: haiku`) |
+| Richtung 1 | Linux-Entwicklungsrechner → Windows-Testrechner, Wegwerf-Hermes-Home unter `.dev/`, echtes ssh |
+| Richtung 2 | Windows-Testrechner → sich selbst (`localhost`), Hermes-Home des Testrechners mit dem Plugin auf `559ccfd`, ssh-Schlüssel nach der Anleitung `references/windows-host.md` eingerichtet (danach wieder entfernt); ssh aus dem Git for Windows des Hermes (PortableGit) |
+| Shell-Fälle | sshd-`DefaultShell` Git-Bash und cmd.exe (Standard, Wert gelöscht), je in beiden Richtungen; Windows PowerShell 5.1 nur aus Linux |
+| Beurteilung (Richter) | nicht geprüft |
+
+## Was gefahren wurde
+
+Je Richtung und Shell-Fall dieselbe Folge, so wie Hermes die Werkzeuge ruft: `claude_hosts add`
+(ohne, dann mit `confirm`), `scan` und `accept_entries` (Pfade der Form `C:/Users/<user>/…`),
+`claude_sessions start` mit der Anführungszeichen-Falle (`'a' "b" $HOME `x` & %PATH% ^ !x! ; | < >`
+und ein Backslash am Ende) und mit einem Prompt von 12000 Zeichen, ein nie vertrauter Ordner mit
+`.mcp.json` (k68-Bestätigung), `send` mit Herkunftsangabe (k69), eine Berechtigungsabfrage,
+beantwortet über `claude_inbox` (einmal `allow`, einmal `deny`), `result`, `stop` und `remove`
+über `host` + `session`. Der Richter ist nicht geprüft (er hatte keinen funktionierenden Modellzugang,
+darum gingen alle Abfragen an `claude_inbox`); geprüft ist
+die Leitung Abfrage → `claude_inbox` → Antwort, nicht ein Urteil des Modells.
+
+Die Byte-Prüfung des Prompts ist genau diese: Die erste Nutzernachricht im Transkript ist der
+gesendete Prompt **plus** die Zeigerzeile aus `provenance.py` (`(How my answers reach you is in the
+system prompt: through Hermes.)`, so gewollt); verglichen wird, dass der gesendete Prompt ein
+byte-identischer Präfix dieser Nachricht ist. Das Transkript hat genau eine Nutzernachricht.
+
+Die `DefaultShell` des Windows-Testrechners wurde je Runde umgestellt und nach jeder Umstellung
+zurückgesetzt und zurückgelesen (Ausgangswert Git-Bash, der cmd.exe-Fall heißt: Wert nicht gesetzt).
+
+## Ergebnis je Richtung × Shell × Schritt
+
+Ja = bestanden, – = nicht gefahren.
+
+Herkunft der Zellen je Spalte (jede ist eine Zeile eines eigenen Laufs des Treibers):
+
+- Linux→Win Git-Bash: ein Lauf (der zweite; der erste zählt nicht, siehe unten).
+- Linux→Win PowerShell 5.1: ein Lauf.
+- Win→localhost Git-Bash: ein Lauf.
+- Linux→Win cmd.exe und Win→localhost cmd.exe: **je zwei Läufe zusammengesetzt**. Langer Prompt und
+  `.mcp.json` stammen aus einem Lauf, die Berechtigungszeile aus einem späteren, der kürzer war
+  (Richtung 1: ein schlanker Lauf mit `add`, `scan`, `start`, `send`, Berechtigung, `result`,
+  `stop` und `remove`, ohne langen Prompt und ohne `.mcp.json`; Richtung 2: ein Lauf mit `add`,
+  `scan`, `start`, `send` und `allow` und `deny` in einer Sitzung, ohne `result`, `stop` und
+  `remove`). In Richtung 1 waren die übrigen Zeilen in beiden Läufen grün, soweit sie in beiden liefen. In
+  Richtung 2 stammen `result`, `stop` und `remove` allein aus dem früheren Lauf.
+
+| Schritt | Linux→Win Git-Bash | Linux→Win cmd.exe | Linux→Win PowerShell 5.1 | Win→localhost Git-Bash | Win→localhost cmd.exe |
+|---|---|---|---|---|---|
+| `add` (os `windows`, Git-Bash gefunden, Hook, `messenger_ok`) | Ja | Ja | Ja | Ja | Ja |
+| `scan` + `accept_entries` (`C:/`-Pfade) | Ja | Ja | Ja | Ja | Ja |
+| `start`, Falle + Backslash am Ende; Transkript = Prompt + Zeigerzeile | Ja | Ja | Ja | Ja | Ja |
+| `start`, 12000 Zeichen | Ja | Ja | – | Ja | Ja |
+| nie vertrauter Ordner mit `.mcp.json`: `confirm_needed` (`trust` + `mcp_servers`), `confirm`, kein Dialog-Hänger, Vertrauensschlüssel `C:/…` in `.claude.json` | Ja | Ja | – | Ja | Ja |
+| `send`, gerahmt, „interpreted“ | Ja | Ja | Ja | Ja | Ja |
+| Berechtigungsabfrage `allow` und `deny` über `claude_inbox` | Ja | Ja | – | Ja | Ja |
+| `result`, `stop`, `remove` (danach nicht mehr in `claude agents`) | Ja | Ja | Ja | Ja | Ja |
+
+Einschränkungen zur Tabelle:
+
+- `send` antwortete in jedem Lauf mit `sent`, nie mit `replied`; die Antwort (`PONG`) kam erst über
+  `result`. „Ja“ heißt hier: gerahmt und zugestellt, nicht: Antwort in `reply_wait_s` (k88).
+- Zwischenrunden hatten rote Zeilen, in beiden Richtungen und aus verschiedenen Gründen:
+  der Treiber der ersten Git-Bash-Runde aus Linux erwartete die Zeigerzeile noch nicht (rote
+  Zeilen für Transkript, Langprompt und Berechtigung, ein Fehler des Treibers, kein Fehler des Plugins); in den cmd.exe-Runden
+  aus Linux war die `allow`-Zeile zweimal rot: in einem Lauf fragte die Sitzung zuerst ein
+  PowerShell-`Test-Path`, und der `allow` des Treibers beantwortete diese Abfrage; in einem
+  schlanken Lauf, der parallel zu einer Runde von Richtung 2 lief, nahm das Hermes der
+  localhost-Runde die Abfrage (k86). In Runden von Richtung 2 fehlte mehrmals eine Abfrage
+  (Zeilen `allow` oder `deny` rot). In einem cmd.exe-Lauf (schlank) fehlten beide Abfragen: das
+  Modell verweigerte die Schreibaktion, also entstand keine Abfrage (das vollständige `result` und
+  `claude_inbox` zeigen je eine Ablehnung für beide Schreib-Anfragen). Die rote
+  Zeile im Git-Bash-Lauf mit `allow` und `deny` in einer Sitzung kam dagegen von einer Abfrage zu
+  viel: das `deny` wurde zweimal gefragt. Ein k86-Fall wurde direkt beobachtet:
+  in einer Runde von Richtung 2 beantwortete der Treiber die Abfrage einer Sitzung, die eine
+  parallel laufende Runde von Richtung 1 gestartet hatte (zwei Hermes-Instanzen am selben Spool);
+  die übrigen k86-Zuordnungen sind gedeutet, nicht einzeln nachgemessen.
+- Die Schlussprüfung „keine Sitzung übrig“ (`agents-after`) war in **jedem** Lauf rot, auch in den
+  letzten je Spalte: `claude agents` listete danach Einträge ohne `id` (die Boten von `send`,
+  `claude -p`, `kind` interactive; k88). Das ist die Kennzahl des Treibers, nicht eine übrig
+  gebliebene Sitzung des Laufs; die Sitzungen der Läufe waren gestoppt und entfernt (siehe „Aufräumen“).
+- `localhost` lief mit dem ssh aus Hermes' PortableGit; das Windows-eigene OpenSSH als
+  Plugin-ssh (`ssh_command`) lief nicht.
+
+## Befunde
+
+| Karte | Befund |
+|---|---|
+| k86 | Zwei Hermes-Instanzen am selben Windows-Rechner teilen den Hook-Spool des Nutzers: die zweite listete und beantwortete die Abfrage einer Sitzung der ersten, die erste sah ihre Abfrage nie. Nicht Windows-spezifisch. |
+| k87 | Ein Rechner, der nicht mehr erreichbar bleibt, füllt das Protokoll mit einem vollständigen Traceback je Abfrage des Watchers (über 130 KB in einem Lauf). |
+| k88 | `send` an einen Windows-Rechner antwortete immer `sent`, nie `replied`; zudem blieben die Boten (`claude -p`, `kind` interactive, ohne `id`) bis zu vier Minuten in `claude agents` gelistet. Ein früherer Lauf (k32) hatte noch `replied` nach etwa 16 s. |
+| k89 | Lehren für die Anleitung: `administrators_authorized_keys` kann ohne letzten Zeilenumbruch enden, ein einfaches Anhängen klebt den neuen Schlüssel an die letzte Zeile; den Host-Schlüssel einmal ohne Terminal-Abfrage annehmen (`ssh -o StrictHostKeyChecking=accept-new <host> exit`); Wortlaut zu Windows PowerShell 5.1 (teilweise geprüft) und pwsh 7 (ungeprüft). |
+
+Eine Beobachtung ohne Karte: Der Bote (`claude -p`, über Git-Bash gestartet) startete den
+`claude --bg`-Dienst nicht (eine Messung, vorher kein `claude`-Prozess und kein Dienst).
+
+## Aufräumen
+
+Jede gestartete Sitzung wurde gestoppt und entfernt; `claude agents` des Windows-Testrechners
+(und die Liste auf dem Linux-Entwicklungsrechner) war vor und nach den Läufen so wie vorher, auf dem
+Windows-Testrechner leer. Ein frischer Schnappschuss nach allen Läufen (`claude agents --json` auf dem
+Windows-Testrechner, nur gelesen, nichts gestoppt) war eine leere Liste; keine Sitzung aus diesen Läufen
+(Ordner `hccs-k79-*`) ist übrig. Die `DefaultShell` ist nach jeder Umstellung zurückgesetzt und
+zurückgelesen (Git-Bash, keine abweichende Option). Der für Richtung 2 eingerichtete ssh-Schlüssel
+ist wieder entfernt. Das Transkript jeder Sitzung bleibt wie unter Linux bei Claude Code liegen.
+
+## Nicht geprüft
+
+- **Windows PowerShell 5.1** als `DefaultShell`: nur aus Linux gefahren, und dort `add`, `scan`,
+  `start` mit Falle, `send`, `result`, `stop`, `remove`. Nicht gefahren: der lange Prompt, die
+  `.mcp.json`-Bestätigung, die Berechtigungsabfrage und `localhost`.
+- **pwsh 7** als `DefaultShell`; das Windows-eigene OpenSSH als Plugin-ssh (`ssh_command`).
+- Der **Richter** (Beurteilung durch ein Modell), `claude_sessions list` und `open`.
+- Hermes Desktop, ein echtes Hermes-Gateway, echte Unterhaltungen; mehrere Windows-Fassungen oder
+  -Rechner; andere Modelle als Haiku; Claude Code über npm (`claude.cmd`), UNC-Ordner und
+  `claude_with_`-Wrapper (laut Anleitung nicht unterstützt).
+- Dass `send` eine Antwort in `reply_wait_s` bekommt (k88) und die Trennung der Hermes-Instanzen
+  am Spool (k86).

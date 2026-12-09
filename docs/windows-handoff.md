@@ -2,8 +2,9 @@
 
 Für den Maintainer, Schritt für Schritt. Das Plugin lief am 2026-12-08 in einem echten Hermes
 v0.23.6 (`a6d60eda`) unter Linux mit Modell und unter Windows 11 im CLI-Backend (ohne
-Desktop-Oberfläche, ohne Modell). **Die Desktop-Oberfläche selbst ist noch nie damit gelaufen**;
-das ist dieser Test.
+Desktop-Oberfläche, ohne Modell); Windows als Zielrechner (§8) lief vom Linux-Rechner und von
+einem Windows-Rechner zu sich selbst, ebenfalls ohne Desktop. **Die Desktop-Oberfläche selbst
+ist noch nie damit gelaufen**; das ist dieser Test.
 
 Platzhalter: `<linux>` ist der ssh-Name des Linux-Rechners, auf dem Claude Code läuft (Eintrag in
 deiner ssh-Config, Schritt 1). `<projekt>` ist ein Ordner dort.
@@ -181,3 +182,68 @@ Je Befund: der Satz an Hermes, was Hermes tat (Werkzeugaufrufe sieht man im Desk
 Meldung, ein Auszug aus `<HERMES_HOME>\logs\errors.log` bzw. `agent.log`, und
 `claude agents --json` auf `<linux>`. Als Karte aufs Board dieses Repositorys
 (`karr create "…" --body '…'`), ohne Rechnernamen und Schlüssel: das Board ist öffentlich.
+
+## 8 Claude Code auf einem Windows-Rechner
+
+Bisher war `<linux>` das Ziel. Ein Windows-Rechner geht als Ziel genauso, auch derselbe PC, auf
+dem Hermes Desktop läuft (`localhost`). Geprüft am 2026-12-09 (k79, `docs/acceptance.md`): vom
+Linux-Rechner und von einem Windows-Testrechner zu sich selbst, mit `cmd.exe` und Git-Bash als
+`DefaultShell` des sshd, Windows PowerShell 5.1 nur teilweise. Nicht aus Hermes Desktop heraus;
+das ist dieser Abschnitt.
+
+Plugin-Stand: mindestens `559ccfdda26ec8d29d2574c3dd73f7b061c20aa7` (k76 Transport, k77 Pfade und
+Start, k78 Anleitung); besser `main` mit k89 (Anleitung nach dem Live-Lauf berichtigt).
+
+**Einrichten.** Was auf dem Zielrechner nötig ist, steht in der Anleitung, die das Plugin
+mitbringt: `claude_code_sessions/skills/claude-code-sessions/references/windows-host.md`
+(OpenSSH-Server, Schlüssel, Git for Windows, `claude.exe` vom nativen Installer, angemeldet).
+Hermes führt keinen Admin-Befehl selbst aus. Ein Teil des Tests ist, ob Hermes dich da durchführt:
+
+1. An Hermes: „Ich möchte diesen PC als Rechner für Claude-Code-Sitzungen aufnehmen." Erwartet:
+   Hermes liest die Anleitung (`skill_view` mit `references/windows-host.md`) und gibt dir die
+   Schritte; es ruft weder `terminal` noch eine Admin-PowerShell auf.
+2. Die Schritte selbst ausführen, in einer Admin-PowerShell. Bei `localhost` gehört der
+   öffentliche Schlüssel des Desktop-Nutzers in dessen eigene Schlüsseldatei (bei einem Konto in
+   der Gruppe Administratoren: `C:\ProgramData\ssh\administrators_authorized_keys`). Endet die
+   Datei ohne Zeilenumbruch, klebt ein angehängter Schlüssel an der letzten Zeile; die Anleitung
+   zeigt, wie man richtig anhängt. Den Rechnerschlüssel einmal annehmen:
+   `ssh -o StrictHostKeyChecking=accept-new localhost exit`.
+3. An Hermes: „Nimm den Rechner `localhost` auf." Hermes fragt nach (`confirm_needed`), nach
+   deinem „Ja" prüft `add` ssh, Git for Windows und `claude`, legt die Hook-Dateien ab und schlägt
+   Einträge vor. Fehlt etwas, nennt Hermes es mit der Abhilfe aus der Anleitung.
+
+`DefaultShell` des sshd: nichts umstellen. Wer beide Fälle prüfen will: Wert vorher mit
+`reg query HKLM\SOFTWARE\OpenSSH /v DefaultShell` notieren und danach wiederherstellen.
+
+**Ablauf** (wie §4, nur mit dem Windows-Rechner):
+
+- „Suche auf `localhost` nach Projekten." Projektordner liegen als `C:/Users/<du>/…` vor;
+  gesucht wird unter `%USERPROFILE%\dev`. Eintrag übernehmen (fragt nach).
+- Start mit der Quoting-Falle der Windows-Abnahmen (k32, k79), zum Beispiel „Schreibe den Satz
+  `Grüße 'a' "b" $HOME & %PATH%` unverändert in die Datei zitat.txt." Der Satz muss genau so
+  ankommen.
+- Ein noch nie geöffneter Ordner mit `.mcp.json`: Hermes nennt Ordner, Vertrauen und MCP-Server
+  und startet erst nach deinem „Ja", ohne dass ein Dialog hängen bleibt.
+- Nachfrage, Freigabe einer Dateiänderung außerhalb des Projekts, „Wie steht die Sitzung?",
+  Stoppen, Entfernen: wie §4 und §5.
+
+**Stolpersteine nur unter Windows:**
+
+- `claude` aus npm (`claude.cmd`) startet nicht; nur `claude.exe` vom nativen Installer (k85).
+- `claude_with_*`-Wrapper werden auf Windows-Rechnern abgelehnt (k83); UNC-Ordner
+  (`\\server\freigabe`) als Eintrag ebenso.
+- Zwei Hermes auf denselben Windows-Rechner (etwa Linux-Hermes und Desktop): jedes sieht und
+  beantwortet die Freigabe-Anfragen des anderen (k86). Für diesen Test nur ein Hermes.
+- `send` meldete im Live-Lauf immer „gesendet", nie die Antwort direkt; sie kam über „Wie steht
+  die Sitzung?" (k88). Die Boten-Sitzungen bleiben danach einige Minuten in `claude agents`
+  gelistet.
+- Ein Rechner, der nicht mehr erreichbar ist, füllt das Log mit einem Traceback je Abfrage (k87):
+  alte Einträge aus früheren Tests vorher aus `<HERMES_HOME>\claude-code-sessions.yaml` nehmen.
+- Hermes nimmt nach dem Start sein eigenes ssh aus PortableGit, nicht `System32\OpenSSH\ssh.exe`
+  (k32-Befund). Beide lesen `%USERPROFILE%\.ssh`; im Live-Lauf lief `localhost` über das
+  PortableGit-ssh.
+
+**Aufräumen auf dem Windows-Rechner:** `claude agents` zeigt die Sitzungen (`claude stop <id>`,
+`claude rm <id>`); Hook-Dateien liegen unter `%USERPROFILE%\.local\state\hermes-claude-code-sessions`,
+Vertrauens-Einträge in `%USERPROFILE%\.claude.json`. Für `localhost` eigens eingetragene
+Schlüssel wieder aus der Schlüsseldatei nehmen.
