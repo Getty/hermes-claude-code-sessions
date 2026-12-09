@@ -1,0 +1,18 @@
+---
+class: standard
+completed: 2026-12-09T06:07:34Z
+created: 2026-12-09T05:59:32Z
+id: 91
+priority: low
+started: 2026-12-09T06:07:34Z
+status: archived
+tags:
+- sessions
+- api
+title: result does not accept host + session, unlike stop and remove
+updated: 2026-12-09T06:07:54Z
+---
+
+Seen in the k79 evidence: claude_sessions result called with host and session answered rejected ("entry oder host und path angeben"), while stop and remove accept host + session. After stop a session is no longer listed, so host + id is the only handle left for it. Decide whether result should accept host + session (likely yes, for a stopped or worktree-moved session, compare k59) and align the skill text. Check: make test.
+
+Duplicate of k51.
