@@ -1,0 +1,14 @@
+---
+class: standard
+created: 2026-12-09T00:38:55Z
+id: 81
+priority: medium
+status: backlog
+tags:
+- permissions
+- spool
+title: A stopped session's waiting permission request stays in the spool
+updated: 2026-12-09T00:38:55Z
+---
+
+Found live on the Windows test VM (k77 step 4), likely on Linux too: when a session is stopped while its PermissionRequest hook waits, the hook dies without removing spool/<id>.req. permissions.pending still lists it minutes later and an answer is never read; it stays until the 11-minute cleanup. stop (and remove) should drop the spool requests of that session, or pending should skip requests whose session is gone. Check: make test, a live repro.
