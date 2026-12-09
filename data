@@ -1,0 +1,18 @@
+---
+class: standard
+completed: 2026-12-09T06:07:28Z
+created: 2026-12-09T05:20:19Z
+id: 86
+priority: high
+started: 2026-12-09T06:07:28Z
+status: archived
+tags:
+- permissions
+- spool
+title: Two Hermes instances on one host take each other's permission requests
+updated: 2026-12-09T06:07:49Z
+---
+
+Seen in the k79 live run: a Linux Hermes and a Hermes on the Windows machine itself both used the same Windows host. The hook spool on the host is per user, not per Hermes instance, so the second Hermes listed a doubt of a session the first one started, and answered it; the first never saw its own request. Realistic case: a Linux Hermes and Hermes Desktop on the same Windows machine. Expected: each Hermes sees and answers only requests of sessions it started (e.g. an instance id in the hook settings and the spool file name), or the design says why sharing is intended. Not specific to Windows.
+
+Duplicate of k46 (same finding, gate G3); the k79 evidence is noted there.
