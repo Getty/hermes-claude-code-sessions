@@ -1,0 +1,15 @@
+---
+class: standard
+created: 2026-12-08T12:02:21Z
+id: 51
+priority: low
+status: backlog
+tags:
+- tools
+title: claude_sessions result rejects host + session that stop and remove accept
+updated: 2026-12-09T06:07:23Z
+---
+
+Real Hermes run (k31): result with host and session returns "entry oder host und path angeben", while stop and remove accept host + session. Done: result accepts the same addressing as stop/remove, or the skill says why not; make test green.
+
+Seen again in k79 (Windows target, localhost): result by host + session rejected. (Duplicate k91 archived.)
