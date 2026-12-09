@@ -1,0 +1,14 @@
+---
+class: standard
+created: 2026-12-09T02:16:24Z
+id: 85
+priority: medium
+status: backlog
+tags:
+- windows
+- start
+title: 'Windows: start a claude.cmd install (npm) or name claude.exe as a requirement'
+updated: 2026-12-09T02:16:24Z
+---
+
+Since k77 the session start on a Windows host runs `claude` natively (CreateProcess), which finds only claude.exe. An npm install puts a claude.cmd shim on PATH; Git-Bash finds it, so `add` lists claude, but start fails with rc 127. Options: resolve the program with `where claude` first and run a .cmd via cmd.exe /d /s /c (quoting!), or name the native installer (claude.exe) as a requirement in docs and in the `add` check. Not exercised on Windows; the VM has claude.exe. Found in k77 review round 2.
