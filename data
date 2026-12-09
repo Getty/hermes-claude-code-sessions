@@ -1,0 +1,14 @@
+---
+class: standard
+created: 2026-12-09T05:51:16Z
+id: 90
+priority: low
+status: backlog
+tags:
+- windows
+- docs
+title: 'Windows host guide: create the .ssh folder before appending a user key'
+updated: 2026-12-09T05:51:16Z
+---
+
+From the k89 work: for a non-admin account whose %USERPROFILE%\.ssh folder does not exist yet on the Windows host, the guide Add-Content line fails. Microsoft example creates the folder first (New-Item -Force -ItemType Directory). Add that line to the guide step for the user key file. Check: make test.
