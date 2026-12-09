@@ -18,9 +18,10 @@ by MSYS rules, not by those of `list2cmdline`. So the command after `--` is alwa
 
 1. the header line `<b64 exe> <b64 args> <b64 cwd or -> <marker>` (base64 of UTF-8; args is
    one Windows command line); the bootstrap reads it byte by byte and starts exe with args in cwd
-   (`~` and `~/x` below the user's home), the remaining stdin and stdout/stderr inherited;
+   (`~` and `~/x` below the user's home), the remaining stdin, stdout/stderr and its own
+   environment inherited; `run_native` starts a program such as `claude --bg` this way;
 2. for Git-Bash (exe = `Remote.bash`, args = `-lc BASH_READER`): the script, closed by a NUL;
-   bash reads it byte by byte too, then evals it;
+   bash reads it byte by byte too, sets HOME to the profile, then evals it;
 3. the caller's stdin.
 
 At the end the bootstrap prints `\n<marker> rc=<n>\n`: ssh's exit code is not the program's
@@ -46,7 +47,9 @@ _HOST = re.compile(r"(?:[A-Za-z0-9_][A-Za-z0-9._-]*@)?[A-Za-z0-9_][A-Za-z0-9._-]
 # loading their module writes a CLIXML progress record to a redirected stderr. The console's output
 # code page goes to UTF-8 (65001) first: Windows programs such as reg.exe write to a pipe in that
 # code page, by default the OEM one (437, 850), which a path with "ü" does not survive. Without a
-# console the setter fails and the programs write as before.
+# console the setter fails and the programs write as before. The program's environment is the one
+# the bootstrap got, nothing added (k77): `claude --bg` hands its start to a daemon that keeps the
+# environment of the first start and passes it on to every later session, hand-started ones too.
 _BOOTSTRAP = r"""
 $ProgressPreference='SilentlyContinue'
 $ErrorActionPreference='Stop'
@@ -78,9 +81,12 @@ T $x.ExitCode
 WINDOWS_COMMAND = ("powershell -NoProfile -NonInteractive -EncodedCommand "
                    + base64.b64encode(_BOOTSTRAP.strip().encode("utf-16-le")).decode("ascii"))
 
-# Git-Bash's script on a Windows host: read the real script from stdin up to a NUL, run it. Only
-# this constant is on bash's command line (no backslash: MSYS and list2cmdline agree on it).
-BASH_READER = "IFS= read -r -d '' s && eval \"$s\""
+# Git-Bash's script on a Windows host: read the real script from stdin up to a NUL, set HOME to the
+# profile, run it. Only this constant is on bash's command line (no backslash: MSYS and
+# list2cmdline agree on it). HOME = the profile (k77): the hook folder, ~/.claude.json and every `~`
+# of the plugin's scripts are then the profile Claude Code uses, also where the user set HOME to
+# another folder; the programs the script runs inherit it.
+BASH_READER = "IFS= read -r -d '' s && HOME=$(cygpath -u \"$USERPROFILE\") && export HOME && eval \"$s\""
 
 OSES = ("posix", "windows")
 
@@ -384,13 +390,17 @@ def run_raw(remote: Remote, command: str, *, timeout: float = 30) -> Completed:
     return Completed(proc.returncode, out, err)
 
 
-def run_native(remote: Remote, argv: list[str], *, timeout: float = 30) -> Completed:
+def run_native(remote: Remote, argv: list[str], *, cwd: str | None = None, timeout: float = 30) -> Completed:
     """A Windows program started by the bootstrap itself, without Git-Bash (`reg query` before
-    the Git-Bash path is known). `out` keeps any login output: there is no start marker."""
+    the Git-Bash path is known, `claude --bg`), in `cwd` (a folder, `~` or `~/x`; None: the
+    profile), its arguments as one Windows command line, its environment untouched. `out` keeps any
+    login output: there is no start marker."""
     if not argv:
         raise ValueError("argv must not be empty")
+    if any("\0" in a for a in argv) or (cwd is not None and "\0" in cwd):
+        raise ValueError("embedded null byte")  # as subprocess says it on a posix host
     marker = _new_marker()
-    proc = _call(remote, _ssh(remote, WINDOWS_COMMAND), _header(argv[0], argv[1:], None, marker), timeout)
+    proc = _call(remote, _ssh(remote, WINDOWS_COMMAND), _header(argv[0], argv[1:], cwd, marker), timeout)
     return _windows_done(remote, proc, marker, login_output=False)
 
 

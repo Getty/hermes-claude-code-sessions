@@ -435,19 +435,32 @@ Entscheidung (meine, vorläufig; Bericht „Offene Fragen"):
    kommen als erste stdin-Zeile; der Bootstrap startet das Programm über `ProcessStartInfo` mit
    geerbten Handles, der restliche stdin gehört dem Programm, der Rückgabecode kommt in einer Schlusszeile
    `<Marke> rc=<n>` (eine `DefaultShell` PowerShell drückt ihn sonst auf 0/1).
-3. **Die Skripte des Plugins bleiben POSIX.** Das Programm ist das vermerkte Git-Bash mit `-lc`
-   und einem festen Leseskript; das eigentliche Skript samt Argumenten folgt auf stdin bis zu einem
-   NUL, danach der stdin des Aufrufers. Grund: Git-Bash zerlegt seine Befehlszeile nach eigenen
-   Regeln, nicht nach den Windows-Regeln (live: von 19 Argumenten kamen 8 an, ab `q\"q`). Die
-   bestehenden `sh`-Skripte (Befehle finden, Hook ablegen, Sitzungen, Vertrauen, Spool, stop/rm)
-   laufen dort unverändert; kein zweiter Satz Skripte in PowerShell. Die Grenze von Git-Bash `-c`
-   (~8 190 Zeichen) gilt nicht mehr; ein langer Auftrag ist nur noch durch die Windows-Befehlszeile
-   des gestarteten Programms begrenzt (32 767 Zeichen). Nur `reg query` beim Erkennen läuft direkt
-   über den Bootstrap, ohne Git-Bash.
+3. **Die Skripte des Plugins bleiben POSIX, Claude Code startet nativ.** Für die eigenen Skripte
+   ist das Programm das vermerkte Git-Bash mit `-lc` und einem festen Leseskript; das eigentliche
+   Skript samt Argumenten folgt auf stdin bis zu einem NUL, danach der stdin des Aufrufers. Grund:
+   Git-Bash zerlegt seine Befehlszeile nach eigenen Regeln, nicht nach den Windows-Regeln (live:
+   von 19 Argumenten kamen 8 an, ab `q\"q`). Die bestehenden `sh`-Skripte (Befehle finden, Hook
+   ablegen, Vertrauen, Spool, `claude agents`/`stop`/`rm`/`logs`, Bote) laufen dort unverändert;
+   das Leseskript setzt `HOME` auf das Profil, damit `~` überall dasselbe ist. Den **Start einer
+   Sitzung** schickt der Bootstrap dagegen direkt an `claude.exe` (Arbeitsordner = Eintrag), ohne
+   Git-Bash: Git-Bash schreibt Argumente, die wie Pfade aussehen, beim Start eines nativen
+   Programms um (`/tmp/x …` kam als `C:/Users/…/Temp/x …` an, ein Slash-Befehl ebenso). Die
+   Umschreibung über Umgebungsvariablen abzuschalten ging nicht: `claude --bg` übergibt an einen
+   Daemon, der die Umgebung des ersten Starts behält, sodass auch später von Hand gestartete
+   Sitzungen sie geerbt hätten (gemessen). Der Bootstrap setzt deshalb nichts in der Umgebung eines
+   Programms. Ein Auftrag ist durch die Windows-Befehlszeile begrenzt (32 767 Zeichen). Starter
+   `claude_with_*` sind unter Windows ein Bash-Skript mit `.cmd`-Hülle und lassen sich nicht nativ
+   starten; ein Start damit wird auf einem Windows-Rechner abgelehnt (k83). Nur `reg query` beim
+   Erkennen läuft ebenfalls direkt über den Bootstrap.
 4. **Pfade.** Ein Eintrag auf einem Windows-Rechner wird als `C:/…` gespeichert (Laufwerk groß,
    Schrägstriche vorwärts; die Form der Schlüssel in `~/.claude.json`); `C:\…` und `/c/…` werden
    beim Aufnehmen und Vergleichen in diese Form gebracht. Sitzungen werden ihrem Eintrag über diese
-   Form zugeordnet; Suchwurzeln dürfen `C:/…` und `~/…` sein (heute liefert `C:/…` still nichts).
+   Form zugeordnet (ohne Rücksicht auf Groß- und Kleinschreibung, wie NTFS); Suchwurzeln dürfen
+   `C:/…` und `~/…` sein. Vertrauensschlüssel schreibt das Plugin als `C:/…`. Netzwerkpfade (UNC)
+   sind als Eintrag abgelehnt: über eine ssh-Anmeldung mit Schlüssel gibt es keine
+   Netzwerk-Anmeldung. Das Profil und seine Elternordner sind als Startordner abgelehnt (k68);
+   Kurznamen (`JOEXAM~1`), Verzeichnis-Verbindungen und ein angehängter Punkt umgehen diese Prüfung
+   noch (k84).
 5. **Einrichtung macht der Nutzer.** OpenSSH-Server einschalten, `DefaultShell` und Schlüssel sind
    Admin-Schritte am Rechner; Skill und README führen dadurch, Hermes führt keine Admin-Befehle aus
    und prüft danach mit `add`, auch für `localhost`.

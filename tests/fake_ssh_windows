@@ -26,6 +26,13 @@ Switches (environment):
                     | notrailer  the program runs, no trailer, exit 0
                     | bootfail   the bootstrap itself fails: stderr "hccs: boom", exit 127, no trailer
   FAKE_SSH_COLLAPSE if "1": ssh exits 0 or 1 only (a DefaultShell PowerShell collapses the code)
+
+The program's environment is that of a Windows host (k77): the bootstrap adds nothing to it. Windows
+puts the profile in USERPROFILE as `C:\\Users\\jo` (here the fixed text PROFILE_WIN, which the exported
+function `cygpath` of the program maps with `-u` to this machine's profile, the fake's own HOME), and a
+user may have set HOME to somewhere else: FAKE_USER_HOME, if set, is the HOME of the program. Without it
+HOME stays what it is. So a script run through Git-Bash sees the profile as HOME only if the reader sets
+it (`HOME=$(cygpath -u "$USERPROFILE")` or the like), and a native program sees FAKE_USER_HOME untouched.
 """
 import json
 import ntpath
@@ -38,6 +45,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import winboot  # noqa: E402
 
 WITH_VALUE = set("bcDEeFIiJLlmOopQRSWw")
+PROFILE_WIN = "C:\\Users\\jo"
+# What Git-Bash's cygpath does for the one path the tests have: -u of the profile is the real one here.
+CYGPATH = ('() {  local m= a= x; for x in "$@"; do case "$x" in -*) m=$x;; *) a=$x;; esac; done; '
+           'if [ "$m" = -u ] && [ "$a" = "$FAKE_PROFILE_WIN" ]; then printf "%s\\n" "$FAKE_PROFILE_REAL"; '
+           'else printf "%s\\n" "$a"; fi; }')
 BOOTSTRAP = "powershell -NoProfile -NonInteractive -EncodedCommand "
 
 args = sys.argv[1:]
@@ -138,8 +150,13 @@ def bootstrap():
         cwd = home
     elif cwd.startswith("~/"):
         cwd = os.path.join(home, cwd[2:])
+    env = dict(os.environ)
+    env.update(USERPROFILE=PROFILE_WIN, FAKE_PROFILE_WIN=PROFILE_WIN, FAKE_PROFILE_REAL=home)
+    env["BASH_FUNC_cygpath%%"] = CYGPATH
+    if "FAKE_USER_HOME" in env:
+        env["HOME"] = env["FAKE_USER_HOME"]
     try:
-        rc = subprocess.run([exe, *argv], cwd=cwd).returncode
+        rc = subprocess.run([exe, *argv], cwd=cwd, env=env).returncode
     except OSError as exc:
         sys.stderr.write("hccs: cannot start %s: %s\n" % (exe, exc))
         rc = 127

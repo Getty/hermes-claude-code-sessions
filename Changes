@@ -80,9 +80,16 @@ Revision history for hermes-claude-code-sessions
     clear error. Every call to such a host goes through one constant
     PowerShell command, passes the script to Git-Bash on stdin and takes
     the exit code from a trailer line. This works with the host's
-    DefaultShell set to Git-Bash or left at cmd.exe. Paths on Windows
-    hosts are not handled yet. Not exercised on Windows beyond one test
-    machine.
+    DefaultShell set to Git-Bash or left at cmd.exe. Not exercised on
+    Windows beyond one test machine.
+  - Folders on Windows hosts are written C:/... (C:\... and /c/... are
+    accepted and normalised; UNC and relative paths are rejected). Sessions
+    match their entry regardless of case, the scan finds project folders on
+    drives, and trust keys use the C:/... form. claude starts natively
+    through the PowerShell bootstrap, so a prompt beginning with / reaches
+    the session unchanged and no environment is passed on to the
+    background daemon; HOME is the user profile only inside Git-Bash.
+    Starting a claude_with_* wrapper on a Windows host is rejected.
   - A session started while the watcher lists a machine is no longer
     forgotten: its finish is reported like any other.
   - After a Hermes restart, claude_inbox list and claude_sessions list

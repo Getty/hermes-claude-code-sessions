@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from .paths import norm_windows
 from .remote import Remote, run
 
 HOOK_DIR = "~/.local/state/hermes-claude-code-sessions"
@@ -119,6 +120,9 @@ def install(remote: Remote) -> str:
     """Put hook script, settings and VERSION under HOOK_DIR; return the settings' absolute path.
 
     Idempotent; spool/ and its contents stay. VERSION goes last, so it marks a complete install.
+    On a Windows host the path returned is `C:/...`: it goes to claude.exe as `--settings`, and
+    Git-Bash does not convert arguments there (k77). The hook command inside the settings keeps
+    Git-Bash's `/c/...`: Claude Code runs it with Git-Bash's `sh`, which reads that form natively.
     """
     hook_dir = _write(remote, "permission-hook.sh",
                       (_FILES / "permission-hook.sh").read_text(encoding="utf-8"))
@@ -130,7 +134,8 @@ def install(remote: Remote) -> str:
     _write(remote, "hook-settings.json", json.dumps(settings, indent=2) + "\n")
     _write(remote, "VERSION", _package_version() + "\n")
     _bash(remote, _INSTALL_CLEAN, HOOK_DIR)  # best effort: its result is not looked at
-    return hook_dir + "/hook-settings.json"
+    settings_path = hook_dir + "/hook-settings.json"
+    return norm_windows(settings_path) if remote.os == "windows" else settings_path
 
 
 def _request(id: str, body) -> PermissionRequest | None:

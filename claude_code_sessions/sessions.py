@@ -1,6 +1,7 @@
 """Sessions on a remote host: list, address by folder, start, stop, remove.
 
-Everything goes through the ssh layer (`remote.run`); nothing here starts a process itself.
+Everything goes through the ssh layer (`remote.run`; a start on a Windows host `remote.run_native`);
+nothing here starts a process itself.
 `command` and `permission_mode` are not checked against the allow list here (the tool layer
 does that), but `permission_mode` must be a known mode.
 """
@@ -12,6 +13,7 @@ import secrets
 from dataclasses import dataclass
 
 from . import remote as _remote
+from .paths import is_drive_path, norm_windows
 from .registry import PERMISSION_MODES, Entry
 from .remote import Remote
 
@@ -96,10 +98,20 @@ def list_sessions(remote: Remote) -> list[SessionInfo]:
 
 
 def remote_home(remote: Remote) -> str:
-    """The home directory of the ssh user on the host, to resolve `~/` entry paths."""
+    """The home directory of the ssh user on the host, to resolve `~/` entry paths; on a Windows
+    host the profile (Git-Bash's $HOME, set by remote.BASH_READER) as `C:/Users/...`."""
     # $HOME through bash: Hermes' install scan rates the env-printing command as an environment dump
     done = _remote.run(remote, ["bash", "-c", 'printf "%s\\n" "$HOME"'])
     home = done.out.strip()
+    if done.rc == 0 and remote.os == "windows":
+        try:
+            home = norm_windows(home)
+        except ValueError:
+            home = ""
+        if not is_drive_path(home):
+            raise SessionError("cannot read the home directory on %s: %s"
+                               % (remote.host, _output(done) or "no absolute path"))
+        return home
     if done.rc != 0 or not home.startswith("/"):
         raise SessionError("cannot read the home directory on %s: %s"
                            % (remote.host, _output(done) or "no absolute path"))
@@ -110,12 +122,29 @@ def _norm(path: str) -> str:
     return path.rstrip("/") or "/"
 
 
+def _windows_folder(path: str | None) -> str | None:
+    """A drive path (`C:\\...`, `c:/...`) in the one form, case-folded for comparing (NTFS ignores
+    case); None for anything else."""
+    if not is_drive_path(path):
+        return None
+    try:
+        return norm_windows(path).casefold()
+    except ValueError:
+        return None
+
+
 def sessions_for(entry: Entry, sessions: list[SessionInfo], home: str | None = None) -> list[SessionInfo]:
+    """The sessions whose cwd is the entry's folder. A Windows entry (`C:/...`, or `~/...` with a
+    home of that form) takes the cwd in any drive spelling and ignores case; a posix one compares
+    exactly."""
     path = entry.path
     if path == "~" or path.startswith("~/"):
         if not home:
             return []
-        path = _norm(home) + path[1:]
+        path = (home.rstrip("/\\") if is_drive_path(home) else _norm(home)) + path[1:]
+    if is_drive_path(path):
+        want = _windows_folder(path)
+        return [s for s in sessions if want is not None and _windows_folder(s.cwd) == want]
     want = _norm(path)
     return [s for s in sessions if s.cwd is not None and _norm(s.cwd) == want]
 
@@ -135,9 +164,18 @@ def start(remote: Remote, entry: Entry, prompt: str, *, command: str, permission
           name: str, hook_settings: str, append_system_prompt: str | None = None) -> str:
     if permission_mode not in PERMISSION_MODES:
         raise ValueError("invalid permission_mode: %r" % (permission_mode,))
+    windows = remote.os == "windows"
+    if windows:
+        if command != "claude":
+            raise ValueError("%s on the Windows host %s: a wrapper is a bash script there and cannot be "
+                             "started natively; only claude" % (command, remote.host))
+        hook_settings = norm_windows(hook_settings)  # an argument of claude.exe as Windows reads it
     argv = start_argv(command, name=name, permission_mode=permission_mode, hook_settings=hook_settings,
                       prompt=prompt, model=entry.model, append_system_prompt=append_system_prompt)
-    done = _remote.run(remote, argv, cwd=entry.path)
+    # On Windows claude starts natively, without Git-Bash (k77): Git-Bash would rewrite a prompt or
+    # path that looks like a posix path, and anything it set would reach the daemon of `--bg`.
+    done = (_remote.run_native(remote, argv, cwd=entry.path) if windows
+            else _remote.run(remote, argv, cwd=entry.path))
     text = (done.err + "\n" + done.out).strip()
     if "Workspace not trusted" in text:
         raise StartError("untrusted", _output(done))

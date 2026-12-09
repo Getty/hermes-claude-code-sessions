@@ -364,6 +364,72 @@ def test_the_bootstrap_sets_utf8_output_before_it_starts_the_program():
     assert found.start() < started, "the encoding must be set before the program starts"
 
 
+def test_the_bootstrap_sets_nothing_in_the_environment_of_the_program():
+    # k77 step 7 (reverses the step-2/3 tests that wanted HOME, MSYS_NO_PATHCONV and MSYS2_ARG_CONV_EXCL
+    # set here): `claude --bg` hands the start to a daemon that keeps the environment of the first
+    # --bg, so a variable set here reached every later session, hand-started ones too. The bootstrap
+    # leaves the environment of every program as it found it; the HOME the plugin's own scripts need
+    # is set inside Git-Bash's reader (below). No reason found to set anything.
+    script = decoded_bootstrap()
+    assert not re.search(r"\bEnvironment(?:Variables)?\b", script), "the bootstrap must not touch the environment"
+    for name in ("MSYS_NO_PATHCONV", "MSYS2_ARG_CONV_EXCL"):
+        assert name not in script, name
+    assert not re.search(r"\bHOME\b\s*['\"]?\]\s*=", script), "no HOME assignment"
+    assert "env:" not in script.lower(), (
+        "the bootstrap must not use $env: or the Env: drive at all (e.g. $env:HOME=..., Set-Item Env:HOME): the claude --bg daemon keeps the "
+        "environment of whoever starts it first, so a variable set here reaches every later session"
+    )
+
+
+def test_the_bash_reader_has_no_backslash_and_no_nul():
+    # it is the only text on bash's Windows command line: MSYS and list2cmdline must agree on it
+    assert "\\" not in remote_mod().BASH_READER and "\0" not in remote_mod().BASH_READER
+
+
+def test_a_script_run_by_git_bash_sees_the_profile_as_home_even_when_the_user_set_another(tmp_path, box, monkeypatch):
+    # k77 step 7: the reader sets HOME = the profile (USERPROFILE, converted by Git-Bash's cygpath), so
+    # the plugin's `~/.claude.json`, hook folder and every `~` agree with Claude Code. The fake gives
+    # the program USERPROFILE=C:\\Users\\jo (cygpath -u maps it to this machine's profile) and, as a user
+    # who set HOME elsewhere, HOME=FAKE_USER_HOME.
+    decoy = tmp_path / "decoy"
+    decoy.mkdir()
+    monkeypatch.setenv("FAKE_USER_HOME", str(decoy))
+    done = remote_mod().run(win_remote(), ["bash", "-c", 'printf "%s" "$HOME"'])
+    assert (done.rc, done.out) == (0, str(box)), done
+
+
+def test_a_script_run_by_git_bash_sees_the_profile_as_home_when_the_user_set_none(box):
+    done = remote_mod().run(win_remote(), ["bash", "-c", 'printf "%s" "$HOME"'])
+    assert (done.rc, done.out) == (0, str(box)), done
+
+
+def test_home_is_the_profile_in_a_script_with_a_cwd_and_stdin_too(tmp_path, box, monkeypatch):
+    # the reader sets HOME before the caller's script runs, and the caller's stdin is untouched by it
+    monkeypatch.setenv("FAKE_USER_HOME", str(tmp_path))
+    done = remote_mod().run(win_remote(), ["bash", "-c", 'printf "%s:" "$HOME"; cat'], cwd="~", stdin="data")
+    assert (done.rc, done.out) == (0, "%s:data" % box), done
+
+
+def test_run_native_starts_the_program_in_the_given_folder_with_the_environment_as_it_is(tmp_path, monkeypatch):
+    # k77 step 7: the native start of `claude --bg` goes through run_native with a cwd (new keyword
+    # `cwd`, a folder or "~"/"~/x" as for run). The program's environment is the host's: the user's
+    # HOME stays (the fake's FAKE_USER_HOME), and none of the MSYS switches is added.
+    work = tmp_path / "work"
+    work.mkdir()
+    decoy = tmp_path / "decoy"
+    decoy.mkdir()
+    monkeypatch.setenv("FAKE_USER_HOME", str(decoy))
+    for name in ("MSYS_NO_PATHCONV", "MSYS2_ARG_CONV_EXCL"):
+        monkeypatch.delenv(name, raising=False)
+    code = ("import os,json,sys;print(json.dumps([os.getcwd(),os.environ.get('HOME'),"
+            "os.environ.get('MSYS_NO_PATHCONV'),os.environ.get('MSYS2_ARG_CONV_EXCL')]))")
+    done = remote_mod().run_native(win_remote(), py(code), cwd=str(work))
+    assert done.rc == 0, done
+    assert json.loads(done.out.splitlines()[-1]) == [str(work), str(decoy), None, None]
+    [h] = headers(tmp_path)
+    assert h[0] == sys.executable and h[2] == str(work), h
+
+
 # Verb-Noun cmdlets the bootstrap may use, each with the reason. None needed today: it works
 # on .NET types, so no module has to load (loading is slow and may print progress).
 CMDLET_EXCEPTIONS = {}

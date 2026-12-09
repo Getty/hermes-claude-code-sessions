@@ -2141,3 +2141,213 @@ def test_later_calls_for_a_windows_host_get_a_windows_remote(env):
     assert out["status"] == "ok", out
     [(args, _kw)] = env.calls("discovery.scan_projects")
     assert (args[0].host, args[0].os, args[0].bash) == ("win1", "windows", GIT_BASH)
+
+
+# --- k77: paths on a Windows host (docs/architecture.md 7.2 point 4) --------------------------
+#
+# Choices of the test writer (the worker takes them): the tools decide "Windows" from the registry
+# host (`host.os == "windows"`); the home of a Windows host is what `sessions.remote_home` returns,
+# `C:/Users/jo` (tests/unit/test_windows_paths.py checks the real one). On such a host a `host` +
+# `path` of start, an entry's path and the home go through `paths.norm_windows`; a path it rejects
+# is `status: rejected` before any host is asked. The k68 check (the profile and every parent of it
+# is no folder to start in) compares without regard to case and in every spelling; the folder that
+# is trusted, started in and shown is the normalised one in the case the user gave.
+
+WIN_HOME = "C:/Users/jo"
+WIN_PROJ = "C:/Users/jo/proj"
+
+
+@pytest.fixture
+def win(env):
+    _with_windows_host(env)
+    env.deps = env.tools.Deps(hermes=env.hermes, registry_path=env.path,
+                              remote=env.tools.remote_factory(_Hermes(env.path)))
+    env.host_home = WIN_HOME
+    env.trusted[WIN_PROJ] = True
+    return env
+
+
+def _started_path(e):
+    [(args, _kw)] = e.calls("sessions.start")
+    return args[1].path
+
+
+@pytest.mark.parametrize("given", [
+    r"C:\Users\jo\proj",
+    "c:/Users/jo/proj/",
+    "/c/Users/jo/proj",
+    "C:/Users//jo/./proj",
+    r"C:\Users\jo\x\..\proj",
+])
+def test_start_on_a_windows_host_normalises_the_path(win, given):
+    out = win.call("claude_sessions", action="start", host="win1", path=given, prompt="los", confirm=True)
+    assert out["status"] == "ok", out
+    assert out["path"] == WIN_PROJ
+    assert _started_path(win) == WIN_PROJ
+    asked = {(n, h, p) for n, h, p, _ in win.reads}
+    assert ("is_trusted", "win1", WIN_PROJ) in asked, win.reads
+    assert win.calls("watcher.track")[0][1]["entry"].path == WIN_PROJ
+
+
+def test_start_on_a_windows_host_trusts_the_normalised_folder(win):
+    win.trusted[WIN_PROJ] = False
+    out = win.call("claude_sessions", action="start", host="win1", path="c:\\Users\\jo\\proj\\", prompt="los")
+    assert out["status"] == "confirm_needed" and out["path"] == WIN_PROJ, out
+    assert win.log == []
+    out = win.call("claude_sessions", action="start", host="win1", path="c:\\Users\\jo\\proj\\", prompt="los",
+                   confirm=True)
+    assert out["status"] == "ok", out
+    [(targs, _)] = win.calls("claude_config.trust_folder")
+    assert targs[1] == WIN_PROJ
+
+
+def test_the_case_the_user_gave_is_kept_in_the_folder(win):
+    win.trusted["C:/Users/jo/Proj"] = True
+    out = win.call("claude_sessions", action="start", host="win1", path=r"c:\Users\jo\Proj", prompt="los",
+                   confirm=True)
+    assert out["status"] == "ok" and out["path"] == "C:/Users/jo/Proj", out
+
+
+def test_a_tilde_entry_on_a_windows_host_expands_to_the_profile(win):
+    win.path.write_text(win.path.read_text(encoding="utf-8").replace(
+        "settings:\n", "  deep:\n    host: win1\n    path: ~/dev/deep\n    description: Im Profil\nsettings:\n"),
+        encoding="utf-8")
+    win.trusted["C:/Users/jo/dev/deep"] = False
+    out = win.call("claude_sessions", action="start", entry="deep", prompt="los")
+    assert out["status"] == "confirm_needed" and out["path"] == "C:/Users/jo/dev/deep", out
+    assert ("is_trusted", "win1", "C:/Users/jo/dev/deep") in {(n, h, p) for n, h, p, _ in win.reads}
+
+
+@pytest.mark.parametrize("given", [
+    # the profile, every spelling and case
+    "C:/Users/jo", r"C:\Users\jo", "c:/Users/jo/", "/c/Users/jo", "C:/Users/jo/.", "C:/Users//jo",
+    "c:/users/JO", r"C:\Users\jo\proj\..",
+    # its parents
+    "C:/Users", r"C:\Users", "/c/Users", "c:/USERS/", "C:/", "C:\\", "c:/", "/c", "/c/", r"C:\Users\jo\proj\..\..",
+    r"C:\Users\jo\proj\..\..\..",
+])
+@pytest.mark.parametrize("confirm", [False, True])
+def test_start_in_the_profile_or_above_it_is_rejected_in_every_spelling(win, given, confirm):
+    win.trusted[given] = False
+    out = win.call("claude_sessions", action="start", host="win1", path=given, prompt="los", confirm=confirm)
+    assert out["status"] == "rejected", out
+    assert "home" in out["error"].lower(), out
+    assert win.log == [], win.names()
+
+
+@pytest.mark.parametrize("given", ["C:/Users/jo2", "C:/Users/jo.bak/x", "C:/Users/joe", "C:/Users/jo/proj", "D:/Users/jo"])
+def test_a_folder_beside_the_profile_or_below_it_is_no_home(win, given):
+    win.trusted[given] = True
+    out = win.call("claude_sessions", action="start", host="win1", path=given, prompt="los", confirm=True)
+    assert out["status"] == "ok", out
+
+
+def test_a_bare_tilde_on_a_windows_host_is_rejected_and_starts_nothing(win):
+    out = win.call("claude_sessions", action="start", host="win1", path="~", prompt="los", confirm=True)
+    assert out["status"] == "rejected", out
+    assert win.log == []
+
+
+@pytest.mark.parametrize("given", [
+    "proj", r"dev\proj", "C:proj", r"\Users\jo\proj", r"\\server\share\proj", "//server/share/proj", "/srv/proj",
+    "C:/..",
+])
+def test_start_on_a_windows_host_rejects_what_is_no_windows_folder_before_asking_the_host(win, given):
+    out = win.call("claude_sessions", action="start", host="win1", path=given, prompt="los", confirm=True)
+    assert out["status"] == "rejected", out
+    assert win.log == [] and win.reads == [], (win.names(), win.reads)
+
+
+# k77 step 7: claude is started natively on a Windows host, and a provider wrapper (`claude_with_*`) is a
+# bash script plus a .cmd shim there, which the bootstrap cannot start. So the tool rejects the start
+# before it asks the host anything; the message names the wrapper and Windows.
+
+
+def _win_host_with_wrappers(win, default="claude"):
+    registry.save_host(win.path, registry.Host(alias="win1", search_roots=["~/dev"], default_command=default,
+                                               commands=["claude", "claude_with_minimax"], os="windows",
+                                               bash=GIT_BASH))
+
+
+def _says_wrappers_on_windows(out, command):
+    text = out["error"]
+    assert command in text and "windows" in text.lower() and "wrapper" in text.lower(), text
+
+
+def test_a_wrapper_start_on_a_windows_host_is_rejected_and_nothing_reaches_the_host(win):
+    _win_host_with_wrappers(win)
+    out = win.call("claude_sessions", action="start", host="win1", path=WIN_PROJ, prompt="los",
+                   command="claude_with_minimax", confirm=True)
+    assert out["status"] == "rejected", out
+    _says_wrappers_on_windows(out, "claude_with_minimax")
+    assert win.log == [] and win.reads == [] and win.ssh == [], (win.names(), win.reads, win.ssh)
+
+
+def test_a_wrapper_start_is_rejected_before_the_confirmation_too(win):
+    _win_host_with_wrappers(win)
+    win.trusted[WIN_PROJ] = False
+    out = win.call("claude_sessions", action="start", host="win1", path=WIN_PROJ, prompt="los",
+                   command="claude_with_minimax")
+    assert out["status"] == "rejected", out
+    assert win.log == [] and win.reads == []
+
+
+def test_a_wrapper_that_is_the_hosts_default_command_is_rejected_on_windows_too(win):
+    _win_host_with_wrappers(win, default="claude_with_minimax")
+    out = win.call("claude_sessions", action="start", host="win1", path=WIN_PROJ, prompt="los", confirm=True)
+    assert out["status"] == "rejected", out
+    _says_wrappers_on_windows(out, "claude_with_minimax")
+    assert win.log == []
+
+
+def test_a_wrapper_start_on_a_posix_host_and_claude_on_windows_still_start(win):
+    out = win.call("claude_sessions", action="start", host="box1", path="/home/tester/proj", prompt="los",
+                   command="claude_with_minimax", confirm=True)
+    assert out["status"] == "ok", out
+    _win_host_with_wrappers(win)
+    out = win.call("claude_sessions", action="start", host="win1", path=WIN_PROJ, prompt="los", command="claude",
+                   confirm=True)
+    assert out["status"] == "ok", out
+
+
+@pytest.mark.parametrize("given", ["C:/Users/jo/proj", r"C:\Users\jo\proj"])
+def test_start_with_a_drive_path_on_a_posix_host_is_still_rejected(win, given):
+    out = win.call("claude_sessions", action="start", host="box1", path=given, prompt="los", confirm=True)
+    assert out["status"] == "rejected", out
+    assert win.log == [] and win.reads == []
+
+
+def test_accept_entries_stores_windows_paths_in_the_one_form_and_rejects_the_rest(win):
+    items = [{"name": "w1", "host": "win1", "path": r"C:\Users\jo\proj", "description": "d"},
+             {"name": "w2", "host": "win1", "path": "/c/Users/jo/other/", "description": "d"},
+             {"name": "w3", "host": "win1", "path": "dev/rel", "description": "d"},
+             {"name": "w4", "host": "win1", "path": r"\\server\share\x", "description": "d"},
+             {"name": "p1", "host": "box1", "path": "C:/Users/jo/proj", "description": "d"}]
+    out = win.call("claude_hosts", action="accept_entries", entries=items, confirm=True)
+    assert out["saved"] == ["w1", "w2"], out
+    assert {r["name"] for r in out["rejected"]} == {"w3", "w4", "p1"}, out
+    assert all(r["error"] for r in out["rejected"])
+    entries = registry.load(win.path).entries
+    assert entries["w1"].path == WIN_PROJ and entries["w2"].path == "C:/Users/jo/other"
+    assert "p1" not in entries and "w3" not in entries
+
+
+def test_a_windows_entry_finds_the_session_whose_cwd_claude_reports_with_backslashes(win):
+    win.path.write_text(win.path.read_text(encoding="utf-8").replace(
+        "settings:\n", "  wp:\n    host: win1\n    path: C:/Users/jo/proj\n    description: d\n"
+        "  wt:\n    host: win1\n    path: ~/dev/tilde\n    description: d\nsettings:\n"), encoding="utf-8")
+    here = SessionInfo(id="3f9a1c20", session_id=UUID_A, cwd=r"C:\Users\jo\proj", kind="background",
+                       name="hermes-wp-1a2b", state="working", status="busy")
+    tilde_here = SessionInfo(id="9d42e8a1", session_id=UUID_B, cwd=r"c:\Users\jo\dev\tilde", kind="background",
+                             name="hermes-wt-3c4d", state="working", status="busy")
+    elsewhere = SessionInfo(id="c07be455", session_id=UUID_X, cwd=r"C:\Users\jo\other", kind="interactive",
+                            name="x", state="working", status="busy")
+    win.sessions["win1"] = [here, tilde_here, elsewhere]
+    out = win.call("claude_sessions", action="list", host="win1")
+    [row] = out["hosts"]
+    assert {s["id"]: s["entry"] for s in row["sessions"]} == {"3f9a1c20": "wp", "9d42e8a1": "wt",
+                                                              "c07be455": None}, row
+    out = win.call("claude_sessions", action="result", entry="wp")
+    assert out["status"] == "ok", out
+    [(args, _kw)] = win.calls("transcript.read_result")
+    assert args[1] == here

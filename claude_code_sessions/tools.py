@@ -13,7 +13,8 @@ Confirmation (architecture 11): removing a session, stopping one Hermes did not 
 starting in `bypassPermissions` or in a folder whose trust or project MCP servers Claude Code
 would ask for (k68), adding a host and accepting entries do nothing without `confirm: true`; they
 describe what would happen.
-A start command must be on the host's allow list (`Host.commands`).
+A start command must be on the host's allow list (`Host.commands`); on a Windows host only `claude`
+starts (natively, k77).
 
 Provenance (k69): `send` and `claude_inbox` `answer` name their `basis` (with `user_words`), and the
 session gets the message framed by `provenance.framed`; without a basis to rest on nothing is sent.
@@ -31,6 +32,7 @@ from typing import Any, Callable
 
 from . import (claude_config, discovery, judge, messenger, permissions, provenance, registry, sessions, transcript,
                watcher)
+from .paths import norm_windows
 from .permissions import HookError, NotPending, PermissionRequest
 from .registry import PERMISSION_MODES, Entry, Host, RegistryError
 from .remote import Remote, RemoteError
@@ -172,8 +174,16 @@ def _known_host(reg: registry.Registry, alias: str) -> Host:
 
 
 def _temporary_entry(host: Host, path: str) -> Entry:
-    """A folder without an entry (architecture 6.6): no description, never saved."""
-    if not (path.startswith("/") or path.startswith("~/")):
+    """A folder without an entry (architecture 6.6): no description, never saved. On a Windows host
+    the path is taken in any spelling and kept as `C:/...` (k77)."""
+    if host.os == "windows":
+        try:
+            path = norm_windows(path)
+        except ValueError as exc:
+            raise _rejected("path: %s; ein Windows-Ordner C:/... oder ~/..." % exc) from None
+        if not (path.startswith("~/") or path[1:3] == ":/"):
+            raise _rejected("path %r muss ein Windows-Ordner C:/... sein oder mit ~/ beginnen" % path)
+    elif not (path.startswith("/") or path.startswith("~/")):
         raise _rejected("path %r muss absolut sein oder mit ~/ beginnen" % path)
     name = _NOT_NAME_CHAR.sub("-", path.rstrip("/").rsplit("/", 1)[-1]).strip("-") or "session"
     return Entry(name=name, host=host.alias, path=path, description="")
@@ -414,6 +424,15 @@ def _norm(path: str) -> str:
     return path[1:] if path.startswith("//") else path
 
 
+def _home_or_above(folder: str, home: str, *, windows: bool) -> bool:
+    """Whether `folder` (one spelling) is the home or a folder above it; on Windows without regard
+    to case."""
+    if windows:
+        folder, home = folder.casefold(), home.casefold()
+    under = folder if folder.endswith("/") else folder + "/"
+    return folder == home or folder == "/" or home.startswith(under)
+
+
 def _confirmed_servers(args: dict) -> list[str] | None:
     """The MCP servers the confirming call passes back (`mcp_servers`); None when it passes none."""
     value = args.get("mcp_servers")
@@ -453,6 +472,9 @@ def _sessions_start(args: dict, deps: Deps) -> dict:
     if command not in host.commands:
         raise _rejected("Befehl %r steht nicht in der Erlaubnisliste von %s: %s"
                         % (command, host.alias, host.commands))
+    if host.os == "windows" and command != "claude":  # claude starts natively there (k77)
+        raise _rejected("Befehl %r ist ein Wrapper: auf dem Windows-Rechner %s ist er ein Bash-Skript und startet "
+                        "nicht nativ, dort startet nur claude." % (command, host.alias))
     mode = _text(args, "permission_mode", required=False) or entry.permission_mode or "auto"
     if mode not in PERMISSION_MODES:
         raise _rejected("permission_mode %r ist keiner von %s" % (mode, list(PERMISSION_MODES)))
@@ -462,10 +484,13 @@ def _sessions_start(args: dict, deps: Deps) -> dict:
     confirmed_servers = _confirmed_servers(args)
     remote = deps.remote(host.alias)
     # The folder in one spelling, a `~` path expanded with the host's home first: the trust key, the
-    # folder asked about, shown and started in (k68).
-    home = _norm(_host_home(remote))
-    folder = _norm(home + entry.path[1:] if entry.path == "~" or entry.path.startswith("~/") else entry.path)
-    if folder == home or folder == "/" or home.startswith(folder + "/"):
+    # folder asked about, shown and started in (k68). On Windows `C:/...` (k77), and the home check
+    # ignores case as NTFS does.
+    norm = norm_windows if host.os == "windows" else _norm
+    home = norm(_host_home(remote))
+    folder = norm(home.rstrip("/") + entry.path[1:] if entry.path == "~" or entry.path.startswith("~/")
+                  else entry.path)
+    if _home_or_above(folder, home, windows=host.os == "windows"):
         raise _rejected("%s auf %s ist das Home-Verzeichnis oder ein Ordner darüber: Claude Code vertraut ihm nie "
                         "dauerhaft, dort startet keine Sitzung. Einen Projektordner im Home wählen."
                         % (folder, host.alias))

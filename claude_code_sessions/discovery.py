@@ -11,6 +11,7 @@ import ntpath
 import re
 from dataclasses import dataclass
 
+from .paths import norm_windows
 from .registry import Host
 from .remote import Remote, RemoteError, run, run_native, run_raw
 
@@ -41,6 +42,10 @@ while IFS= read -r -d '' f; do
 done
 exit 0
 """
+
+# The same on a Windows host's Git-Bash: a root may also be a drive path `C:/...` (the one form,
+# paths.norm_windows), which Git-Bash's find takes as it is and prints back in that form.
+_SCAN_WINDOWS = _SCAN.replace("case $root in /*)", "case $root in /*|[A-Za-z]:/*)")
 
 
 # The OS probe, sent as the plain ssh command: a posix shell and Git-Bash run it (Git-Bash says
@@ -134,15 +139,34 @@ def discover_commands(remote: Remote) -> list[str]:
 
 def scan_projects(remote: Remote, roots: list[str], max_depth: int = 3) -> list[ProjectCandidate]:
     """Folders with a CLAUDE.md up to `max_depth` levels below each root (a leading `~` is
-    expanded on the machine); a missing root is skipped. Paths come back absolute."""
+    expanded on the machine); a missing root is skipped. Paths come back absolute.
+
+    On a Windows host a root is taken in any spelling (`C:\\src`, `/c/src`, `~/dev`), one that is
+    no Windows folder is skipped, and every path comes back as `C:/...`, each folder once."""
+    windows = remote.os == "windows"
+    if windows:
+        roots = [r for r in (_placed(root) for root in roots) if r is not None]
     seen: dict[str, ProjectCandidate] = {}
     for root in roots:
-        out = _bash(remote, _SCAN, root, str(int(max_depth)), str(HEAD_LINES), timeout=120).out
+        out = _bash(remote, _SCAN_WINDOWS if windows else _SCAN, root, str(int(max_depth)), str(HEAD_LINES),
+                    timeout=120).out
         parts = out.split("\0")
         for i in range(0, len(parts) - 1, 2):
             path, head = parts[i], parts[i + 1]
+            if windows:
+                path = _placed(path)
+                if path is None:
+                    continue
             seen.setdefault(path, ProjectCandidate(path=path, claude_md_head=head))
     return list(seen.values())
+
+
+def _placed(path: str) -> str | None:
+    """A Windows path in the one form; None for one that is no Windows folder."""
+    try:
+        return norm_windows(path)
+    except ValueError:
+        return None
 
 
 def find_project(remotes: list[tuple[Host, Remote]], name: str) -> list[tuple[str, str]]:

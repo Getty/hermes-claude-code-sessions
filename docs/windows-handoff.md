@@ -15,9 +15,9 @@ deiner ssh-Config, Schritt 1). `<projekt>` ist ein Ordner dort.
   nebeneinander, wie unter Linux geprüft. Ein eigenes Home geht auch; das Plugin legt dort nur
   seine Verzeichnisdatei, seinen Eingang und sein Freigabe-Protokoll ab (Hermes' Plugin-Zustand).
 - `git` in PATH (für Schritt 2).
-- Auf `<linux>`: Claude Code angemeldet (getestet mit 2.1.339). Das Projekt, das du nimmst,
-  **einmal interaktiv mit `claude` geöffnet** (Ordner vertrauen, MCP-Server-Dialog beantworten).
-  Sonst meldet der Start „Workspace not trusted" oder hängt am MCP-Dialog.
+- Auf `<linux>`: Claude Code angemeldet (getestet mit 2.1.339). Ein noch nie geöffnetes Projekt
+  geht seit k68 auch: Hermes fragt beim ersten Start, ob es dem Ordner vertrauen und seine
+  MCP-Server zulassen soll, und bestätigt beides nach deinem „Ja" selbst.
 - Für den ACK-Probelauf eine Wegwerf-Kopie eines kleinen Projekts (eigenes git) nehmen.
 
 ## 1 ssh-Schlüssel und Rechner-Eintrag
@@ -162,11 +162,14 @@ Zwischendurch: „Wie steht die Sitzung?" liest das Ergebnis, ohne etwas zu schi
   bis zu 10 min „keine Antwort" (k58).
 - Nach einer Antwort lebt der Bote bis zu 10 min weiter, danach kommt manchmal ein veraltetes
   „gesendet, keine Antwort" (k63).
-- Lehnt eine Sitzung eine Antwort ab, fragt sie erneut und Hermes antwortet wieder: eine Schleife,
-  bis du stoppst (k64). Hermes erfindet manchmal Antworten auf offene Fragen (k64).
+- Lehnt eine Sitzung eine Antwort ab, soll Hermes sie nicht erneut schicken, sondern dich fragen
+  (k69; im Live-Lauf kam keine Ablehnung mehr). Hermes erfindet manchmal Antworten auf offene
+  Fragen ohne Vorgabe (k64).
+- Eine Nachricht, die „keine Sitzung" meldete, kam einmal Minuten später bei einer neuen Sitzung
+  im selben Ordner an (k75).
 - Das Modell setzt Bestätigungen manchmal im selben Zug (k50).
-- Meldet `start` „Workspace not trusted", öffnet das Modell den Ordner manchmal selbst per Terminal
-  in `claude` und bestätigt Dialoge für dich (k54). Besser: Ordner vorher selbst einmal öffnen.
+- Vertrauen und MCP-Server bestätigt das Plugin nach deinem „Ja" (k68). Greift das Modell
+  trotzdem zu Terminal oder tmux, um Dialoge selbst zu bestätigen (k54): als Befund melden.
 - `errors.log` zeigt Versuche von Hermes' Kurator, die Skill des Plugins zu ändern
   („Invalid skill name"): harmlos.
 - Zweifelhafte Freigaben einer Sitzung, die Hermes nicht gestartet hat, landen nur im Eingang,

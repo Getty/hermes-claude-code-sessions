@@ -21,6 +21,7 @@ import copy
 import json
 import re
 
+from .paths import is_drive_path, norm_windows
 from .remote import Remote, run
 from .sessions import SessionError
 
@@ -122,11 +123,19 @@ def parse_pending_mcp(text: str) -> list[str]:
 
 
 def _norm(path: str) -> str:
+    """A key or folder in one spelling: a drive path (`C:\\...`, `c:/...`) as `C:/...`, the form of
+    the keys Claude Code writes on Windows; any other path without its trailing slash."""
+    if is_drive_path(path):
+        try:
+            return norm_windows(path)
+        except ValueError:
+            pass
     return path.rstrip("/") or "/"
 
 
 def trusted_in(config: dict, path: str) -> bool:
-    """True when the folder or one of its ancestors has `hasTrustDialogAccepted: true`."""
+    """True when the folder or one of its ancestors has `hasTrustDialogAccepted: true`. A drive path
+    and a drive key are compared as `C:/...`; only the drive letter ignores case."""
     projects = config.get("projects") if isinstance(config, dict) else None
     if not isinstance(projects, dict):
         return False
@@ -135,13 +144,16 @@ def trusted_in(config: dict, path: str) -> bool:
         if not isinstance(project, dict) or project.get(TRUST_KEY) is not True:
             continue
         key = _norm(key)
-        if path == key or path.startswith(key if key == "/" else key + "/"):
+        if path == key or path.startswith(key if key.endswith("/") else key + "/"):
             return True
     return False
 
 
 def with_trust(config: dict, path: str) -> dict:
-    """A copy of `config` with `projects[path].hasTrustDialogAccepted = true`; nothing else changes."""
+    """A copy of `config` with `projects[path].hasTrustDialogAccepted = true`; nothing else changes.
+    A drive path is keyed `C:/...`."""
+    if is_drive_path(path):
+        path = norm_windows(path)
     out = dict(config)
     projects = dict(out.get("projects") or {})
     projects[path] = {**(projects.get(path) or {}), TRUST_KEY: True}

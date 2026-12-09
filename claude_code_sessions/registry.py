@@ -16,6 +16,8 @@ from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 from ruamel.yaml.error import YAMLError
 
+from .paths import is_drive_path, norm_windows
+
 PERMISSION_MODES = ("auto", "manual", "default", "acceptEdits", "dontAsk", "plan", "bypassPermissions")
 
 _ALIAS = re.compile(r"^[A-Za-z0-9._-]+$")
@@ -180,7 +182,10 @@ def _check_entry(e: Entry, hosts: dict[str, Host], where: str = "") -> None:
         raise RegistryError(f"entry name {e.name!r} must match [A-Za-z0-9._-]+{where}")
     if e.host not in hosts:
         raise RegistryError(f"{what}: host {e.host!r} is not in hosts{where}")
-    if not isinstance(e.path, str) or not (e.path.startswith("/") or e.path.startswith("~/")):
+    if hosts[e.host].os == "windows":
+        if not isinstance(e.path, str) or not (is_drive_path(e.path) or e.path.startswith("~/")):
+            raise RegistryError(f"{what}: path {e.path!r} must be a Windows folder C:/... or start with ~/{where}")
+    elif not isinstance(e.path, str) or not (e.path.startswith("/") or e.path.startswith("~/")):
         raise RegistryError(f"{what}: path {e.path!r} must be absolute or start with ~/{where}")
     if e.command is not None and e.command not in hosts[e.host].commands:
         raise RegistryError(
@@ -195,6 +200,17 @@ def _check_entry(e: Entry, hosts: dict[str, Host], where: str = "") -> None:
         raise RegistryError(
             f"{what}: permission_mode {e.permission_mode!r} must be one of {list(PERMISSION_MODES)}{where}"
         )
+
+
+def _entry_path(path, host: Host | None, what: str, where: str = ""):
+    """The path an entry of `host` is kept with: on a Windows host `C:/...` (paths.norm_windows),
+    `~/...` as it is; elsewhere unchanged (`_check_entry` judges it)."""
+    if host is None or host.os != "windows" or not isinstance(path, str):
+        return path
+    try:
+        return norm_windows(path)
+    except ValueError as exc:
+        raise RegistryError(f"{what}: {exc}{where}") from None
 
 
 def _build(doc: CommentedMap) -> Registry:
@@ -241,6 +257,7 @@ def _build(doc: CommentedMap) -> Registry:
             permission_mode=_str(node, "permission_mode", what, default="auto"),
             model=_str(node, "model", what),
         )
+        entry.path = _entry_path(entry.path, hosts.get(entry.host), what, _where(node, "path"))
         _check_entry(entry, hosts, where)
         entries[entry.name] = entry
 
@@ -346,15 +363,18 @@ def save_host(path: Path, host: Host) -> None:
 
 
 def save_entry(path: Path, entry: Entry) -> None:
-    """Add or replace an entry; its host must already be in the file."""
+    """Add or replace an entry; its host must already be in the file. On a Windows host the path
+    is written as `C:/...`."""
 
     def change(doc):
+        host = _build(doc).hosts.get(entry.host)
+        path = _entry_path(entry.path, host, f"entry {entry.name}")
         entries = _ensure(doc, "entries")
         node = entries.get(entry.name)
         if not isinstance(node, CommentedMap):
             node = entries[entry.name] = CommentedMap()
         for key in _ENTRY_KEYS:
-            _set(node, key, getattr(entry, key))
+            _set(node, key, path if key == "path" else getattr(entry, key))
 
     _edit(path, change)
 

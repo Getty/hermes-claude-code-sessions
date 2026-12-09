@@ -346,3 +346,80 @@ def test_saving_invalid_os_or_a_windows_host_without_bash_changes_nothing(sample
     with pytest.raises(reg().RegistryError, match="os"):
         reg().save_host(sample, host("win1", os="macos"))
     assert sample.read_bytes() == before
+
+
+# --- k77: entry paths on a Windows host (docs/architecture.md 7.2 point 4) --------------------
+#
+# Choices of the test writer (the worker takes them): an entry of a host with `os: windows` is
+# stored as `C:/...` (`paths.norm_windows`, tests/unit/test_paths.py) however it is given, on
+# save and on load of a hand-written file; `~/...` stays. A path that `norm_windows` rejects
+# (relative, UNC, a posix path that is no `/<drive>/...`) is a RegistryError, and nothing is
+# written. A posix host is unchanged: `C:/...` stays rejected, `/c/...` stays a plain posix path.
+# `search_roots` are not validated or rewritten by the registry (discovery takes them as they are).
+
+WIN_PROJ = "C:/Users/jo/proj"
+
+
+@pytest.fixture
+def winreg(path):
+    reg().save_host(path, host("win1", os="windows", bash=GIT_BASH))
+    reg().save_host(path, host("box1"))
+    return path
+
+
+@pytest.mark.parametrize("given", [
+    r"C:\Users\jo\proj",
+    "c:/Users/jo/proj/",
+    "/c/Users/jo/proj",
+    "C:/Users//jo/./proj",
+])
+def test_a_windows_entry_is_stored_as_c_colon_slash_whatever_the_spelling(winreg, given):
+    reg().save_entry(winreg, entry(name="p", host="win1", path=given))
+    assert reg().load(winreg).entries["p"].path == WIN_PROJ
+    text = winreg.read_text(encoding="utf-8")
+    assert WIN_PROJ in text and "\\" not in text.split("p:")[1].split("settings")[0], text
+
+
+def test_a_hand_written_windows_path_loads_in_the_one_form(winreg):
+    winreg.write_text(winreg.read_text(encoding="utf-8")
+                      + "entries:\n  p:\n    host: win1\n    path: 'c:\\Users\\jo\\proj\\'\n    description: d\n",
+                      encoding="utf-8")
+    assert reg().load(winreg).entries["p"].path == WIN_PROJ
+
+
+def test_a_tilde_path_on_a_windows_host_stays(winreg):
+    reg().save_entry(winreg, entry(name="p", host="win1", path="~/dev/proj"))
+    assert reg().load(winreg).entries["p"].path == "~/dev/proj"
+
+
+@pytest.mark.parametrize("given", [
+    "dev/proj", "proj", r"dev\proj", "C:proj", r"\Users\jo", r"\\server\share\proj", "//server/share/proj",
+    "/srv/proj", "/home/jo/proj", "C:/..",
+])
+def test_a_windows_entry_that_is_no_absolute_windows_folder_is_rejected(winreg, given):
+    before = winreg.read_text(encoding="utf-8")
+    with pytest.raises(reg().RegistryError):
+        reg().save_entry(winreg, entry(name="p", host="win1", path=given))
+    assert winreg.read_text(encoding="utf-8") == before
+
+
+@pytest.mark.parametrize("given", ["C:/Users/jo/proj", r"C:\Users\jo\proj", "c:/x"])
+def test_the_same_drive_path_on_a_posix_host_is_still_rejected(winreg, given):
+    before = winreg.read_text(encoding="utf-8")
+    with pytest.raises(reg().RegistryError):
+        reg().save_entry(winreg, entry(name="p", host="box1", path=given))
+    assert winreg.read_text(encoding="utf-8") == before
+
+
+def test_a_posix_host_keeps_a_c_directory_path_as_it_is(winreg):
+    reg().save_entry(winreg, entry(name="p", host="box1", path="/c/Users/jo/proj"))
+    assert reg().load(winreg).entries["p"].path == "/c/Users/jo/proj"
+
+
+def test_a_hand_written_drive_path_on_a_posix_host_is_an_error_naming_a_line(winreg):
+    winreg.write_text(winreg.read_text(encoding="utf-8")
+                      + "entries:\n  p:\n    host: box1\n    path: C:/Users/jo/proj\n    description: d\n",
+                      encoding="utf-8")
+    with pytest.raises(reg().RegistryError) as caught:
+        reg().load(winreg)
+    assert "line" in str(caught.value).lower()
