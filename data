@@ -1,0 +1,15 @@
+---
+class: standard
+created: 2026-12-09T02:06:28Z
+id: 84
+priority: medium
+status: backlog
+tags:
+- windows
+- paths
+title: 'Windows: k68 home check, trust keys, scan dedupe and UNC messages for every
+  spelling'
+updated: 2026-12-09T02:06:28Z
+---
+
+Follow-ups from the k77 review (not blocking). B the k68 home/parent rejection on Windows is bypassed by 8.3 short names (C:/Users/JOEXAM~1), a trailing dot or space (Win32 strips them), the junction C:/Documents and Settings/<user>, ::$INDEX_ALLOCATION; text rules close dot/space, short names and junctions need resolving on the host (cygpath -l or comparing the resolved folder). C trusted_in treats a c:/ key as covering C:/ while Claude Code likely looks keys up exactly: verify and align. D scan dedupe is text-exact: C:/Src vs c:/src, ~/dev vs C:/users/<u>/dev give the same folder twice. E a UNC entry gets "not an absolute Windows folder" without naming UNC; a UNC search root is skipped silently. F ~\x is rejected, only ~/x works. Check: make test, live on the Windows test VM for B.
