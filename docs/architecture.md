@@ -412,8 +412,9 @@ Claude Code 2.1.339 (Teil C des Auftrags vom 2026-12-08):
   bekommt ihn roh (`%VAR%` wird expandiert, kein Escaping), PowerShell scheitert an `&`, Git-Bash
   kürzt `-c`-Texte still bei ~8 190 Zeichen. Der heutige Befehl (`bash -lc` + `shlex`) trägt nur
   unter Git-Bash, und dort nicht für lange Aufträge.
-- Claude Code unter Windows setzt Git for Windows voraus und startet Hook-Befehle in dessen Bash;
-  der `sh`-Hook des Plugins lief dort unverändert, mit echter Abfrage und `deny`.
+- Claude Code unter Windows startet Hook-Befehle in der Bash von Git for Windows (seine Doku nennt
+  Git for Windows heute optional; das Plugin setzt es voraus); der `sh`-Hook des Plugins lief dort
+  unverändert, mit echter Abfrage und `deny`.
 - Pfade: `claude agents --json` meldet `cwd` als `C:\Users\…`, `~/.claude.json` schlüsselt
   `C:/Users/…`, Git-Bash zeigt `/c/Users/…`.
 
@@ -427,7 +428,8 @@ Entscheidung (meine, vorläufig; Bericht „Offene Fragen"):
    Pfad. Nur `REG_SZ` zählt (so schreibt es der Installer; `REG_EXPAND_SZ` bräuchte die Umgebung
    des Rechners, `reg.exe` zeigt es unaufgelöst). Der Bootstrap stellt die Ausgabe-Codepage auf
    UTF-8, damit ein Pfad mit Umlauten heil ankommt (`reg.exe` schreibt sonst in der OEM-Codepage).
-   Fehlt Git for Windows: klare Meldung (Claude Code braucht es ohnehin).
+   Fehlt Git for Windows: klare Meldung (das Plugin braucht es für Hook, scan und Bote; Claude Code
+   selbst kommt laut seiner Doku auch ohne aus und nutzt es für sein Bash-Werkzeug).
 2. **Ein fester Befehl für jede `DefaultShell`.** Jeder Aufruf auf einem Windows-Rechner ist
    derselbe konstante Befehl `powershell -NoProfile -NonInteractive -EncodedCommand <Bootstrap>`
    (nur Buchstaben, Ziffern, Leerzeichen und `+/=-`, also unter cmd, PowerShell und Git-Bash

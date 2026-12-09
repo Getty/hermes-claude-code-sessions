@@ -1,0 +1,93 @@
+# A Windows machine as a host
+
+Walk the user through these steps one at a time. Hermes runs no admin command and installs
+nothing: the user runs every step on the Windows machine themselves, then asks you to take the
+host up with `claude_hosts` `add`, which checks the result.
+
+## 1. OpenSSH Server
+
+In a PowerShell opened with "Run as administrator" (the account must be in the Administrators group):
+
+- Install the optional feature: Start, type "Optional features", add **OpenSSH Server**; or
+  `Get-WindowsCapability -Online | Where-Object Name -like 'OpenSSH.Server*' | Add-WindowsCapability -Online`.
+  Windows Server 2025 has it installed already; only start it.
+- Start the service and have it start with Windows:
+  `Start-Service sshd` and `Set-Service -Name sshd -StartupType Automatic`.
+- The firewall rule: `Get-NetFirewallRule -Name OpenSSH-Server-In-TCP` must find it with
+  `Enabled` `True` (installing creates it; it lets in TCP port 22).
+
+## 2. Key login
+
+The plugin logs in with a key only (ssh runs with `BatchMode=yes`, no password prompt).
+
+- No key pair yet: on the Hermes machine (the Windows machine itself in the `localhost` case,
+  step 5) run `ssh-keygen -t ed25519` and accept the default file. The public key is
+  `id_ed25519.pub` in the `.ssh` folder of the home directory (on Windows `%USERPROFILE%\.ssh`).
+- A key with a passphrase needs a running ssh-agent holding it; `BatchMode` cannot ask for the
+  passphrase, and `add` reports `auth`. On Windows the ssh-agent service is disabled by default:
+  in an admin PowerShell `Get-Service ssh-agent | Set-Service -StartupType Automatic` and
+  `Start-Service ssh-agent`, then `ssh-add` as the user Hermes runs as.
+
+Put the one line of the public key into a file on the Windows machine:
+
+- Account in the Administrators group: in `C:\ProgramData\ssh\administrators_authorized_keys`,
+  which takes the place of the user file for these accounts. Restrict it, in the admin PowerShell:
+  `icacls.exe "$env:ProgramData\ssh\administrators_authorized_keys" /inheritance:r /grant "Administrators:F" /grant "SYSTEM:F"`
+  (on a non-English Windows use `"*S-1-5-32-544:F"` for Administrators).
+- Any other account: in `%USERPROFILE%\.ssh\authorized_keys`.
+- A Microsoft Entra ID account cannot log in with a key; use a local or domain account.
+- Test from the Hermes machine: `ssh user@host` must log in without asking for a password.
+
+## 3. DefaultShell
+
+Nothing to change; the plugin detects the shell itself. cmd.exe (the default) and Git-Bash as
+sshd's DefaultShell were tested live. Windows PowerShell 5.1 is designed to work but not yet
+tested; PowerShell 7 (pwsh) is untested.
+
+## 4. Software on the Windows machine
+
+- **Git for Windows** (gives Git-Bash). The plugin needs it: its scripts run in Git-Bash, and
+  Claude Code uses it for its Bash tool.
+- **Claude Code from the native installer** (`irm https://claude.ai/install.ps1 | iex` in
+  PowerShell, no admin needed), so that `claude.exe` is on the PATH. An npm install (`claude.cmd`)
+  cannot be started yet: `add` accepts it, but a session start fails.
+- **Claude Code logged in once**: the user runs `claude` by hand one time and logs in.
+
+## 5. Hermes on the same Windows machine
+
+Hermes and Claude Code may share one Windows machine: the host is `localhost`.
+
+- The key goes into the same user's file as in step 2.
+- Run `ssh localhost` once by hand and accept the host key; the plugin never answers that question.
+- If plain `ssh` is not found, set the plugin setting `ssh_command` to
+  `["C:/Windows/System32/OpenSSH/ssh.exe"]` (Windows' own ssh client).
+
+## 6. Check with `add`
+
+The user asks you to take the host up: `claude_hosts` `add` (with `confirm` after their yes)
+logs in over ssh, detects Windows, finds Git for Windows and the Claude commands, puts the
+permission hook files into `~/.local/state/hermes-claude-code-sessions` in the Windows user
+profile (`%USERPROFILE%`) and saves the host. What it can report, and the fix:
+
+- `ssh to <host> failed: auth`: the key login fails. Step 2: the right file for the account
+  (admin or not), the `icacls` line, test with `ssh user@host`.
+- `ssh to <host> failed: unreachable`: sshd not running, the firewall rule missing, the host
+  name wrong, or the host key not yet accepted (step 1; run `ssh user@host` once by hand).
+  With `cannot start ssh`: the ssh program is not found, set `ssh_command` (step 5).
+- `ssh to <host> failed: timeout`: no answer; check the network, sshd and the firewall rule.
+- Windows machine without Git for Windows: install Git for Windows (step 4), then `add` again.
+- Claude Code missing on the host (`claude` not found): install it with the native installer
+  (step 4); check with `ssh user@host claude --version`.
+- `warning` that the messenger command does not answer: its test call (`claude -p --model haiku`)
+  either ended with an error, most often because Claude Code is not logged in (the user runs
+  `claude` by hand once and logs in), or gave no answer within 120 seconds (timeout: a slow
+  network or first start). Then `add` again.
+- `scan_error`: the host is saved, only the project suggestions are missing; `claude_hosts`
+  `scan` tries again. No suggestions at all: the search root is `~/dev` (`%USERPROFILE%\dev`);
+  other roots go into `search_roots` in the hosts file, as `C:/...` or `~/...`.
+
+## Not supported
+
+- An entry folder is a drive path `C:/...` (or `~/...` in the Windows user profile, `%USERPROFILE%`); UNC folders (`\\server\share`) are not supported.
+- `claude_with_*` wrappers are not supported on a Windows host: only `claude` starts there.
+- WSL as the target is not supported here; Claude Code inside WSL would be a Linux host of its own.

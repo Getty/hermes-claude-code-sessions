@@ -35,9 +35,8 @@ but open permission requests: report the rest once; say those still wait, not th
   Pass a `warning` (MCP dialog, not logged in) or a bypassPermissions disclaimer `error` on as is.
 - `claude_sessions` `send`: `message` (with `basis`) to the session in that place; never starts one.
   - `replied`: the reply is in the result.
-  - `sent`: delivered, no reply after a short wait. It comes later in this conversation or in
-    `claude_inbox` `list`; if `note` says none came in time, read it later with
-    `claude_sessions` `result`. Do not resend and do not poll.
+  - `sent`: delivered, no reply yet; it comes later in this conversation or in `claude_inbox` `list`.
+    If `note` says none came in time, read it with `claude_sessions` `result`. Never resend or poll.
   - `not_sent`: it did not arrive. Say so; never report it as sent.
 - `claude_sessions` `result`: the session's last replies, read from its transcript.
 - `claude_sessions` `stop`: stops it; it is no longer listed, at once; its conversation survives.
@@ -111,6 +110,7 @@ only while it is open, and only when the Hermes profile has
 - ssh fails, or the host needs another ssh (Windows' OpenSSH, `C:/Windows/System32/OpenSSH/ssh.exe`):
   the plugin setting `ssh_command`, a JSON list of the program and its fixed arguments (default
   `["ssh"]`), in Hermes' plugin settings or `hermes plugins config claude_code_sessions`.
+- Windows as a host, or `add` fails there: walk the user through `references/windows-host.md` (`skill_view`).
 
 ## Statuses
 

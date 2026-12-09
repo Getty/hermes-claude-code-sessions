@@ -22,7 +22,10 @@ only requests it is in doubt about go to you, and you answer them through `claud
 - Hermes Agent 0.23.6 or later (`requires_hermes` in `plugin.yaml`), with the Python it ships;
   the plugin needs nothing Hermes does not bring (the standard library and `ruamel.yaml`).
 - On each host: Claude Code with `claude --bg` and `claude agents` (tried with 2.1.339 on
-  Linux) and bash. The plugin puts a small permission hook script there; nothing else is installed.
+  Linux and 2.1.340 on a Windows test machine). A Linux host also needs bash; a Windows host
+  needs the OpenSSH Server, Git for Windows (the plugin's scripts run in Git-Bash) and
+  `claude.exe` from the native installer, see "Windows host" below. The plugin puts a small
+  permission hook script there; nothing else is installed.
 - ssh from the Hermes machine to each host without a password prompt (keys or agent from your
   normal ssh configuration; the plugin runs ssh with `BatchMode=yes` and stores no credentials).
 
@@ -35,10 +38,13 @@ the install command:
 hermes plugins install Getty/hermes-claude-code-sessions/claude_code_sessions
 ```
 
-Hermes scans every plugin before installing it. Hermes 0.23.6 rates this plugin safe; it
-notes the ssh calls through `subprocess` at medium. Should another Hermes version rate it
-CAUTION, Hermes shows the findings and asks `Install anyway? Only continue if you trust the
-source. [y/N]`: answer `y` after reading them, or pass `--force` where no terminal can ask.
+Hermes scans every plugin before installing it. Hermes 0.23.6 rates this plugin safe. At
+medium, which leaves the verdict as it is, it notes the ssh calls through `subprocess`, an
+escape-sequence pattern (`hex_encoded_string`) and, in the Windows-host guide, the key files
+it names (`ssh_backdoor`), the `ssh-keygen` step (`ssh_keygen`) and the mention of an npm
+install (`unpinned_npm_install`). Should another Hermes version rate it CAUTION, Hermes
+shows the findings and asks `Install anyway? Only continue if you trust the source. [y/N]`:
+answer `y` after reading them, or pass `--force` where no terminal can ask.
 A DANGEROUS verdict is always blocked.
 
 Hermes then asks `Enable 'claude_code_sessions' now? [y/N]` (or pass `--enable`). Enabling
@@ -50,10 +56,38 @@ in the profile's `config.yaml`.
 `ssh_command`: the ssh program and its fixed arguments as a list, default `["ssh"]` (for
 example Windows' own OpenSSH); edit it with `hermes plugins config claude_code_sessions`.
 
+## Windows host
+
+A Windows machine can be a host too, also the one Hermes runs on (host `localhost`). You set it
+up yourself, in an administrator PowerShell; Hermes runs no admin command:
+
+1. OpenSSH Server: add the optional feature "OpenSSH Server", then `Start-Service sshd` and
+   `Set-Service -Name sshd -StartupType Automatic`; the firewall rule `OpenSSH-Server-In-TCP`
+   must be enabled.
+2. Key login: without a key pair, run `ssh-keygen -t ed25519` on the Hermes machine (the
+   Windows machine itself for `localhost`). The public key goes, for an account in the
+   Administrators group, into `C:\ProgramData\ssh\administrators_authorized_keys` (restricted
+   to Administrators and SYSTEM with `icacls`), for any other account into
+   `%USERPROFILE%\.ssh\authorized_keys`. A key with a passphrase needs ssh-agent holding it,
+   since ssh runs with `BatchMode=yes`; on Windows that service is disabled by default
+   (admin PowerShell: `Get-Service ssh-agent | Set-Service -StartupType Automatic`,
+   `Start-Service ssh-agent`, then `ssh-add`).
+3. sshd's DefaultShell stays as it is. cmd.exe and Git-Bash were tested live. Windows
+   PowerShell 5.1 is designed to work but not yet tested; PowerShell 7 (pwsh) is untested.
+4. Git for Windows, and Claude Code from the native installer (`claude.exe`), run once by hand
+   to log in. An npm install (`claude.cmd`) cannot be started yet.
+5. Ask Hermes to take the host up: `claude_hosts` `add` checks all of this and says what is
+   missing.
+
+Not supported on a Windows host: UNC folders as entries, `claude_with_*` wrappers, WSL. The
+full guide, which Hermes walks you through, is
+`claude_code_sessions/skills/claude-code-sessions/references/windows-host.md`.
+
 ## Status
 
-Developed and tested on Linux against Hermes v0.23.6. The target is Hermes Desktop on
-Windows, where the plugin has **not yet been exercised**.
+Developed and tested on Linux against Hermes v0.23.6. Windows hosts (cmd.exe and Git-Bash as
+sshd's DefaultShell) were exercised over ssh from Linux on a Windows test machine. Hermes
+Desktop on Windows itself, the target, has not been exercised yet.
 
 ## More
 

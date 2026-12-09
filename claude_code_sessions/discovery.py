@@ -84,8 +84,9 @@ def detect_os(remote: Remote) -> HostOs:
             return HostOs("windows", bash)
     raise GitForWindowsMissing(
         "%s ist ein Windows-Rechner ohne Git for Windows (kein InstallPath vom Typ REG_SZ unter "
-        "HKLM oder HKCU SOFTWARE\\GitForWindows); Claude Code braucht es dort, die Installation "
-        "ist nicht Teil dieses Werkzeugs." % remote.host)
+        "HKLM oder HKCU SOFTWARE\\GitForWindows); dieses Werkzeug braucht es dort, weil Hook, "
+        "Projektsuche und Bote in Git-Bash laufen. Die Installation ist nicht Teil dieses "
+        "Werkzeugs." % remote.host)
 
 
 def git_bash_at(windows: Remote, key: str) -> str | None:
