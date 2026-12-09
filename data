@@ -1,0 +1,33 @@
+---
+claimed_at: 2026-12-09T03:22:06Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-09T03:22:06Z
+created: 2026-12-08T21:45:58Z
+id: 78
+priority: high
+started: 2026-12-09T02:42:39Z
+status: done
+tags:
+- windows
+- skill
+- docs
+title: 'Skill and README: set up the OpenSSH server on Windows, then check with add'
+updated: 2026-12-09T03:22:06Z
+---
+
+Design: docs/architecture.md 7.2 point 5. Skill and README walk the user through enabling OpenSSH Server on Windows (optional feature, service start/automatic, firewall), key login (administrators_authorized_keys for admin accounts vs. the user file), the DefaultShell choice (any of cmd.exe, PowerShell, Git-Bash works; nothing to change), Git for Windows and Claude Code present, and localhost (Hermes and Claude Code on the same Windows machine, ssh to localhost). Hermes runs no admin command itself; it checks afterwards with claude_hosts add and reports what is missing. Skill stays within its line cap. Check: make test.
+
+Plan (main agent): the guide lives in claude_code_sessions/skills/claude-code-sessions/references/windows-host.md (Hermes a6d60eda serves plugin skill files via skill_view(name, file_path), _serve_plugin_skill -> _serve_skill_file); SKILL.md gets one pointer line and stays <=120 lines; README gets a "Windows host" section with the same steps. Content: OpenSSH Server (optional feature, sshd automatic, firewall rule), key login (administrators_authorized_keys + ACL vs user authorized_keys), DefaultShell nothing to change (cmd.exe, Windows PowerShell, Git-Bash), Git for Windows + Claude Code native installer (claude.exe; .cmd -> k85), localhost (ssh to itself, host key accepted once), Windows ssh client via ssh_command, Hermes runs no admin command and checks with claude_hosts add; not supported: UNC folders, wrappers (k83), WSL. Steps: 1 failing tests (hccs-test-writer), 2 build (hccs-worker), 3 review, 4 commit. Current step: 1.
+
+Step 1 done (hccs-test-writer): tests/unit/test_windows_host_guide.py (guide key words, pointer line, README, leaks), tests/contract/test_windows_host_guide_served.py + hermes_skill_view_probe.py (skill_view serves references/windows-host.md, linked_files lists it). make test: 4 failed, 17 errors (guide fixture: file missing), 1355 passed. Current step: 2 build (hccs-worker).
+
+Step 2 done (hccs-worker): references/windows-host.md (82 lines, facts checked against Microsoft Learn OpenSSH pages and Claude Code setup docs; install via Get-WindowsCapability|Where-Object|Add-WindowsCapability because the leak test IPv4 pattern matches the ~~~~0.0.1.0 suffix), SKILL.md pointer line (sent bullet tightened, 120 lines), README Windows host section, Status and Requirements rewritten. Main agent: architecture 7.2 point 1 Git-for-Windows reason corrected (the plugin needs it; Claude Code itself can do without). make test 1376 passed. Current step: 3 review (hccs-reviewer).
+
+Review 1 (hccs-reviewer): make test 1376 passed; guide facts match Microsoft Learn + Claude Code setup docs; references/ ships via the sparse git install once committed. Blocking (return 1 of 2): (1) tests/unit/test_windows_host_guide.py:86 leak list names two private-looking names (from the main agent brief, my mistake) -> drop, keep generic checks; (2) README/guide claim Windows PowerShell as DefaultShell works, never run live -> say designed, not yet tested. Also fixing now: tests that cannot fail (no-admin-command regex satisfied by other text; icacls, Git for Windows, host key, ssh_command unchecked), IPv4 pattern forces wording; guide lacks ssh-keygen and the ssh-agent note; "profile" ambiguous; messenger warning also on timeout; discovery.py GitForWindowsMissing message says Claude Code needs it (plugin does). Main agent: architecture.md drift line (Git for Windows "voraus") corrected. Current step: 4 tests (hccs-test-writer).
+
+Step 4 done (hccs-test-writer): leak list generic only (no name strings, grep of tests/ empty); IPv4 pattern skips ~~~~0.0.1.0, test for it; stricter no-admin sentence; checks for icacls, Git for Windows needed, host key by hand, ssh_command fallback, ssh-keygen, ssh-agent with passphrase, PowerShell DefaultShell not claimed without untested. make test: 4 failed (keygen, agent, PowerShell wording guide+README), 1381 passed. Current step: 5 guide fixes (hccs-worker).
+
+Step 5 done (hccs-worker): guide: PowerShell 5.1 designed/not yet tested, pwsh untested; ssh-keygen step, ssh-agent for passphrase keys; Windows user profile wording; messenger warning on error or 120 s timeout; GitForWindowsMissing message says the plugin needs it; README Install sentence lists the medium scan findings. Install scan: safe (no high/critical). make test 1385 passed. Current step: 6 review round 2 (hccs-reviewer).
+
+Committed as 559ccfd (review round 2 passed, make test 1385 passed; not exercised on Windows)
