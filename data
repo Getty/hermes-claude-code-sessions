@@ -1,0 +1,14 @@
+---
+class: standard
+created: 2026-12-09T00:39:01Z
+id: 82
+priority: low
+status: backlog
+tags:
+- sessions
+- start
+title: start reports ok for a session that dies because its --settings file is missing
+updated: 2026-12-09T00:39:01Z
+---
+
+Found live on the Windows test VM (k77 step 2): with --settings pointing at a missing file, claude --bg still prints a session id, then the session crashes before init ("Settings file not found"), and start reports ok for a dead session. start could check the hook settings file exists before starting, or look at the session state once after the start. Check: make test.
