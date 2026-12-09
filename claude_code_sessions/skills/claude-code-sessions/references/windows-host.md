@@ -31,18 +31,43 @@ The plugin logs in with a key only (ssh runs with `BatchMode=yes`, no password p
 Put the one line of the public key into a file on the Windows machine:
 
 - Account in the Administrators group: in `C:\ProgramData\ssh\administrators_authorized_keys`,
-  which takes the place of the user file for these accounts. Restrict it, in the admin PowerShell:
-  `icacls.exe "$env:ProgramData\ssh\administrators_authorized_keys" /inheritance:r /grant "Administrators:F" /grant "SYSTEM:F"`
-  (on a non-English Windows use `"*S-1-5-32-544:F"` for Administrators).
+  which takes the place of the user file for these accounts.
 - Any other account: in `%USERPROFILE%\.ssh\authorized_keys`.
+- Either file may end without a final newline. A plain append then glues the new key onto the
+  last line and breaks both keys. Append so that the key starts on a new line, in PowerShell
+  (the admin PowerShell for the admin file), with `$f` set to the file from above and the key
+  in single quotes, so that a `$` in its comment stays as it is:
+
+  ```powershell
+  $f = "$env:ProgramData\ssh\administrators_authorized_keys"
+  $k = '<the public key line>'
+  Add-Content -Path $f -Value "`r`n$k"
+  ```
+
+  (for any other account `$f = "$env:USERPROFILE\.ssh\authorized_keys"`). A missing file is
+  created. If the file did end with a newline, this leaves an empty line, which does no harm.
+  Or open the file in Notepad (started as administrator for the admin file) and put the key on
+  a line of its own.
+- Then, for the admin file only, restrict it in the admin PowerShell:
+  `icacls.exe "$env:ProgramData\ssh\administrators_authorized_keys" /inheritance:r /grant "Administrators:F" /grant "SYSTEM:F"`
+  (on a non-English Windows use `"*S-1-5-32-544:F"` for Administrators). A new file that
+  `Add-Content` has just created needs the `icacls` line too: the file may grant access only to
+  Administrators and SYSTEM, otherwise sshd ignores it and the admin account cannot log in with
+  the key.
 - A Microsoft Entra ID account cannot log in with a key; use a local or domain account.
+- Accept the host key once, as the user Hermes runs as, on the Hermes machine:
+  `ssh -o StrictHostKeyChecking=accept-new user@host exit` takes it without a question, so it
+  also works where no terminal can answer one. The plugin never answers that question itself.
 - Test from the Hermes machine: `ssh user@host` must log in without asking for a password.
 
 ## 3. DefaultShell
 
 Nothing to change; the plugin detects the shell itself. cmd.exe (the default) and Git-Bash as
-sshd's DefaultShell were tested live. Windows PowerShell 5.1 is designed to work but not yet
-tested; PowerShell 7 (pwsh) is untested.
+sshd's DefaultShell: every step of the flow ran live with them, from Linux and from
+`localhost`. Windows PowerShell 5.1 as DefaultShell is partly tested, from Linux only: `add`,
+`scan`, `start` (with quotes and special characters in the prompt), `send`, `result`, `stop`
+and `remove` ran. Not yet run with it: the `.mcp.json` confirm, permission requests, long
+prompts and `localhost`. PowerShell 7 (pwsh) is untested.
 
 ## 4. Software on the Windows machine
 
@@ -58,7 +83,8 @@ tested; PowerShell 7 (pwsh) is untested.
 Hermes and Claude Code may share one Windows machine: the host is `localhost`.
 
 - The key goes into the same user's file as in step 2.
-- Run `ssh localhost` once by hand and accept the host key; the plugin never answers that question.
+- Accept the host key once by hand: `ssh -o StrictHostKeyChecking=accept-new localhost exit`
+  (no question to answer); the plugin never answers that question.
 - If plain `ssh` is not found, set the plugin setting `ssh_command` to
   `["C:/Windows/System32/OpenSSH/ssh.exe"]` (Windows' own ssh client).
 
@@ -72,7 +98,7 @@ profile (`%USERPROFILE%`) and saves the host. What it can report, and the fix:
 - `ssh to <host> failed: auth`: the key login fails. Step 2: the right file for the account
   (admin or not), the `icacls` line, test with `ssh user@host`.
 - `ssh to <host> failed: unreachable`: sshd not running, the firewall rule missing, the host
-  name wrong, or the host key not yet accepted (step 1; run `ssh user@host` once by hand).
+  name wrong (step 1), or the host key not yet accepted (the `accept-new` line in step 2).
   With `cannot start ssh`: the ssh program is not found, set `ssh_command` (step 5).
 - `ssh to <host> failed: timeout`: no answer; check the network, sshd and the firewall rule.
 - Windows machine without Git for Windows: install Git for Windows (step 4), then `add` again.

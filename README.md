@@ -66,14 +66,20 @@ up yourself, in an administrator PowerShell; Hermes runs no admin command:
    must be enabled.
 2. Key login: without a key pair, run `ssh-keygen -t ed25519` on the Hermes machine (the
    Windows machine itself for `localhost`). The public key goes, for an account in the
-   Administrators group, into `C:\ProgramData\ssh\administrators_authorized_keys` (restricted
-   to Administrators and SYSTEM with `icacls`), for any other account into
+   Administrators group, into `C:\ProgramData\ssh\administrators_authorized_keys` (once the
+   key is in, a new file too, restricted to Administrators and SYSTEM with `icacls`), for any
+   other account into
    `%USERPROFILE%\.ssh\authorized_keys`. A key with a passphrase needs ssh-agent holding it,
    since ssh runs with `BatchMode=yes`; on Windows that service is disabled by default
    (admin PowerShell: `Get-Service ssh-agent | Set-Service -StartupType Automatic`,
-   `Start-Service ssh-agent`, then `ssh-add`).
-3. sshd's DefaultShell stays as it is. cmd.exe and Git-Bash were tested live. Windows
-   PowerShell 5.1 is designed to work but not yet tested; PowerShell 7 (pwsh) is untested.
+   `Start-Service ssh-agent`, then `ssh-add`). The key file may end without a final newline:
+   put the key on a line of its own, never glued onto the last one. Accept the host key once
+   with `ssh -o StrictHostKeyChecking=accept-new user@host exit`.
+3. sshd's DefaultShell stays as it is. cmd.exe and Git-Bash: every step of the flow ran live,
+   from Linux and from `localhost`. Windows PowerShell 5.1 is partly tested, from Linux: `add`,
+   `scan`, `start`, `send`, `result`, `stop` and `remove` ran; the `.mcp.json` confirm,
+   permission requests, long prompts and `localhost` were not yet run with it. PowerShell 7
+   (pwsh) is untested.
 4. Git for Windows, and Claude Code from the native installer (`claude.exe`), run once by hand
    to log in. An npm install (`claude.cmd`) cannot be started yet.
 5. Ask Hermes to take the host up: `claude_hosts` `add` checks all of this and says what is
@@ -85,8 +91,11 @@ full guide, which Hermes walks you through, is
 
 ## Status
 
-Developed and tested on Linux against Hermes v0.23.6. Windows hosts (cmd.exe and Git-Bash as
-sshd's DefaultShell) were exercised over ssh from Linux on a Windows test machine. Hermes
+Developed and tested on Linux against Hermes v0.23.6. Windows hosts were exercised on one
+Windows test machine, over ssh from Linux and from the machine itself (`localhost`): cmd.exe
+and Git-Bash as sshd's DefaultShell through `add`, `scan`, `start`, the `.mcp.json` confirm,
+`send`, permission requests, `result`, `stop` and `remove`. Windows PowerShell 5.1 as
+DefaultShell is partly tested, from Linux only; PowerShell 7 (pwsh) is untested. Hermes
 Desktop on Windows itself, the target, has not been exercised yet.
 
 ## More

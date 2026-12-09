@@ -118,9 +118,12 @@ Revision history for hermes-claude-code-sessions
     not get it again: Hermes tells the user.
   - A guide for setting up a Windows host ships next to the Hermes skill
     (references/windows-host.md, served through skill_view): OpenSSH
-    Server, key pair and key file, ssh-agent, DefaultShell (cmd.exe and
-    Git-Bash tested, Windows PowerShell not yet), Git for Windows, Claude
-    Code, localhost, and the check with claude_hosts add. Hermes runs no
-    admin command; the user does, and the README has a Windows host
-    section with Requirements and Status. The missing-Git-for-Windows
-    message says the plugin needs it.
+    Server, key pair and key file (the key appended on a new line, then
+    icacls), ssh-agent, the host key accepted with
+    StrictHostKeyChecking=accept-new, DefaultShell, Git for Windows,
+    Claude Code, localhost, and the check with claude_hosts add. With
+    cmd.exe and Git-Bash every step of the flow ran live; Windows
+    PowerShell 5.1 partly, pwsh 7 not. Hermes runs no admin command; the
+    user does, and the README has a Windows host section with
+    Requirements and Status. The missing-Git-for-Windows message says
+    the plugin needs it.
