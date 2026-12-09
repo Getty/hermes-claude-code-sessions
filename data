@@ -1,0 +1,14 @@
+---
+class: standard
+created: 2026-12-09T05:20:29Z
+id: 88
+priority: medium
+status: backlog
+tags:
+- send
+- windows
+title: send answers sent, never replied, in the Windows live run
+updated: 2026-12-09T05:20:29Z
+---
+
+In the k79 live run every claude_sessions send to a Windows host answered sent; the reply (PONG) only came via result. An earlier Windows run (k32, before k69 framing and the native start) got replied in about 16 s. Check whether reply_wait_s is too short for a Windows host, whether the messenger reads the reply, or whether this is expected; then fix or document. Also seen: the messenger claude -p sessions stay listed in claude agents (kind interactive, no id) for up to 4 minutes after send.
