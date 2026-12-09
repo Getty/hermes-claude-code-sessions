@@ -1,0 +1,35 @@
+---
+claimed_at: 2026-12-09T06:00:18Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-09T06:00:18Z
+created: 2026-12-09T05:20:35Z
+id: 89
+priority: high
+started: 2026-12-09T05:21:02Z
+status: done
+tags:
+- windows
+- skill
+- docs
+title: 'Windows host guide: lessons from the live run'
+updated: 2026-12-09T06:00:18Z
+---
+
+From the k79 live run following references/windows-host.md for localhost: (1) administrators_authorized_keys may lack a trailing newline; a plain append glues the new key onto the last line and breaks both: say so and show an append that starts a new line. (2) Accepting the host key once: say how without a terminal prompt too (ssh -o StrictHostKeyChecking=accept-new <host> exit, once by the user). (3) Windows PowerShell 5.1 as DefaultShell is now exercised from Linux for add, start with the quoting trap, send, result, stop, remove; not yet .mcp.json confirm, permission requests, long prompts, localhost; pwsh 7 untested: update guide and README wording. Check: make test.
+
+Steps: 1 failing tests (hccs-test-writer), 2 guide + README (hccs-worker), 3 review, 4 commit. Current step: 1.
+
+Step 1 done (hccs-test-writer): checks for the final-newline warning, append on a new line, StrictHostKeyChecking=accept-new, PowerShell 5.1 partly tested (guide + README), pwsh 7 untested. make test: 5 failed (the new checks), 1387 passed. Current step: 2 guide + README (hccs-worker).
+
+Step 2 done (hccs-worker): guide: final-newline warning with an Add-Content append starting on a new line (or Notepad), accept-new for the host key (step 2 and localhost), step 6 points there; PowerShell 5.1 partly tested, pwsh 7 untested, in guide and README; README Status rewritten. Install scan safe (10 medium, 2 new ssh_backdoor on the $f lines). make test 1392 passed. Current step: 3 review (hccs-reviewer).
+
+Review 1 (hccs-reviewer): make test 1392 passed, scan safe. Blocking (return 1 of 2): windows-host.md:33-49 icacls comes before the step that creates administrators_authorized_keys; Microsoft order is append first, then icacls, and a fresh file needs icacls. Also: new-line test checks wording only (removing `r`n from the code block survives); "fully tested live" overstates (judge, list, open, Windows OpenSSH client not run, send never replied): say every step of the flow ran live; PS 5.1 list omits scan; run the Add-Content line once on the VM on a scratch file. Current step: 5 tests (hccs-test-writer).
+
+Step 5 done (hccs-test-writer): code-block check for the line break in the Add-Content value (mutation red), order check append before icacls + new-file sentence, no "fully tested" in guide/README. make test: 3 failed (order, fully tested x2), 1393 passed. Current step: 6 guide fixes (hccs-worker).
+
+Step 6 done (hccs-worker): append before icacls, a fresh file needs icacls too; key in a single-quoted variable ($ in the comment stays); wording "every step of the flow ran live"; scan in the PS 5.1 list; README item 2 order. VM PowerShell 5.1: Add-Content on a new file and on a file without final newline: no BOM, ASCII, CR LF, two separate lines, $ kept (bytes in the report); scratch folder removed. Scan safe. make test 1396 passed. Current step: 7 review round 2.
+
+Review round 2 (hccs-reviewer): pass. make test 1396 passed; order append->icacls and new-file sentence fixed; mutations red except three gaps (single-quoted -Value, $k quoting, scan in PS list: follow-ups); scan safe. Current step: 8 commit (hccs-release-manager).
+
+Committed: 7fd6dcd
