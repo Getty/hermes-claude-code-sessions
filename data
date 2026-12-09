@@ -1,0 +1,35 @@
+---
+claimed_at: 2026-12-09T06:06:42Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-09T06:06:36Z
+created: 2026-12-08T21:46:04Z
+id: 79
+priority: high
+started: 2026-12-09T03:23:13Z
+status: done
+tags:
+- windows
+- live
+- acceptance
+title: 'Live: Windows target from Linux and from itself, both DefaultShell cases'
+updated: 2026-12-09T06:06:42Z
+---
+
+Acceptance for the Windows-target cards (architecture 7.2). On the Windows test VM: from the Linux dev machine and from the VM itself (localhost), each with DefaultShell Git-Bash and with the default (cmd.exe; restore the value afterwards and record before/after): add, scan, start with the quoting trap and a long prompt, a never-trusted folder with .mcp.json (k68 confirm), send with provenance, a permission request answered, result, stop, remove. Every session started is stopped and removed. Check: the live run itself, report with what ran and what did not.
+
+Plan (main agent): one acceptance run by hccs-test-writer at plugin HEAD 559ccfd, driver calling the tools through Hermes handle_function_call (as in the earlier Windows acceptance). Direction 1: Linux dev machine -> Windows test VM, throwaway Hermes home under .dev/. Direction 2: VM -> itself (localhost), the VM test Hermes home with the plugin updated to 559ccfd, ssh key set up as the new guide says (and removed afterwards). Each with DefaultShell Git-Bash and cmd.exe (value before/after recorded, restored); a short transport pass with Windows PowerShell 5.1. Steps: add, scan, start (quoting trap + long prompt), never-trusted folder with .mcp.json (k68 confirm), send with provenance, permission request answered via claude_inbox, result, stop, remove. Sessions haiku; every session stopped and removed. Current step: 1 live run.
+
+Step 1 done (hccs-test-writer), plugin 559ccfd, Hermes a6d60eda, Claude Code 2.1.340 on the VM, haiku. Passed: Linux->VM and VM->localhost, each with DefaultShell Git-Bash and cmd.exe: add (os windows, bash found, hook, messenger_ok), scan + accept (C:/ paths), start with quoting trap incl. trailing backslash and a 12000-char prompt (transcript = prompt + pointer line, prefix byte-identical), never-trusted folder with .mcp.json (confirm_needed with trust + mcp_servers, confirm, no dialog hang, trust key C:/... in .claude.json), send framed interpreted, permission doubt answered allow and deny via claude_inbox (judge not exercised), result, stop, remove by host+session. Windows PowerShell 5.1 DefaultShell from Linux: add, start trap, send, result, stop, remove passed; long prompt, mcp confirm, permission, localhost not run. localhost used Hermes PortableGit ssh; Windows OpenSSH as plugin ssh and pwsh 7 not run. DefaultShell restored and read back after each switch (Git-Bash, no option). All sessions stopped/removed; claude agents [] on the VM before and after. Messenger claude -p via Git-Bash started no daemon (one observation). Findings: k86 (shared spool across Hermes instances), k87 (log flood for a dead host), k88 (send never replied; lingering messenger entries), k89 (guide lessons). Current step: 2 acceptance doc (hccs-test-writer).
+
+Step 2 done (hccs-test-writer): docs/acceptance.md section "Abnahme mit Windows als Zielrechner (k79)", intro updated; leak grep clean. Current step: 3 review (hccs-reviewer), together with k89.
+
+Review 1 (hccs-reviewer, docs/acceptance.md): Blocking (return 1 of 2): acceptance.md:248-251 misstates the red intermediate rows (also in direction 1; after-check red in every run because of messenger entries without id, k88; one missing request was a model refusal; one k86 case observed directly; the cmd columns combine two runs). :270 empty VM session list rests on no stored snapshot; :277 PS 5.1 line contradicts itself and omits scan. Byte identity: the driver checked prompt + pointer exactly. Leak grep clean. Current step: 3 doc fixes (hccs-test-writer).
+
+Step 3 done (hccs-test-writer): acceptance.md red-rows bullet rewritten per evidence, per-column run provenance, fresh VM claude agents snapshot (empty, stored as evidence), PS 5.1 line consistent, judge sentence. Current step: 4 review round 2, with k89.
+
+Review round 2 (hccs-reviewer): Blocking (return 2 of 2): docs/acceptance.md:262 says the allow row was red once in the cmd.exe rounds from Linux; evidence shows twice (rows-d1-cmd: allow went to an earlier Test-Path request; par/d1-cmd-lean: request taken by the parallel Hermes, k86). Nits: :263 both requests missing in one direction-2 cmd run (two refusals), d2-gb-both red row from a repeated deny request; :240-242 later runs did more than the permission step, result did not run in d2-cmd-both. Rest backed by evidence; leak grep clean. Current step: 5 wording fix (hccs-test-writer).
+
+Step 5 done (hccs-test-writer): acceptance.md: allow row red twice in the cmd rounds from Linux, both causes; d2-cmd-lean both requests missing (model refused); d2-gb-both repeated deny; later runs described step by step. Leak grep clean. Current step: 6 re-check of the fix (hccs-reviewer).
+
+Committed as 29ef98a (docs only; no Changes entry, nothing user-visible).
