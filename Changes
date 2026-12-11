@@ -161,3 +161,6 @@ Revision history for hermes-claude-code-sessions
     to the user in Hermes' approval dialog, which shows the exact
     description; the tool acts only with the approval of that text,
     rebuilt from the current state, and a changed state asks again.
+  - claude_hosts add refuses a Linux host whose login shell changes the
+    command line (fish, tcsh): the user needs bash, zsh or sh, and a host
+    without bash gets its own message. Nothing is saved for such a host.

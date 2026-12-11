@@ -241,6 +241,8 @@ class Env:
         self.start_errors = []   # exceptions the next sessions.start calls raise, one per call
         self.reads = []
         self.detects = []        # k76: host aliases discovery.detect_os was asked about (not in `log`)
+        self.shell_probes = []   # k43: aliases discovery.check_login_shell was asked about (not in `log`)
+        self.shell_error = {}    # k43: alias -> message the probe fails with (LoginShellError)
         self.detected = {}       # alias -> HostOs-like (os, bash) or an exception to raise (default: posix)
         self.deps = tools.Deps(hermes=self.hermes, registry_path=path, remote=lambda alias: Remote(host=alias))
 
@@ -382,6 +384,11 @@ def env(tmp_path, monkeypatch):
             raise found
         return found if found is not None else SimpleNamespace(os="posix", bash=None)
 
+    def check_login_shell(remote):
+        e.shell_probes.append((remote.host, len(e.log)))
+        if remote.host in e.shell_error:
+            raise discovery.LoginShellError(e.shell_error[remote.host])
+
     def probe_messenger(remote, command):
         e.record("discovery.probe_messenger", (remote, command), {})
         return True
@@ -444,6 +451,7 @@ def env(tmp_path, monkeypatch):
     ]:
         monkeypatch.setattr(module, name, fake)
     monkeypatch.setattr(discovery, "detect_os", detect_os, raising=False)  # k76: new
+    monkeypatch.setattr(discovery, "check_login_shell", check_login_shell, raising=False)  # k43: new
     # discard is new in k14; its presence in the real module is checked by test_watcher_offers_discard
     monkeypatch.setattr(watcher, "discard", discard, raising=False)
     # k68: the host side of the trust and MCP dialogs (claude_config is new; the tests that need it fail)
@@ -537,6 +545,40 @@ def test_add_with_confirm_saves_host_and_suggests(env):
         [(args, _kw)] = env.calls(name)
         assert args[0].host == "box3", name
     assert env.calls("discovery.probe_messenger")[0][0][1] == "claude"
+
+
+def test_add_probes_the_login_shell_of_a_posix_host_after_the_os_probe_and_before_anything_else(env):
+    """k43: the probe is asked once, for this host, before commands are discovered and before anything is written."""
+    env.commands["box3"] = ["claude"]
+    out = env.call("claude_hosts", action="add", host="box3", confirm=True)
+    assert out["status"] == "ok", out
+    assert env.shell_probes == [("box3", 0)], "asked once, before the first acting call: %s" % env.shell_probes
+    assert env.detects == ["box3"]
+
+
+@pytest.mark.parametrize("probe_says", [
+    "Die Anmeldeshell verändert die Befehlszeile (z. B. fish, tcsh); für diesen Nutzer bash, zsh oder sh einstellen.",
+    "bash wurde auf box3 nicht gefunden; jeder Befehl läuft dort als bash -lc, also muss bash installiert sein.",
+], ids=["bent-echo-or-tcsh", "no-bash"])
+def test_add_refuses_a_host_whose_shell_probe_fails_and_changes_nothing(env, probe_says):
+    """k43: the text of the probe's failure is the error; nothing is discovered, installed or saved."""
+    env.commands["box3"] = ["claude"]
+    env.shell_error["box3"] = probe_says
+    out = env.call("claude_hosts", action="add", host="box3", confirm=True)
+    assert out["status"] == "error", out
+    assert probe_says in out["error"]
+    assert env.log == [], "the host was worked on after a failed shell probe: %s" % env.names()
+    assert file_unchanged(env)
+
+
+def test_add_on_a_windows_host_sends_no_shell_probe(env):
+    """k43: the probe is a POSIX thing; Windows goes through its own bootstrap."""
+    env.commands["box3"] = ["claude"]
+    env.detected["box3"] = SimpleNamespace(os="windows", bash=r"C:\Program Files\Git\bin\bash.exe")
+    out = env.call("claude_hosts", action="add", host="box3", confirm=True)
+    assert out["status"] == "ok", out
+    assert env.detects == ["box3"]
+    assert env.shell_probes == [], "a Windows host got the POSIX shell probe"
 
 
 def test_add_without_claude_is_error(env):

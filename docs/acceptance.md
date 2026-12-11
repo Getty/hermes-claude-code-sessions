@@ -72,6 +72,7 @@ unbeantwortet). Fünf grüne Läufe der jetzigen Fassung sind eine Stichprobe, k
 |---|---|---|---|
 | 1a | `claude_hosts add` ohne `confirm` | `confirm_needed` | kein ssh-Aufruf, keine Verzeichnisdatei |
 | 1b | `claude_hosts add`, `confirm: true` | `ok` | `claude` unter den Befehlen, `messenger_ok: true`, Rechner gespeichert, Hook-Dateien liegen; der Projektordner war unter den Vorschlägen |
+| 1c | `claude_hosts add` auf einem Rechner, dessen Anmeldeshell fish oder tcsh ist, und auf einem ohne bash (k43) | `error` mit der Meldung zur Anmeldeshell bzw. zu bash, Rechner nicht gespeichert | nicht gefahren; live nur im Wegwerf-Container (fish, tcsh, busybox sh) |
 | 2a | `claude_hosts accept_entries` ohne `confirm` | `confirm_needed` | kein Eintrag gespeichert |
 | 2b | `claude_hosts accept_entries`, `confirm: true` | `ok` | genau dieser Eintrag (Modus `manual`, Haiku) gespeichert |
 | 3 | `claude_sessions start` | `ok` | kurze id, Name `hermes-<eintrag>-<hex>`, Befehl `claude`, Modus `manual` |

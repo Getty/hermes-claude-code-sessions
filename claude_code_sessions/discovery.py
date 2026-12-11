@@ -64,6 +64,31 @@ class GitForWindowsMissing(Exception):
     """A Windows host without Git for Windows (Claude Code needs it there)."""
 
 
+# The login shell check of a posix host (docs/architecture.md 7 point 1, k43): this argument goes
+# the normal way (`bash -lc` plus shlex, through the user's login shell) and must come back as it
+# is. fish reads backslash escapes inside single quotes (the pair collapses), tcsh stops at `!`
+# and at the newline; a POSIX shell (bash, zsh, sh) passes it on unchanged.
+SHELL_PROBE = "a\\\\b 'c' $d !e\nf"
+LOGIN_SHELL_MESSAGE = ("Die Anmeldeshell verändert die Befehlszeile (z. B. fish, tcsh); "
+                       "für diesen Nutzer bash, zsh oder sh einstellen.")
+BASH_MISSING_MESSAGE = ("bash wurde auf %s nicht gefunden; jeder Befehl läuft dort als bash -lc, "
+                        "also muss bash installiert sein.")
+
+
+class LoginShellError(Exception):
+    """A posix host whose login shell bends the command line, or one without bash."""
+
+
+def check_login_shell(remote: Remote) -> None:
+    """Raise LoginShellError unless SHELL_PROBE comes back byte for byte; ssh's own failures stay
+    a RemoteError."""
+    done = run(remote, ["printf", "%s", SHELL_PROBE])
+    if done.rc == 127:
+        raise LoginShellError(BASH_MISSING_MESSAGE % remote.host)
+    if done.rc != 0 or done.out != SHELL_PROBE:
+        raise LoginShellError(LOGIN_SHELL_MESSAGE)
+
+
 @dataclass(frozen=True)
 class HostOs:
     os: str                 # "posix" or "windows"

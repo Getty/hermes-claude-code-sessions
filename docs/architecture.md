@@ -432,6 +432,17 @@ taugt dafür nicht.
 
 1. Der Maintainer sagt „nimm Rechner X auf". Das Plugin prüft per ssh (ohne Rückfragen, z. B.
    `BatchMode=yes`), ob es hinkommt.
+   **Anmeldeshell [Entscheidung, k43]:** Jeder Befehl an einen POSIX-Rechner läuft als
+   `bash -lc '<Befehl>'` (mit `shlex` gequotet) durch die Anmeldeshell des Nutzers. Ist das
+   keine POSIX-Shell, wird er still verbogen: fish deutet Backslash-Escapes in einfachen
+   Anführungszeichen, tcsh bricht an `!` und am Zeilenumbruch. Das Plugin unterstützt das
+   nicht, sondern lehnt es klar ab: `claude_hosts add` schickt nach der OS-Probe ein festes
+   Argument mit Backslash-Paar, `'`, `$`, `!`, Leerzeichen und Zeilenumbruch über genau diesen
+   Weg und vergleicht das Echo. Weicht es ab, wird der Rechner nicht aufgenommen: „Die
+   Anmeldeshell verändert die Befehlszeile (z. B. fish, tcsh); für diesen Nutzer bash, zsh
+   oder sh einstellen." Fehlt bash (Exit 127), gibt es eine eigene Meldung. Ein Umbau auf
+   den stdin-Weg, den Windows nutzt (§7.2), unterbleibt; fish-Unterstützung wäre eine eigene
+   Karte.
 2. **Claude ist da** (§7.1): Befehle erkennen, Hook-Dateien ablegen (§6.4), unter den Suchwurzeln
    nach Ordnern mit `CLAUDE.md` suchen und daraus Einträge vorschlagen. Der Maintainer wählt aus;
    Beschreibungen schlägt Hermes aus der jeweiligen `CLAUDE.md` vor.

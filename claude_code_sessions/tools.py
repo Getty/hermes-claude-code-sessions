@@ -83,7 +83,7 @@ _NOT_NAME_CHAR = re.compile(r"[^A-Za-z0-9._-]+")
 
 # Expected failures of the modules below: reported as `error` with their text.
 _ERRORS = (RemoteError, RegistryError, SessionError, HookError, TranscriptError, ValueError,
-           discovery.GitForWindowsMissing)
+           discovery.GitForWindowsMissing, discovery.LoginShellError)
 
 
 @dataclass(frozen=True)
@@ -313,6 +313,8 @@ def _hosts_add(args: dict, deps: Deps, approved: str | None = None) -> dict:
     remote = deps.remote(alias)
     found = discovery.detect_os(remote)  # Windows: every later call goes through its Git-Bash
     remote = dataclasses.replace(remote, os=found.os, bash=found.bash)
+    if found.os != "windows":
+        discovery.check_login_shell(remote)  # k43: a bent command line stops here, nothing is saved
     commands = discovery.discover_commands(remote)
     if "claude" not in commands:
         return {"status": "error", "host": alias, "commands": commands,

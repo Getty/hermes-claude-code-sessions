@@ -47,7 +47,9 @@ in a session, `hermes -z`, or `approvals.single_query_mode`, `approvals.cron_mod
 - Hermes Agent 0.23.6 or later (`requires_hermes` in `plugin.yaml`), with the Python it ships;
   the plugin needs nothing Hermes does not bring (the standard library and `ruamel.yaml`).
 - On each host: Claude Code with `claude --bg` and `claude agents` (tried with 2.1.339 on
-  Linux and 2.1.340 on a Windows test machine). A Linux host also needs bash; a Windows host
+  Linux and 2.1.340 on a Windows test machine). A Linux host also needs bash, and the ssh
+  user's login shell must be bash, zsh or sh: `claude_hosts add` refuses a host where it is
+  fish, tcsh or another shell that changes the command line; a Windows host
   needs the OpenSSH Server, Git for Windows (the plugin's scripts run in Git-Bash) and
   `claude.exe` from the native installer, see "Windows host" below. The plugin puts a small
   permission hook script there; nothing else is installed.
