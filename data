@@ -1,0 +1,15 @@
+---
+class: standard
+created: 2026-12-11T13:39:25Z
+id: 99
+priority: low
+status: backlog
+tags:
+- k72
+- watcher
+title: Failed-finish event header can announce a last reply or a name that does not
+  follow
+updated: 2026-12-11T13:39:25Z
+---
+
+From the k72 review (nit 2). watcher.py around the finished event: the tail ", then its last reply" depends on replies being non-empty, not on the quoted text being non-empty; a reply that is empty or only control characters gives a header promising a reply with no quoted lines. A session without a name gives "Its name follows, then its last reply" with only reply lines after it, so Hermes could read the first reply line as the name (sessions this plugin starts always get -n, so rare). Make the header say exactly what follows; test; make test green.
