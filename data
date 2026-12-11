@@ -1,0 +1,27 @@
+---
+class: standard
+completed: 2026-12-11T13:01:17Z
+created: 2026-12-08T19:23:25Z
+id: 72
+priority: medium
+started: 2026-12-11T12:30:33Z
+status: done
+tags:
+- sessions
+title: 'claude_sessions start has no model argument: the user''s model wish is lost'
+updated: 2026-12-11T13:01:34Z
+---
+
+Real Hermes run (k69 step 5): the user asked for a session "mit haiku"; start has no model argument, so without a registry entry carrying model the session ran on the default (Opus), costlier. Decide: a model argument on start (checked against a short allow list?) or a skill rule to use/create an entry with model. Done: test, make test green.
+
+2026-12-11 04:58 Entscheidung (Hub, 2026-12-11, Getty kann widersprechen): start bekommt model, geprüft wie das Feld im Eintrag (_MODEL, kein führendes -); gilt nur für diesen Start, der Eintrag bleibt unverändert. Das Ergebnis nennt das Modell (null = Vorgabe des Befehls). Keine Liste. Skill: nennt der Nutzer ein Modell, model mitgeben. Der Worker prüft, was 2.1.339 und ein claude_with_*-Starter mit einem unbekannten bzw. fremden Modellnamen bei --bg tun; in jedem Fall meldet das Plugin es, kein Rückfall auf die Vorgabe. Grund: der Wunsch geht sonst still verloren und kostet Geld; ein Eintrag hieße Bestätigung und Dateiänderung für einen Einmalwunsch; dieselbe Prüfung wie im Eintrag, nichts zu pflegen.
+
+2026-12-11 12:30 Schritt 1: Architektur §6.1 (Modell) geschrieben. Live (Claude Code 2.1.345): unbekanntes Modell bei --bg -> Exit 0, nach ~20 s failed, Transkript model_not_found, kein Rückfall. Wahl des Hauptagenten: die failed-Meldung des Watchers trägt die letzte Antwort. Schritt 2: rote Tests.
+
+2026-12-11 12:38 Schritt 2 (Test): rote Tests in tests/unit/test_tools.py, test_watcher.py, test_skill.py; Fixture tests/unit/fixtures/transcript-model-not-found.jsonl; docs/acceptance.md Zeile 3b. make test: 31 rot (alle neu), 1671 gruen. Wahl des Testschreibers: das Modell erreicht sessions.start als entry.model der uebergebenen Kopie (kein neuer Parameter); Fake und sessions.py bleiben unveraendert.
+
+2026-12-11 12:40 Schritt 3 (Worker) begonnen: 32 rote k72-Tests bestätigt (tools 24, watcher 7, skill 1), Rest gruen.
+
+2026-12-11 12:54 Schritt 3 (Worker) fertig: tools.py start nimmt model (registry._MODEL per fullmatch, kein fuehrendes -, vor jedem Host-Zugriff; leer = fehlt; gewinnt ueber entry.model, geht als entry.model der Kopie an sessions.start; Ergebnis traegt model oder null; Schema beschreibt es). watcher.py: failed-Ende liest transcript.read_result und zitiert die letzte Antwort (_quote: 2000 Zeichen, ohne Steuerzeichen), Kopf ', then its last reply'; unlesbar -> ohne Zitat; done liest nichts. SKILL.md: eine Zeile model bei start, Absatz 'how things stand' um eine Zeile gestrafft (120 Zeilen). README: start und inbox. make test 1702 passed, make doctor OK, Hermes-Pin a6d60eda. Live (Claude Code 2.1.345): --model no-such-model-xyz -> failed, read_result ueber localhost liefert die model_not_found-Meldung; Sitzung gestoppt und entfernt. Nicht auf Windows gelaufen. Auch gefunden: registry.py prueft model mit _MODEL.match, das 'haiku\n' durchlaesst ($ vor Zeilenende); start nutzt fullmatch.
+
+2026-12-11 13:01 Committed as efa17b1. Live (Claude Code 2.1.345): unbekanntes Modell → Exit 0, nach ~20 s failed, Transkript model_not_found, kein Rückfall; letzte Antwort per transcript.read_result über localhost gelesen. Nicht gefahren: claude_with_*-Starter (bezahlte Anbieter; Skript gelesen: reicht "$@" weiter), 2.1.339 (nicht installiert), Hermes-Weckpfad. Nicht unter Windows ausgeführt.
