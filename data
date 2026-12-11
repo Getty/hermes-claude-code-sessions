@@ -1,0 +1,28 @@
+---
+block_reason: Befund der Entscheidung trifft nur busy_input_mode queue zu; Vorgabe
+  interrupt erreicht den laufenden Weckzug. Getty bestätigt den eingegrenzten Text.
+blocked: true
+claimed_at: 2026-12-11T13:38:44Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+created: 2026-12-08T19:23:32Z
+id: 73
+priority: low
+started: 2026-12-11T13:33:42Z
+status: in-progress
+tags:
+- watcher
+- live
+title: A wake turn answers before the user's correction is read
+updated: 2026-12-11T13:38:44Z
+---
+
+Real Hermes run (k69 step 5): an asks-wake turn sent an answer ("yes, push") before Hermes read the user turn that took it back. The session refused anyway. Check whether injected wake turns queue ahead of user turns in the gateway and whether a pending user turn should be seen first. Done: decision noted, test if code changes.
+
+2026-12-11 04:58 Entscheidung (Hub, 2026-12-11, Getty kann widersprechen): Kein Code; bekannte Grenze in §6.5 dokumentieren. Befund am Pin a6d60eda: Züge laufen in Eingangsreihenfolge (dauerhafte FIFO); ein vorher eingereihter Plugin-Zug läuft vor der Nutzereingabe, die wartende Person beendet nur sein Warten auf Hintergrundarbeit (gateway/run_plugin_injection.py, admission_turn_scope, wake_background_wait). Gelesen, nicht ausgeführt. Schutz bleiben die interpreted-Regel (k64 (2)) und die Rückfrage der Sitzung bei Push/Veröffentlichen (System-Notiz). Grund: das Plugin sieht die Warteschlange des Gateways nicht; alles andere hieße, in Hermes einzugreifen.
+
+2026-12-11 13:33 Architektur §6.5 'Bekannte Grenze' geschrieben (Befund am Pin a6d60eda gegengelesen: gateway/run_plugin_injection.py admission_turn_scope, wake_background_wait; gateway/session_authority.py background_wait). Kein Code. Nächster Schritt: Review.
+
+Nur Doku, zur Review.
+
+2026-12-11 13:38 Abweichung vom Befund der Entscheidung (Review, am Pin a6d60eda gegengelesen): Die FIFO ordnet nur die Züge; busy_input_mode entscheidet, was eine Nutzereingabe mit dem LAUFENDEN Zug macht (gateway/run_inbound.py ~1326). Vorgabe ist interrupt (hermes_cli/config_defaults.py busy_input_mode; Desktop ebenso, nur die TUI fällt auf queue zurück, gateway/session_busy_controls.py). Unter interrupt/steer erreicht eine Korrektur während des Weckzugs genau diesen Zug (_fold_into_running_turn, person_input_joined_turn in gateway/run_plugin_injection.py). 'Ein vorher eingereihter Plugin-Zug läuft vor der Nutzereingabe, die wartende Person beendet nur sein Warten' gilt nur für eingereihte Eingaben (busy_input_mode: queue, TUI-Vorgabe) oder wenn send schon raus ist. Zusatz: die System-Notiz der Sitzung nennt Push nicht, nur Schritte klar über den Auftrag hinaus (Löschen, Veröffentlichen, Geld, Zugangsdaten). 'Kein Code' bleibt davon unberührt; der Text der bekannten Grenze müsste den Befund eingrenzen. Nicht committet, Doku-Absatz zurückgenommen; Entwurf im Bericht. Karte blockiert bis Getty den eingegrenzten Befund bestätigt.
