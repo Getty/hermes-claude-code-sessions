@@ -256,6 +256,21 @@ sich Hermes stützt, im Normalfall der ganze ursprüngliche Auftrag wörtlich, n
 Zug (im Live-Lauf zitierte Hermes nur einen Teil). Lehnt eine Sitzung eine Antwort ab, schickt
 Hermes sie nicht erneut, sondern sagt es dem Nutzer und fragt.
 
+Fragen-Schleife **[Entscheidung, k64]**: Die Skill-Regel „nicht erneut senden" hielt im Live-Lauf
+nicht (dreimal dieselbe abgelehnte Antwort). Deshalb ein Gate über eine erklärte Angabe: Ein
+Merker je Sitzung im Zustand („Hermes hat geantwortet, seit die Sitzung zuletzt einen Zug ohne
+Frage beendet hat") wird gesetzt, wenn `send` einer fragenden Sitzung antwortet, und gelöscht,
+wenn sie einen Zug ohne Frage beendet. Fragt die Sitzung laut aktueller Liste erneut, während der
+Merker steht, nimmt `send` nur `basis: user_said` an und lehnt sonst ab („die Sitzung fragt nach
+deiner Antwort erneut; dem Nutzer vorlegen"). Entschieden wird in `send` aus Merker und aktueller
+Liste, nicht aus der Weck-Marke: eine schnelle Ablehnung kommt als Antwort in `send` zurück und
+weckt nicht neu. Das trifft auch eine zweite, andere Frage; das ist gewollt. Das Gate prüft nicht,
+ob der Nutzer die Worte wirklich sagte, zwingt aber zu einer ausdrücklichen, protokollierten
+Behauptung statt einer stillen Schleife. Dazu zwei Skill-Regeln, die kein Code erkennt:
+`interpreted` nur, wenn die Worte des Nutzers die Frage decken, sonst fragen; der Startauftrag
+trägt den Auftrag des Nutzers, keine vorweggenommenen Antworten („falls sie fragt: X"), die er
+nicht gab.
+
 Jede von Hermes gestartete Sitzung bekommt eine Notiz in der Stimme des Nutzers über
 `--append-system-prompt` (`provenance.SYSTEM_NOTE`; Claude Code behält den Systemprompt für die
 ganze Sitzung): Der Nutzer ist nicht am Terminal; seine Antworten bringt Hermes als Nachricht

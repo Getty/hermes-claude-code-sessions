@@ -2470,3 +2470,139 @@ def test_a_windows_entry_finds_the_session_whose_cwd_claude_reports_with_backsla
     assert out["status"] == "ok", out
     [(args, _kw)] = win.calls("transcript.read_result")
     assert args[1] == here
+
+
+# --- k64: the gate over a declared basis ----------------------------------------------------------
+# Decision of k64 (hub, 2026-12-11): a session that asks shows the asks form in the listing (state
+# blocked, status idle, no waitingFor). `send` to it with `interpreted` goes through and sets the marker
+# "Hermes has answered since the session last ended a turn without a question" (plugin state, host + short
+# id, any session `send` can reach). While the marker stands and the listing `send` reads shows the
+# session asking again, only `basis: user_said` is accepted; any other basis is `rejected` (text: ask the
+# user), nothing is sent. `send` clears the marker only when its listing shows the target FINISHED (a turn
+# ended without a question: `done` and the like), not when it merely works or waits at a permission prompt;
+# a send to a session that does not ask neither needs nor sets it. The tests see the marker only through `send`.
+
+S_ASKING = replace(S_A, state="blocked", status="idle", waiting_for=None)   # the asks form
+S_WORKING = S_A                                                              # working, busy
+S_FINISHED = replace(S_A, state="done", status="idle", waiting_for=None)    # ended a turn, no question
+S_PERMISSION = replace(S_A, state="blocked", status="idle", waiting_for="permission prompt")
+ANSWER_WORDS = {"basis": "user_said", "user_words": "Nimm blau"}
+GATE_REFUSAL = re.compile(r"\b(user|nutzer)\b", re.I)
+
+
+def send_to(env, listed, **fields):
+    env.sessions["box1"] = [listed]
+    return env.call("claude_sessions", action="send", entry="alpha", message="Nimm blau", **fields)
+
+
+def delivered(env):
+    return len(env.calls("messenger.start_delivery"))
+
+
+def test_first_interpreted_answer_to_an_asking_session_goes_through(env):
+    out = send_to(env, S_ASKING, **ASKED)
+    assert out["status"] in ("sent", "replied"), out
+    assert delivered(env) == 1
+
+
+@pytest.mark.parametrize("fields", [ASKED, {"basis": "hermes"}], ids=["interpreted", "hermes"])
+def test_a_second_non_user_answer_to_the_session_that_asks_again_is_rejected_and_sends_nothing(env, fields):
+    """Fails when the gate is absent (the loop of the live run: the model sent the same answer three times)."""
+    assert send_to(env, S_ASKING, **ASKED)["status"] in ("sent", "replied")
+    out = send_to(env, S_ASKING, **fields)
+    assert out["status"] == "rejected", out
+    assert GATE_REFUSAL.search(out["error"]), "the error must send Hermes to the user: %r" % out["error"]
+    assert delivered(env) == 1, "the rejected send delivered"
+    assert len(env.calls("watcher.adopt")) <= 1, "the rejected send handed a messenger to the watcher"
+
+
+def test_a_second_different_question_is_hit_by_the_gate_too(env):
+    """The gate does not read the question: the asks form in the listing with the marker standing is
+    enough, whichever question the session asks (the fake listing carries no question text at all)."""
+    assert send_to(env, S_ASKING, **ASKED)["status"] in ("sent", "replied")
+    other_question = replace(S_ASKING, name=S_ASKING.name, cwd=S_ASKING.cwd + "/")  # same session, listed again
+    assert send_to(env, other_question, **ASKED)["status"] == "rejected"
+
+
+def test_user_said_goes_through_the_gate_and_keeps_it_for_the_next_ask(env):
+    assert send_to(env, S_ASKING, **ASKED)["status"] in ("sent", "replied")
+    assert send_to(env, S_ASKING, **ANSWER_WORDS)["status"] in ("sent", "replied")
+    assert delivered(env) == 2
+    out = send_to(env, S_ASKING, **ASKED)  # user_said also sets the marker: the next re-ask needs user_said again
+    assert out["status"] == "rejected", out
+    assert delivered(env) == 2
+
+
+def test_user_said_to_an_asking_session_with_a_fresh_marker_sets_it(env):
+    """A user_said answer is the first answer here: the re-ask after it already needs user_said."""
+    assert send_to(env, S_ASKING, **ANSWER_WORDS)["status"] in ("sent", "replied")
+    assert send_to(env, S_ASKING, **ASKED)["status"] == "rejected"
+
+
+def test_a_bad_basis_stays_the_old_rejection_and_reads_nothing(env):
+    """A bad basis stays the old rejection (nothing read); the gate needs a listing, so it comes after."""
+    out = send_to(env, S_ASKING, basis="interpreted")  # no user_words
+    assert out["status"] == "rejected" and env.names() == []
+
+
+def test_when_the_listing_shows_the_session_finished_an_interpreted_send_goes_through_and_clears_the_marker(env):
+    assert send_to(env, S_ASKING, **ASKED)["status"] in ("sent", "replied")
+    assert send_to(env, S_FINISHED, **ASKED)["status"] in ("sent", "replied")  # finished: no gate
+    out = send_to(env, S_ASKING, **ASKED)  # a new question after a turn without one: interpreted again
+    assert out["status"] in ("sent", "replied"), "the marker was not cleared by send: %r" % (out,)
+    assert delivered(env) == 3
+
+
+def test_a_send_to_a_session_that_does_not_ask_does_not_set_the_marker(env):
+    """Fails when send sets the marker on every send: the first question would then be refused."""
+    for listed in (S_WORKING, S_FINISHED, S_PERMISSION):
+        assert send_to(env, listed, **ASKED)["status"] in ("sent", "replied", "not_sent")
+    out = send_to(env, S_ASKING, **ASKED)
+    assert out["status"] in ("sent", "replied"), out
+
+
+@pytest.mark.parametrize("between", [S_WORKING, S_PERMISSION], ids=["working", "permission_prompt"])
+def test_a_send_while_the_session_works_or_waits_for_a_permission_keeps_the_marker(env, between):
+    """Only a finished turn clears the marker. Fails when send clears it on any non-asking listing: the
+    session asks again after its working turn and Hermes could answer a third time."""
+    assert send_to(env, S_ASKING, **ASKED)["status"] in ("sent", "replied")
+    assert send_to(env, between, **ASKED)["status"] in ("sent", "replied", "not_sent")
+    out = send_to(env, S_ASKING, **ASKED)
+    assert out["status"] == "rejected", out
+
+
+def test_a_not_sent_answer_to_an_asking_session_sets_no_marker(env):
+    """Nothing reached the session, so Hermes has not answered: the next interpreted send goes through.
+    Fails when the marker is set before the delivery is known."""
+    env.delivery = Delivery(sent=False, reply=None, idle=False, error="SendMessage failed")
+    assert send_to(env, S_ASKING, **ASKED)["status"] == "not_sent"
+    env.delivery = None
+    out = send_to(env, S_ASKING, **ASKED)
+    assert out["status"] in ("sent", "replied"), out
+
+
+def test_the_marker_is_per_session(env):
+    other = replace(S_B, state="blocked", status="idle", waiting_for=None)
+    env.sessions["box1"] = [S_ASKING, other]
+    args = dict(action="send", entry="alpha", message="Nimm blau")
+    assert env.call("claude_sessions", session=S_A.id, **args, **ASKED)["status"] in ("sent", "replied")
+    assert env.call("claude_sessions", session=S_B.id, **args, **ASKED)["status"] in ("sent", "replied")
+    assert env.call("claude_sessions", session=S_A.id, **args, **ASKED)["status"] == "rejected"
+
+
+def test_the_marker_is_per_host(env):
+    """The key is host + short id: the same short id on another host is another session."""
+    a_on_box2 = replace(S_ASKING, cwd="/srv/dev/gamma")
+    env.sessions["box1"] = [S_ASKING]
+    env.sessions["box2"] = [a_on_box2]
+    assert env.call("claude_sessions", action="send", entry="alpha", message="x", **ASKED)["status"] in ("sent", "replied")
+    assert env.call("claude_sessions", action="send", entry="gamma", message="x", **ASKED)["status"] in ("sent", "replied")
+
+
+def test_the_marker_the_watcher_module_sets_is_the_one_send_reads(env):
+    """`send` and the watcher share one marker in the plugin state (interface: see test_watcher, k64)."""
+    from claude_code_sessions import watcher
+    watcher.mark_answered(env.hermes.state, "box1", S_ASKING.id)
+    out = send_to(env, S_ASKING, **ASKED)
+    assert out["status"] == "rejected", out
+    assert delivered(env) == 0

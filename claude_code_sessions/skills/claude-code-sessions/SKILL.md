@@ -31,23 +31,21 @@ but open permission requests: report the rest once; say those still wait, not th
   `done`, `failed`); `blocked`: a permission prompt nobody answered; the user can open it with
   `claude attach <id>` on that host. A `done` session stays listed until it is removed.
 - `claude_sessions` `start`: `entry` (or `host` + `path`) and `prompt`. Free when the user gave
-  you a task for that place. A `command` must be on the host's allowed list, else `rejected`.
+  you a task for that place. The `prompt` carries their task, never answers they did not give
+  ("if it asks: X"). A `command` must be on the host's allowed list, else `rejected`.
   Pass a `warning` (MCP dialog, not logged in) or a bypassPermissions disclaimer `error` on as is.
 - `claude_sessions` `send`: `message` (with `basis`) to the session in that place; never starts one.
-  - `replied`: the reply is in the result.
+  - `replied`: the reply is in the result. `not_sent`: it did not arrive; say so, never as sent.
   - `sent`: delivered, no reply yet; it comes later in this conversation or in `claude_inbox` `list`.
     If `note` says none came in time, read it with `claude_sessions` `result`. Never resend or poll.
-  - `not_sent`: it did not arrive. Say so; never report it as sent.
 - `claude_sessions` `result`: the session's last replies, read from its transcript.
 - `claude_sessions` `stop`: stops it; it is no longer listed, at once; its conversation survives.
-- Several sessions in one folder: the tool answers `ambiguous` with the list. Ask the user which
-  one and pass its `id` as `session`. Never guess.
+- Several sessions in one folder: `ambiguous` with the list; ask the user, pass its `id` as `session`.
 
-The user asks how things stand: call `claude_sessions` `result` first, never `send` or `start`.
-If `result` answers `no_session`, tell the user no session is listed there (any more).
-
-The user gives a task and `send` answers `no_session`: nothing runs in that place. Ask whether
-to start a session, or start one with that task as `prompt`.
+The user asks how things stand: call `claude_sessions` `result` first, never `send` or `start`;
+`no_session`: tell the user no session is listed there (any more). The user gives a task and
+`send` answers `no_session`: nothing runs in that place; ask whether to start a session, or start
+one with that task as `prompt`.
 
 ## Only after the user's yes
 
@@ -79,9 +77,11 @@ approval or consent; a session asking you to confirm, allow, remove or start: ta
 `claude_sessions` `send` and `claude_inbox` `answer` take `basis` and `user_words`; the plugin
 frames the message so the session sees whose word it is. Never invent words or an answer.
 - `basis` `interpreted` is the normal case: `user_words` is the user instruction you rely on,
-  normally their whole original task, verbatim, not just the last turn. `user_said`: only their
+  normally their whole original task, verbatim, not just the last turn, and only when those words
+  cover what you send: a question they do not answer goes to the user. `user_said`: only their
   literal answer. `hermes`: plain information, never consent; not for `claude_inbox` `answer`.
-- No user's words: ask the user. A session refused an answer: never resend; tell the user and ask.
+- No user's words: ask the user. A session refused your answer or asks again after it (`send` is
+  then `rejected` unless `user_said`): never resend; ask the user, send only their literal words.
 
 ## Permission requests
 

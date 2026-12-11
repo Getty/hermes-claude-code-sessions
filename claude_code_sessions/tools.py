@@ -18,6 +18,7 @@ starts (natively, k77).
 
 Provenance (k69): `send` and `claude_inbox` `answer` name their `basis` (with `user_words`), and the
 session gets the message framed by `provenance.framed`; without a basis to rest on nothing is sent.
+A session that asks again after Hermes answered it takes only `user_said` (k64, `_answer_gate`).
 """
 from __future__ import annotations
 
@@ -554,10 +555,29 @@ def _sessions_start(args: dict, deps: Deps) -> dict:
     return out
 
 
+def _answer_gate(args: dict, deps: Deps, host: Host, target: sessions.SessionInfo) -> bool:
+    """The gate over a declared basis (k64), from the answered marker and the listing `send` just read;
+    True when the target asks (then a delivered send sets the marker). A session that asks again while
+    the marker stands takes only `user_said`: Hermes' own answer did not settle it. A listing that shows
+    the target finished a turn without a question clears the marker."""
+    state = deps.hermes.state
+    if watcher._finished(target):
+        watcher.clear_answered(state, host.alias, [target.id])
+        return False
+    if not watcher._asks(target):
+        return False
+    if args.get("basis") != "user_said" and watcher.answered(state, host.alias, target.id):
+        raise _rejected("Die Sitzung %s fragt nach deiner Antwort erneut: nicht noch einmal selbst antworten, "
+                        "sondern ihre Frage dem Nutzer vorlegen. Senden nur mit basis user_said und seiner "
+                        "wörtlichen Antwort als user_words. Nichts gesendet." % target.id)
+    return True
+
+
 def _sessions_send(args: dict, deps: Deps) -> dict:
     message = _framed(args, _text(args, "message"))
     reg = registry.load(deps.registry_path)
     host, entry, remote, target = _target(args, deps, reg)
+    asking = _answer_gate(args, deps, host, target)
     if not target.name:
         return {"status": "error", "error": "Sitzung %s auf %s hat keinen Namen; nicht erreichbar."
                 % (target.id, host.alias)}
@@ -566,6 +586,8 @@ def _sessions_send(args: dict, deps: Deps) -> dict:
     adopted = False
     try:
         delivery = handle.wait(min(reg.settings.reply_wait_s, REPLY_WAIT_CAP_S))
+        if asking and (delivery is None or delivery.sent or delivery.reply is not None):
+            watcher.mark_answered(deps.hermes.state, host.alias, target.id)
         where = {"host": host.alias, "id": target.id, "name": target.name}
         if delivery is None:
             watcher.adopt(deps.hermes, handle, host=host.alias, target_session_id=target.id,

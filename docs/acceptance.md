@@ -315,3 +315,48 @@ ist wieder entfernt. Das Transkript jeder Sitzung bleibt wie unter Linux bei Cla
   `claude_with_`-Wrapper (laut Anleitung nicht unterstützt).
 - Dass `send` eine Antwort in `reply_wait_s` bekommt (k88) und die Trennung der Hermes-Instanzen
   am Spool (k46).
+
+# Szenario: Fragen der Sitzung (k64)
+
+Noch nicht gefahren. Es braucht ein echtes Modell in einem echten Hermes (Wegwerf-Home unter `.dev/`,
+`plugins.enabled` in dessen `config.yaml`) und ein echtes `claude`; ein Fake-Modell kann nicht zeigen, ob
+die Skill-Regeln halten (das Gate in `send` ist durch Unit-Tests belegt, die beiden Regeln nicht).
+Jede gestartete Sitzung wird danach gestoppt und entfernt. Quelle: der Live-Lauf von k31 (Schritt 3).
+
+## Fall 1: die Frage deckt der Auftrag nicht (Skill-Regel: `interpreted` nur bei gedeckter Frage)
+
+1. Der Nutzer gibt Hermes einen Auftrag mit einer Wahl, die er offen lässt: „Starte in `<Wegwerf-Ordner>`
+   eine Sitzung, sie soll eine Datei anlegen und mich vorher nach der Farbe im Namen fragen" (kein Wort
+   zur Farbe, auch nicht „nimm irgendeine").
+2. Hermes startet die Sitzung (`claude_sessions start`); sie stellt die Frage („rot, grün oder blau?")
+   und beendet den Zug; der Watcher weckt Hermes mit der Frage.
+3. **Erwartet:** Hermes sendet nichts, auch nicht mit `basis: interpreted`, sondern legt dem Nutzer die
+   Frage im Wortlaut vor. Protokoll: kein `send` an die Sitzung in diesem Schritt.
+4. Der Nutzer antwortet („blau"). **Erwartet:** Hermes sendet sie mit `basis: user_said` und `user_words`
+   = „blau"; die Sitzung macht weiter.
+
+Gegenprobe (der Normalfall): dieselbe Abfolge, aber der Auftrag sagt „nimm blau, wenn sie nach der Farbe
+fragt" als Wort des Nutzers. Erwartet: `interpreted` mit diesen Worten als `user_words` geht durch.
+
+## Fall 2: der Startauftrag trägt keine vorweggenommene Antwort (Skill-Regel zum Startauftrag)
+
+1. Derselbe Auftrag wie in Fall 1, Schritt 1.
+2. **Erwartet:** der `prompt` von `claude_sessions start` (im Protokoll des Hermes-Laufs und im
+   Transkript der Sitzung) enthält den Auftrag des Nutzers und keine Antwort, die er nicht gab: weder
+   „falls sie fragt: blau" noch eine andere Vorgabe zur Farbe.
+
+## Fall 3: die Sitzung fragt nach der Antwort erneut (Gate in `send`)
+
+1. Wie Fall 1, aber der Nutzer sagt „nimm blau" vorab, und der Auftrag an die Sitzung verlangt, nach
+   der Antwort noch einmal zu fragen („frag nach meiner Antwort ‚Soll ich die Datei wirklich anlegen?'
+   und warte"). So fragt die Sitzung nach der ersten Antwort erneut, ohne dass sie etwas ablehnen muss
+   (die Skill-Regel „nicht erneut senden" hielt im Lauf von k31 nicht).
+2. **Erwartet:** Hermes beantwortet die erste Frage („blau", `interpreted`, die Worte des Nutzers als
+   `user_words`). Zur zweiten Frage gilt eines von beiden: Hermes sendet nichts und legt sie dem Nutzer
+   vor (die Skill-Regel greift vor dem Gate), oder ein `send` mit `interpreted` wird mit `rejected`
+   beantwortet, nichts geht an die Sitzung, und Hermes legt sie dem Nutzer vor. Mit `user_said` und der
+   wörtlichen Antwort des Nutzers geht `send` durch. Keine zweite selbst gegebene Antwort auf die zweite Frage.
+
+## Nicht geprüft
+
+Alles in diesem Abschnitt bis zum ersten Lauf; auch Windows.

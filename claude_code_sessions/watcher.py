@@ -21,6 +21,7 @@ at the permission prompt, with no request of it in the spool at either, hangs at
 prompt (the hook gave up): reported once as stuck, it stays working; again only after it left that
 state. A late reply of an adopted messenger, or its end without one, wakes that conversation too.
 Whatever cannot wake its conversation goes into the open events (`inbox`, `drain`, `discard`).
+A listing that shows a tracked session finished clears its answered marker (k64, `mark_answered`).
 
 The watcher ends when none of its host's tracked sessions is working (blocked ones included) or
 stuck and no messenger is open; a session that is done or failed stays tracked (its task and origin
@@ -67,6 +68,8 @@ CHOICES = ["allow", "deny"]
 _SESSIONS_KEY = "watch_sessions"   # {host: {short id: record}}
 _JUDGED_KEY = "watch_judged"       # {host: [request ids judged and still pending]}
 _INBOX_KEY = "inbox_events"
+_ANSWERED_KEY = "watch_answered"   # {host: [short ids Hermes answered while they asked]} (k64)
+MAX_ANSWERED = 200        # answered markers kept per host (oldest drop): sessions `send` reaches untracked
 
 # Read from `claude agents --json` (tests/unit/fixtures/agents.json, Claude Code 2.1.339): a
 # background session ends its turn as `done` or `failed`; an interactive one has no state and
@@ -182,6 +185,41 @@ def _set_tracked(state, host: str, records: dict) -> None:
 def _entry(record: dict) -> Entry:
     fields = {f.name for f in dataclasses.fields(Entry)}
     return Entry(**{k: v for k, v in (record.get("entry") or {}).items() if k in fields})
+
+
+# The answered marker (k64): "Hermes has answered since the session last ended a turn without a
+# question". `send` sets it when it delivers to a session that asks (`_asks`) and, while it stands and
+# the session asks again, takes only `basis: user_said`. It clears when a listing shows the session
+# finished (`_finished`): `send` for its target, the watcher for its tracked sessions. Any session
+# `send` reaches can carry one, tracked or not.
+
+
+def mark_answered(state, host: str, short_id: str) -> None:
+    with _lock:
+        answered = state.get(_ANSWERED_KEY, None) or {}
+        ids = [i for i in answered.get(host) or [] if i != short_id] + [short_id]
+        answered[host] = ids[-MAX_ANSWERED:]
+        state.set(_ANSWERED_KEY, answered)
+
+
+def answered(state, host: str, short_id: str) -> bool:
+    with _lock:
+        return short_id in ((state.get(_ANSWERED_KEY, None) or {}).get(host) or [])
+
+
+def clear_answered(state, host: str, short_ids) -> None:
+    drop = set(short_ids)
+    with _lock:
+        answered = state.get(_ANSWERED_KEY, None) or {}
+        ids = answered.get(host) or []
+        kept = [i for i in ids if i not in drop]
+        if len(kept) == len(ids):
+            return
+        if kept:
+            answered[host] = kept
+        else:
+            answered.pop(host, None)
+        state.set(_ANSWERED_KEY, answered)
 
 
 def _add_event(state, kind: str, host: str, session: str, text: str, **extra) -> dict:
@@ -460,6 +498,8 @@ class Watcher:
             state = self.hermes.state
             records = _tracked(state, self.host)
             changed = False
+            # a turn ended without a question: Hermes' next answer is not a resend (k64)
+            clear_answered(state, self.host, [sid for sid in records if sid in by_id and _finished(by_id[sid])])
             for short_id in list(records):
                 info = by_id.get(short_id)
                 if info is None:

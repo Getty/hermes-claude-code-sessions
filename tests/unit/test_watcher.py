@@ -2354,3 +2354,56 @@ def test_resume_starts_the_watcher_of_a_host_whose_only_session_is_stuck(machine
     assert len(hermes.spawned) == 1, "resume started no watcher for the host with a stuck session"
     wait_until(lambda: events(hermes, "finished"), "the finish of the stuck session")
     assert len(events(hermes, "finished")) == 1
+
+
+# --- k64: the answered marker (the gate over a declared basis) ------------------------------------
+# Decision of k64 (hub, 2026-12-11): `send` to a session that asks sets a marker per session ("Hermes has
+# answered since the session last ended a turn without a question"); `send` then accepts only
+# `basis: user_said` while the session asks again. The watcher clears the marker of a TRACKED session when
+# a listing shows it finished a turn without a question (`_finished`, not `_asks`).
+# The interface is my choice (the worker may rename it, then these tests follow): the marker lives in the
+# plugin state, keyed by host + short id, behind `watcher.mark_answered(state, host, short_id)` and
+# `watcher.answered(state, host, short_id) -> bool`.
+
+
+def answered_after(machine, script, *, marker_set=True):
+    from claude_code_sessions import watcher
+    hermes = FakeHermes()
+    track(hermes)
+    if marker_set:
+        watcher.mark_answered(hermes.state, HOST, A_WORK.id)
+    machine(script)
+    run_watcher(hermes)
+    return watcher.answered(hermes.state, HOST, A_WORK.id)
+
+
+@pytest.mark.parametrize("finished", [A_ASK_DONE, A_DONE, A_FAILED], ids=["done_idle", "done", "failed"])
+def test_a_listing_that_shows_the_tracked_session_finished_clears_the_answered_marker(machine, last_reply, finished):
+    """Fails when the watcher never clears the marker: then the gate would hold for ever and a later,
+    unrelated question would be refused `interpreted`."""
+    assert answered_after(machine, [[A_WORK], [A_ASKING], [A_ASKING], [finished], []]) is False
+
+
+@pytest.mark.parametrize("shown", [A_WORK, A_ASKING, A_BLOCKED], ids=["working", "asking_again", "permission_prompt"])
+def test_the_answered_marker_stays_while_the_session_works_asks_again_or_waits_for_a_permission(
+        machine, last_reply, shown):
+    """Fails when the watcher clears the marker on any listing: the answer started a turn (working), and
+    asking again (`_asks`) or a permission prompt is not a turn ended without a question."""
+    assert answered_after(machine, [[A_WORK], [shown], [shown], [shown], []]) is True
+
+
+def test_a_marker_that_was_never_set_stays_unset(machine, last_reply):
+    assert answered_after(machine, [[A_WORK], [A_ASKING], [A_ASK_DONE], []], marker_set=False) is False
+
+
+def test_the_answered_marker_is_per_session(machine, last_reply):
+    """Clearing the marker of alpha leaves the marker of another session on the host alone."""
+    from claude_code_sessions import watcher
+    hermes = FakeHermes()
+    track(hermes)
+    watcher.mark_answered(hermes.state, HOST, A_WORK.id)
+    watcher.mark_answered(hermes.state, HOST, OTHER.id)
+    machine([[A_WORK, OTHER], [A_ASK_DONE, OTHER], []])
+    run_watcher(hermes)
+    assert watcher.answered(hermes.state, HOST, A_WORK.id) is False
+    assert watcher.answered(hermes.state, HOST, OTHER.id) is True

@@ -118,8 +118,12 @@ Revision history for hermes-claude-code-sessions
     end of a long folder path. A
     started session learns the format from a note in its system prompt,
     written in the user's voice, with a pointer line after the prompt
-    (none after a slash command). A session that refuses an answer does
-    not get it again: Hermes tells the user.
+    (none after a slash command). Hermes uses interpreted only when the
+    user's words cover what it sends, and the start prompt carries the
+    user's task, no answers they did not give. A session that asks again
+    after Hermes answered it gets only a user_said send; any other is
+    rejected and Hermes puts the question to the user. The mark clears
+    when the session ends a turn without a question.
   - A guide for setting up a Windows host ships next to the Hermes skill
     (references/windows-host.md, served through skill_view): OpenSSH
     Server, key pair and key file (the key appended on a new line, then
