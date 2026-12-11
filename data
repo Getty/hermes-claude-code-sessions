@@ -1,0 +1,31 @@
+---
+claimed_at: 2026-12-11T08:49:48Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-11T08:49:48Z
+created: 2026-12-08T12:16:01Z
+id: 55
+priority: low
+started: 2026-12-11T08:30:05Z
+status: done
+tags:
+- permissions
+title: 'ExitPlanMode via the permission hook: allow without updatedInput is ignored'
+updated: 2026-12-11T08:49:48Z
+---
+
+From the k48 review. Per Claude Code hooks docs a PermissionRequest allow without updatedInput is ignored for AskUserQuestion and ExitPlanMode; the registry accepts permission mode "plan", so a Hermes-started session can reach ExitPlanMode and block like AskUserQuestion did (k48). Also: AskUserQuestion from a session Hermes did not start still goes to the user as a doubt; an allow there blocks the same way. Done: decide both, test, make test green.
+
+2026-12-11 04:57 Entscheidung (Hub, 2026-12-11, Getty kann widersprechen): (1) ExitPlanMode beurteilt nie das Modell: Planfreigabe ist Zustimmung, also immer Zweifel an den Nutzer. allow geht mit updatedInput = der vollständigen Eingabe, beim Antworten neu aus dem Spool gelesen (das Ereignis kürzt auf 4 KB); deny mit Nachricht. permissions.answer bekommt dafür updatedInput; der Nutzer sieht den ganzen Plan. Live mit 2.1.339 prüfen; trägt es nicht, wird ExitPlanMode in jedem Modus mit Nachricht abgelehnt ("Plan als Text vorlegen, Zug beenden") und start lehnt plan ab; "jeder Modus", weil EnterPlanMode keine Freigabe braucht. (2) AskUserQuestion fremder Sitzungen entfällt mit k46; claude_inbox answer lehnt allow auf AskUserQuestion klar ab (würde blockieren), die Antwort geht als deny mit Text. Gleiche Art: MCP-Werkzeuge mit requiresUserInteraction übergehen jedes Hook-allow; der Worker prüft, dass _hanging das meldet. Grund: kein stiller Hänger (Anti-Ziel 1); Zustimmung kommt nie vom Modell; der Weg mit updatedInput steht so in der Hook-Doku von Claude Code.
+
+2026-12-11 08:30 Live (Claude Code 2.1.345, nicht 2.1.339; haiku, Wegwerf-Ordner, alle Sitzungen entfernt): allow + updatedInput = volle Eingabe trägt (Plan freigegeben, Sitzung arbeitet weiter, done); allow ohne updatedInput wird ignoriert (blocked, permission prompt); deny + Nachricht: Nachricht kommt an, Sitzung bleibt im Planmodus und endet den Zug (blocked/idle ohne waitingFor). ExitPlanMode tool_input: plan, planFilePath. Rückfall nicht nötig.
+
+2026-12-11 08:35 Test step: failing tests written (test_permission_hook.py 4 red, test_watcher.py 3 red plus 3 pinning tests green, test_tools.py 4 red; env fixture got a faked permissions.pending). No live ExitPlanMode case. make test: 11 failed, 1418 passed. Card stays in-progress for the worker.
+
+2026-12-11 08:43 Worker: permissions.answer(updated_input=None) puts updatedInput into allow only; watcher doubts ExitPlanMode without the model and keeps its whole tool_input in the event (notify line stays bounded); claude_inbox answer re-reads ExitPlanMode from the spool for allow (gone -> not_pending), rejects allow on AskUserQuestion; hang text now covers an ignored allow. SKILL.md (120 lines) and README updated. Targeted runs green; make test running.
+
+Done (worker): permissions.answer(..., updated_input=None) adds updatedInput to allow only; watcher._decide doubts ExitPlanMode without the model, _doubt keeps its whole tool_input in the event (notify line bounded as before); tools._inbox_answer: allow on ExitPlanMode re-reads the request from permissions.pending by id and sends its tool_input as updated_input (gone -> not_pending, doubt leaves), allow on AskUserQuestion rejected in German (deny with the answer as message), nothing answered, doubt stays; hang text in watcher._requests now 'gave up after 600 s at most, or Claude Code ignored its answer', attach hint kept. SKILL.md (still 120 lines) and README updated. make test: 1429 passed (was 11 failed, 1418 passed). Pinned Hermes a6d60eda (v0.23.6), no Hermes interface touched. Not exercised on Windows (same permission-hook.sh via Git-Bash sh, prints the answer unchanged).
+
+2026-12-11 08:49 Review hccs-reviewer: ready, make test 1429 passed, 8 Mutationen alle gefangen. Befund Ereignisgröße (ganzer Plan im Zustand) als eigene Karte; Nit: Testkommentar test_tools.py:1471 (Wortlaut) nicht geändert. Nächster Schritt: Commit.
+
+2026-12-11 08:49 Committed as dedcc5d (local, not pushed). Changes entry added.
