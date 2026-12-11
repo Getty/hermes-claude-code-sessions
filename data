@@ -1,0 +1,17 @@
+---
+class: standard
+created: 2026-12-11T09:58:14Z
+id: 95
+priority: low
+status: backlog
+tags:
+- permissions
+- robustness
+title: Deeply nested JSON in a spool file fails pending() for every request on that
+  host
+updated: 2026-12-11T10:06:23Z
+---
+
+From the k42 review. permissions.pending() catches only ValueError when it parses spool files (permissions.py, json.loads). A spool file nested about 65,000+ deep (Python 3.14, default stack; far less on a 1 MB stack as on Windows) raises RecursionError, which fails pending() for every request on that host on every pass, so no request there is judged until the file is gone. Low reachability (Claude Code validates tool input against strict schemas), but one bad file should skip itself, not block the spool. Done: treat any parse failure of one file as skip, test with a deeply nested file, make test green.
+
+2026-12-11 10:06 Also from k42 (worker, checked by hand): after judge() returns doubt for a deeply nested input, watcher._doubt calls judge._bounded_input (json.dumps of the same input) and raises RecursionError; _add_event and log_decision would also store it. Pre-existing in HEAD before k42. Same fix family: bound or reject such input before it is shown or stored.
