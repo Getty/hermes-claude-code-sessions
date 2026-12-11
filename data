@@ -1,0 +1,30 @@
+---
+claimed_at: 2026-12-11T09:26:40Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-11T09:26:45Z
+created: 2026-12-08T14:29:49Z
+id: 64
+priority: medium
+started: 2026-12-11T08:50:04Z
+status: done
+tags:
+- skill
+- watcher
+title: 'Question handling: refused-answer loop and invented answers'
+updated: 2026-12-11T09:26:45Z
+---
+
+Real Hermes run (k31, step 3): (1) a session that refuses an answer re-enters the asks form, a new wake follows, the model sends again: seen 3 times until stopped. (2) the model invents an answer to an open question that the user instructions do not really cover. (3) the model writes "if it asks: X" into the start prompt. Done: decide per item (e.g. report a second ask about the same question to the user instead of the model; skill wording), test, make test green.
+
+2026-12-11 04:58 Entscheidung (Hub, 2026-12-11, Getty kann widersprechen): (1) Gate über eine erklärte Angabe: Merker im Zustand je Sitzung ("Hermes hat seit dem letzten Zugende ohne Frage geantwortet"), gesetzt beim Antworten, gelöscht, wenn die Sitzung einen Zug ohne Frage beendet. Solange er steht, nimmt send an diese Sitzung nur basis: user_said an, sonst klare Ablehnung ("die Sitzung fragt nach deiner Antwort erneut; dem Nutzer vorlegen"); entschieden in send aus Merker und aktueller Liste, nicht aus der Weck-Marke (eine schnelle Ablehnung kommt als Antwort in send zurück und weckt nicht neu). Trifft auch eine zweite, andere Frage: gewollt. Test. (2) Skill-Regel: interpreted nur, wenn die Worte des Nutzers die Frage decken, sonst fragen; Abnahme-Szenario. (3) Skill-Regel: der Startauftrag trägt den Auftrag des Nutzers, keine vorweggenommenen Antworten, die er nicht gab. Grund: die Skill-Regel "nicht erneut senden" gab es schon und hielt nicht. Das Gate prüft nicht, ob der Nutzer das wirklich sagte, zwingt aber zu einer ausdrücklichen, protokollierten Behauptung statt einer stillen Schleife. (2) und (3) kann kein Code erkennen.
+
+2026-12-11 09:03 Test-Writer: failing tests written (tests/unit/test_tools.py end, tests/unit/test_watcher.py end: 15 red, rest of make test green 1434) and acceptance scenario in docs/acceptance.md. Marker interface is the test-writer's choice: watcher.mark_answered(state, host, short_id), watcher.answered(state, host, short_id)->bool. Next step: worker.
+
+2026-12-11 09:08 Worker: started. Red baseline make test: 15 failed, 1434 passed (pin a6d60eda). Plan: marker in state key watch_answered {host: [short ids]} behind watcher.mark_answered/answered/clear_answered; watcher clears it in _observe on _finished for tracked sessions; send checks basis (_framed, no ssh) -> listing (_target) -> gate -> deliver -> mark when delivered to an asking target.
+
+2026-12-11 09:14 Worker done. watcher.py: marker in state key watch_answered {host: [short ids]} (cap 200 per host) behind mark_answered/answered/clear_answered under _lock; _observe clears it for tracked sessions a listing shows _finished. tools.py: _answer_gate after _target (basis check in _framed stays first, no ssh before it): target _finished -> clear; target _asks with marker and basis != user_said -> rejected (German text: present the question to the user, send only user_said), nothing delivered; marker set after the messenger wait when the target asked and the message went out (pending, sent or replied; not on not_sent). Deviation from the coordinator choice, on purpose: send clears the marker only when its listing shows the target finished (_finished), not on any non-asking state; a working or permission-blocked session has not ended a turn without a question (spec 6.3a, card decision), and clearing there would let any extra send reopen the gate. Tests accept both readings. SKILL.md (120 lines): start prompt carries the user's task, no anticipated answers; interpreted only when the user's words cover what is sent; rejected re-ask -> ask the user, send only their literal words as user_said; condensed send statuses, ambiguous item and the no_session paragraphs. Asks wake text in watcher._list unchanged (still fits, 600-char cap). README does not document the basis rules. Check: make test 1449 passed (was 15 failed, 1434 passed). Pin a6d60eda. Not exercised on Windows; acceptance scenario k64 not run.
+
+2026-12-11 09:22 Test-Writer round 1: comment fixed (clears only when FINISHED), +3 tests (marker kept while working / at permission prompt; not_sent sets no marker), acceptance scenario 3 reworked. make test: 1452 passed.
+
+2026-12-11 09:26 Committed 3eff4af (local, not pushed). Open: acceptance scenario k64 (docs/acceptance.md) not run, needs a real model in a real Hermes; not exercised on Windows. make test 1452 passed (reviewer, pin a6d60eda).
