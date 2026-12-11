@@ -1,0 +1,17 @@
+---
+class: standard
+created: 2026-12-11T12:54:30Z
+id: 97
+priority: low
+status: backlog
+tags:
+- registry
+- validation
+title: 'Registry field checks use re.match with $: a trailing newline passes (model
+  and others)'
+updated: 2026-12-11T13:00:25Z
+---
+
+Found during k72. registry.py checks the entry field model with _MODEL.match; the pattern ends in $, which also matches before a trailing newline, so model: "haiku\n" passes validation and would reach the command line as an argument with a newline. start (k72) uses fullmatch for its own model argument and rejects it. Check every pattern check in registry.py (and its siblings) for the same match/$ form, switch to fullmatch (or \Z), add tests with a trailing newline. Done when the tests show the rejection and make test is green.
+
+2026-12-11 13:00 Aus der k72-Review: auch einen Test für start mit model 'haiku\n' ergänzen (pinnt fullmatch in tools.py; heute deckt die Liste das nicht ab).
