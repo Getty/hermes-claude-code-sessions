@@ -56,6 +56,10 @@ DECISIONS_SHOWN = 50
 
 DEFAULT_SEARCH_ROOTS = ["~/dev"]
 
+# Folders `claude_hosts` `add` and `scan` suggest at most, alphabetically by path (k60): a dev host
+# had 419, more than a model or a user can go through. `project` narrows them before the cap.
+SUGGESTIONS_SHOWN = 25
+
 # `start`'s warning for a session that sits on Claude Code's new-MCP-servers dialog (k26): servers
 # added to the folder after start checked it (k68). A new start asks for them; no hand on the host.
 MCP_DIALOG_WARNING = ("The session hangs at Claude Code's dialog \"new MCP servers found in this project\" "
@@ -294,15 +298,28 @@ def _hosts_list(args: dict, deps: Deps) -> dict:
             "entries": [dataclasses.asdict(e) for e in reg.entries.values()]}
 
 
-def _suggestions(found: list[discovery.ProjectCandidate]) -> list[dict]:
-    return [{"path": c.path,
-             "name": _NOT_NAME_CHAR.sub("-", c.path.rstrip("/").rsplit("/", 1)[-1]).strip("-"),
-             "claude_md_head": c.claude_md_head} for c in found]
+def _suggestions(found: list[discovery.ProjectCandidate], project: str | None) -> dict:
+    """`suggestions` (at most SUGGESTIONS_SHOWN, by path in any case), `total` (the hits whose folder
+    name holds `project`, any case; all without it) and, when some are left out, a `hint` on how to go on."""
+    if project is not None:
+        needle = project.casefold()
+        found = [c for c in found if needle in c.path.rstrip("/").rsplit("/", 1)[-1].casefold()]
+    found = sorted(found, key=lambda c: (c.path.casefold(), c.path))
+    out: dict = {"suggestions": [{"path": c.path,
+                                  "name": _NOT_NAME_CHAR.sub("-", c.path.rstrip("/").rsplit("/", 1)[-1]).strip("-"),
+                                  "claude_md_head": c.claude_md_head} for c in found[:SUGGESTIONS_SHOWN]],
+                 "total": len(found)}
+    if len(found) > SUGGESTIONS_SHOWN:
+        out["hint"] = ("%d weitere Ordner nicht gezeigt; mit claude_hosts scan und project (Teil des Ordnernamens) "
+                       "eingrenzen. Ordner tiefer als die Suchtiefe: mit host + path bei claude_sessions start/send, "
+                       "oder als Eintrag mit path über accept_entries." % (len(found) - SUGGESTIONS_SHOWN))
+    return out
 
 
 def _hosts_add(args: dict, deps: Deps, approved: str | None = None) -> dict:
     alias = _text(args, "host")
     registry._check_alias(alias)
+    project = _text(args, "project", required=False)
     description = ("Rechner %s aufnehmen: per ssh prüfen, Befehle (claude, claude_with_*) erkennen, Hook-Dateien "
                    "unter %s ablegen, den Botenbefehl prüfen, den Rechner speichern und unter den Suchwurzeln "
                    "Projekte als Einträge vorschlagen (nicht gespeichert). Erst mit confirm: true."
@@ -334,7 +351,7 @@ def _hosts_add(args: dict, deps: Deps, approved: str | None = None) -> dict:
         out["warning"] = ("Der Botenbefehl %s antwortet auf %s nicht; Nachrichten an Sitzungen dort "
                           "werden scheitern." % (host.messenger_command, alias))
     try:
-        out["suggestions"] = _suggestions(discovery.scan_projects(remote, host.search_roots))
+        out.update(_suggestions(discovery.scan_projects(remote, host.search_roots), project))
     except _ERRORS as exc:  # the host is saved; only the suggestions are missing
         out["suggestions"], out["scan_error"] = [], str(exc)
     return out
@@ -342,8 +359,9 @@ def _hosts_add(args: dict, deps: Deps, approved: str | None = None) -> dict:
 
 def _hosts_scan(args: dict, deps: Deps) -> dict:
     host = _known_host(registry.load(deps.registry_path), _text(args, "host"))
+    project = _text(args, "project", required=False)
     found = discovery.scan_projects(deps.remote(host.alias), host.search_roots)
-    return {"status": "ok", "host": host.alias, "suggestions": _suggestions(found)}
+    return {"status": "ok", "host": host.alias, **_suggestions(found, project)}
 
 
 _ENTRY_FIELDS = ("name", "host", "path", "description", "command", "permission_mode", "model")
@@ -886,10 +904,15 @@ SCHEMAS: dict[str, dict] = {
         "claude_hosts",
         "Claude Code hosts and entries (workplaces: host + folder + description) known to Hermes. "
         "list: hosts and entries. add: take up a new ssh host (needs confirm). scan: suggest "
-        "folders with a CLAUDE.md as entries. accept_entries: save chosen entries (needs confirm). "
-        "Without confirm: true, add and accept_entries only describe what they would do.",
+        "folders with a CLAUDE.md as entries. add and scan suggest at most %d folders, with total and a "
+        "hint when more were found; narrow them with project. accept_entries: save chosen entries "
+        "(needs confirm). Without confirm: true, add and accept_entries only describe what they would do."
+        % SUGGESTIONS_SHOWN,
         ["list", "add", "scan", "accept_entries"],
         {"host": {"type": "string", "description": "host alias (add, scan)"},
+         "project": {"type": "string",
+                     "description": "add, scan: suggest only folders whose folder name contains this text "
+                                    "(any case)"},
          "entries": {"type": "array", "description": "accept_entries: the entries to save",
                      "items": {"type": "object",
                                "properties": {"name": _STR, "host": _STR, "path": _STR, "description": _STR,

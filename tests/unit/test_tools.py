@@ -2773,3 +2773,159 @@ def test_start_that_asks_for_nothing_new_still_runs_with_the_servers_of_the_dial
     out = hand_approved(env, "claude_sessions", action="start", entry="alpha", prompt="los", mcp_servers=["atlas"])
     assert out["status"] == "ok" and out["id"] == STARTED, out
     assert len(env.calls("claude_config.trust_folder")) == 1 and len(env.calls("sessions.start")) == 1
+
+
+# --- k60: add and scan suggest at most 25 folders (docs/architecture.md 7 point 2) -------------
+#
+# Choices of the test writer (the worker takes them): the hint of a capped result is the key `hint`
+# (text, German like the neighbouring messages); `total` is always there (the hits after the project
+# filter, before the cap); a result that is not capped has no `hint` key. `project` is a case-insensitive
+# substring of the last path component, filtered in the plugin: scan_projects gets no new argument. An
+# empty `project` counts as absent (like every optional text argument, `_text(required=False)`).
+
+CAP = 25
+
+
+def _hits(*paths):
+    return [ProjectCandidate(path=p, claude_md_head="# " + p.rsplit("/", 1)[-1]) for p in paths]
+
+
+def _numbered(n):
+    return _hits(*("/srv/dev/proj%03d" % i for i in range(n)))
+
+
+def _scan(env, hits, **args):
+    env.projects["box2"] = hits
+    return env.call("claude_hosts", action="scan", host="box2", **args)
+
+
+def _add(env, hits, **args):
+    env.commands["box3"] = ["claude"]
+    env.projects["box3"] = hits
+    return env.call("claude_hosts", action="add", host="box3", confirm=True, **args)
+
+
+@pytest.mark.parametrize("run", [_scan, _add], ids=["scan", "add"])
+@pytest.mark.parametrize("n", [26, 30, 419])
+def test_more_than_25_hits_are_capped_with_total_and_a_hint_that_names_the_way_on(env, run, n):
+    out = run(env, _numbered(n))
+    assert out["status"] == "ok", out
+    assert [s["path"] for s in out["suggestions"]] == ["/srv/dev/proj%03d" % i for i in range(CAP)]
+    assert out["total"] == n
+    hint = out["hint"]
+    assert re.search(r"\b%d\b" % (n - CAP), hint), "the count of the folders left out: %r" % hint
+    for word in ("project", "host", "path", "start", "send", "accept_entries"):
+        assert word in hint, "%r is missing from the hint: %r" % (word, hint)
+    assert hint.index("accept_entries") > hint.index("send"), "host + path with start/send first, then accept_entries"
+
+
+@pytest.mark.parametrize("run", [_scan, _add], ids=["scan", "add"])
+def test_suggestions_are_sorted_alphabetically_by_path_before_the_cap(env, run):
+    shuffled = _numbered(30)[::-1]  # the scan finds them in any order; the last 5 by name must be cut
+    out = run(env, shuffled)
+    assert [s["path"] for s in out["suggestions"]] == ["/srv/dev/proj%03d" % i for i in range(CAP)]
+    few = run(env, _hits("/srv/dev/zeta", "/srv/dev/alpha", "/srv/dev/mid"))
+    assert [s["path"] for s in few["suggestions"]] == ["/srv/dev/alpha", "/srv/dev/mid", "/srv/dev/zeta"]
+
+
+@pytest.mark.parametrize("run", [_scan, _add], ids=["scan", "add"])
+@pytest.mark.parametrize("n", [0, 1, 24, 25])
+def test_up_to_25_hits_have_no_hint_and_a_total_of_their_own_count(env, run, n):
+    out = run(env, _numbered(n))
+    assert out["status"] == "ok", out
+    assert len(out["suggestions"]) == n and out["total"] == n
+    assert "hint" not in out, out
+
+
+@pytest.mark.parametrize("run", [_scan, _add], ids=["scan", "add"])
+def test_project_matches_the_folder_name_case_insensitively_and_only_the_folder_name(env, run):
+    hits = _hits("/srv/dev/c-Atlas", "/srv/dev/a-ATLAS", "/srv/dev/beta", "/srv/atlas/beta2", "/srv/dev/b-atlas")
+    out = run(env, hits, project="aTlAs")
+    assert [s["path"] for s in out["suggestions"]] == ["/srv/dev/a-ATLAS", "/srv/dev/b-atlas", "/srv/dev/c-Atlas"], out
+    assert out["total"] == 3, "/srv/atlas/beta2 matches in its parent directory only and does not count"
+    assert "hint" not in out
+
+
+@pytest.mark.parametrize("run", [_scan, _add], ids=["scan", "add"])
+def test_project_filters_before_the_cap_so_total_is_the_filtered_count(env, run):
+    hits = _hits(*("/srv/dev/needle%02d" % i for i in range(27)), *("/srv/dev/hay%02d" % i for i in range(40)))
+    out = run(env, hits, project="Needle")
+    assert out["total"] == 27, "total counts the hits after the filter, not the 67 found"
+    assert len(out["suggestions"]) == CAP
+    assert all("needle" in s["path"] for s in out["suggestions"])
+    assert re.search(r"\b2\b", out["hint"]), out["hint"]
+    narrow = run(env, hits, project="needle2")  # needle20..needle26
+    assert narrow["total"] == 7 and len(narrow["suggestions"]) == 7 and "hint" not in narrow, narrow
+
+
+@pytest.mark.parametrize("run", [_scan, _add], ids=["scan", "add"])
+def test_project_without_a_match_is_an_empty_ok_result(env, run):
+    out = run(env, _numbered(30), project="nothing-like-it")
+    assert out["status"] == "ok" and out["suggestions"] == [] and out["total"] == 0, out
+    assert "hint" not in out
+
+
+def test_project_stays_in_the_plugin_and_the_host_is_asked_as_before(env):
+    _scan(env, _numbered(3), project="proj")
+    [(args, kwargs)] = env.calls("discovery.scan_projects")
+    assert (args[0].host, args[1]) == ("box2", ["~/dev"]) and kwargs == {}, (args, kwargs)
+    _add(env, _numbered(3), project="proj")
+    [(args, kwargs)] = env.calls("discovery.scan_projects")[1:]
+    assert len(args) == 2 and kwargs == {}, "scan_projects gets no project argument: %s %s" % (args, kwargs)
+
+
+@pytest.mark.parametrize("run", [_scan, _add], ids=["scan", "add"])
+def test_an_empty_project_counts_as_absent(env, run):
+    out = run(env, _numbered(30), project="")
+    assert out["status"] == "ok", out
+    assert out["total"] == 30 and len(out["suggestions"]) == CAP and "hint" in out
+
+
+def test_add_with_project_still_goes_through_the_confirm_gate(env, tmp_path):
+    env.commands["box3"] = ["claude"]
+    env.projects["box3"] = _numbered(30) + _hits("/srv/dev/atlas")
+    plain = env.call_ungated("claude_hosts", action="add", host="box3", project="atlas")
+    assert plain["status"] == "confirm_needed" and "box3" in plain["description"], plain
+    assert env.log == [], "add with project but without confirm touched the machine: %s" % env.names()
+    out = hand_approved(env, "claude_hosts", action="add", host="box3", project="atlas")
+    assert out["status"] == "ok", out
+    assert [s["path"] for s in out["suggestions"]] == ["/srv/dev/atlas"] and out["total"] == 1
+    assert "box3" in registry.load(env.path).hosts, "the host is saved, the suggestions are not"
+    assert set(registry.load(env.path).entries) == {"alpha", "beta", "gamma"}
+    assert len(env.calls("discovery.scan_projects")) == 1
+
+
+def test_the_hosts_schema_describes_project_for_add_and_scan_and_open_keeps_its_own(env):
+    tools = importlib.import_module("claude_code_sessions.tools")
+    props = tools.SCHEMAS["claude_hosts"]["parameters"]["properties"]
+    assert props["project"]["type"] == "string"
+    text = props["project"]["description"].lower()
+    for word in ("add", "scan", "folder", "case"):
+        assert word in text, "%r is missing from the project description of claude_hosts: %r" % (word, text)
+    assert "open" in tools.SCHEMAS["claude_sessions"]["parameters"]["properties"]["project"]["description"]
+    assert "25" in tools.SCHEMAS["claude_hosts"]["description"], "the cap belongs in the tool description"
+
+
+@pytest.mark.parametrize("run", [_scan, _add], ids=["scan", "add"])
+def test_suggestions_are_sorted_by_casefolded_path_then_path(env, run):
+    out = run(env, _hits("/srv/dev/Zeta", "/srv/dev/alpha", "/srv/dev/Stra\u00dfe", "/srv/dev/Alpha"))
+    assert [s["path"] for s in out["suggestions"]] == \
+        ["/srv/dev/Alpha", "/srv/dev/alpha", "/srv/dev/Stra\u00dfe", "/srv/dev/Zeta"], \
+        "casefold first (Stra\u00dfe < Zeta), ties by plain path (Alpha < alpha)"
+
+
+@pytest.mark.parametrize("run", [_scan, _add], ids=["scan", "add"])
+def test_the_capped_hint_names_scan_as_the_way_to_narrow_with_project(env, run):
+    hint = run(env, _numbered(30))["hint"]
+    assert re.search(r"\bscan\b", hint), "the hint must name scan, so a model does not repeat add: %r" % hint
+    assert hint.index("scan") < hint.index("accept_entries"), hint
+
+
+def test_add_whose_scan_fails_has_no_suggestions_no_total_and_no_hint(env):
+    env.commands["box3"] = ["claude"]
+    env.raises["discovery.scan_projects"] = RemoteError("box3", "timeout", "abgebrochen")
+    out = env.call("claude_hosts", action="add", host="box3", confirm=True, project="proj")
+    assert out["status"] == "ok", out
+    assert out["suggestions"] == [] and "scan_error" in out and "abgebrochen" in out["scan_error"], out
+    assert "total" not in out and "hint" not in out, "the count is unknown when the scan did not run: %s" % out
+    assert "box3" in registry.load(env.path).hosts

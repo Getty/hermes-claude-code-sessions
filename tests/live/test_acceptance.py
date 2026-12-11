@@ -394,13 +394,13 @@ def test_acceptance_linux(monkeypatch, capsys):
                     "injected": ctx.injected, "llm_prompts": len(ctx.llm.prompts)}
 
         # 1. take up the host
-        out = call("claude_hosts", action="add", host=ALIAS)
+        out = call("claude_hosts", action="add", host=ALIAS, project=project.name)  # same args as the confirming call below
         assert out["status"] == "confirm_needed", out
         assert not ssh_log.exists(), "add without confirm reached ssh: %s" % ssh_log.read_text()
         assert not registry_file.exists(), "add without confirm wrote the registry file"
         step("1a_add_unconfirmed", {"status": out["status"]})
 
-        out = call("claude_hosts", action="add", host=ALIAS, confirm=True)
+        out = call("claude_hosts", action="add", host=ALIAS, confirm=True, project=project.name)  # k60: the cap of 25 must not hide it
         assert out["status"] == "ok", out
         assert out["host"]["alias"] == ALIAS
         assert "claude" in out["host"]["commands"], out["host"]

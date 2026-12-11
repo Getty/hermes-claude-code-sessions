@@ -164,3 +164,8 @@ Revision history for hermes-claude-code-sessions
   - claude_hosts add refuses a Linux host whose login shell changes the
     command line (fish, tcsh): the user needs bash, zsh or sh, and a host
     without bash gets its own message. Nothing is saved for such a host.
+  - claude_hosts add and scan suggest at most 25 folders, alphabetically by
+    path (case-insensitive), with total, the number found. The optional
+    project (part of a folder name, any case) narrows them before the cap;
+    when the list is cut, hint says to narrow with scan and project, or to
+    name a folder deeper than the scan with host and path or accept_entries.

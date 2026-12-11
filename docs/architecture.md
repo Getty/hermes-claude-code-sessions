@@ -446,6 +446,15 @@ taugt dafür nicht.
 2. **Claude ist da** (§7.1): Befehle erkennen, Hook-Dateien ablegen (§6.4), unter den Suchwurzeln
    nach Ordnern mit `CLAUDE.md` suchen und daraus Einträge vorschlagen. Der Maintainer wählt aus;
    Beschreibungen schlägt Hermes aus der jeweiligen `CLAUDE.md` vor.
+   **Wie viele Vorschläge [Entscheidung, k60]:** Auf einem Entwicklungsrechner fand die Suche
+   419 Ordner; die kann weder das Modell noch der Nutzer durchgehen. `add` und `scan` geben
+   höchstens 25 Vorschläge zurück, alphabetisch nach Pfad, dazu `total` (alle Treffer). Das
+   optionale `project` (Teilstück des Ordnernamens, ohne Unterschied von Groß- und
+   Kleinschreibung; derselbe Name wie bei `open`) filtert vor der Kappung, im Plugin, nicht auf
+   dem Rechner. Ist gekappt, sagt das Ergebnis, wie viele fehlen und wie man weiterkommt: mit
+   `project` eingrenzen; Ordner tiefer als die Suchtiefe mit `host` + `path` bei `start`/`send`
+   oder `accept_entries` mit `path`. Keine Rangfolge nach Nutzung (das hieße mehr Lesen auf dem
+   Rechner), keine Einstellung.
 3. **Claude ist nicht da**: melden; Installation ist Ausblick (§8).
 
 ### 7.1 Befehle erkennen [Entscheidung]
