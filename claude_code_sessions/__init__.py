@@ -23,19 +23,22 @@ def _register_tools(ctx) -> None:
     (docs/hermes-interfaces.md 1); the registry file lives there. The handlers are synchronous and
     return JSON text.
     """
-    from . import tools
+    from . import confirm_gate, tools
     from .hermes_host import HermesHost
 
     hermes = HermesHost(ctx)
     deps = tools.Deps(hermes=hermes, registry_path=hermes.registry_path, remote=tools.remote_factory(hermes))
+    # k50: a confirming call is put to the user in Hermes' approval dialog (docs/hermes-interfaces.md 8c)
+    ctx.register_hook("pre_tool_call", confirm_gate.pre_tool_call)
     for name, schema in tools.SCHEMAS.items():
         ctx.register_tool(name, tools.TOOLSET, schema, _handler(getattr(tools, name), deps),
                           is_async=False, description=schema["description"])
 
 
 def _handler(entry, deps):
-    def handle(args, **_context):
-        return entry(args, deps)
+    def handle(args, **context):
+        # Hermes names the conversation to handler and pre_tool_call hook alike (tools/calls.py, 8c)
+        return entry(args, deps, session_id=context.get("session_id") or "")
 
     return handle
 

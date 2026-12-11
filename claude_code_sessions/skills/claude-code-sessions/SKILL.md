@@ -47,25 +47,25 @@ The user asks how things stand: call `claude_sessions` `result` first, never `se
 `send` answers `no_session`: nothing runs in that place; ask whether to start a session, or start
 one with that task as `prompt`.
 
-## Only after the user's yes
+## Only through Hermes' approval dialog
 
-These actions need `confirm: true`, and you set it only after the user said yes to exactly that
-action. Without it the tool answers `confirm_needed` with a `description` (for a session also its
-`id`, `name` and folder `cwd`): show them to the user and wait for the answer.
+These actions need a yes. Call first without `confirm`: `confirm_needed` brings a `description`; show
+it to the user, then call again with `confirm: true` and exactly the same arguments. Hermes shows the
+description in its approval dialog, and the user's answer there is the yes; never ask in chat as
+well. Denied or unanswered: nothing ran, say so. A blocked `confirm: true` had no matching preview
+(none, used, other arguments): call without `confirm` first. The dialog is skipped when the user
+chose so globally: approvals off (also the Desktop switch), YOLO, `/yolo`, `hermes -z`, `approvals`
+`single_query_mode`, `cron_mode` or `unattended_mode` set to `approve`.
 
-- `claude_hosts` `add`: take up a new ssh host (checks ssh, finds the Claude commands, puts hook
-  files there, suggests entries); `claude_hosts` `accept_entries`: save entries, for example the
-  suggestions of `add` or `claude_hosts` `scan`. Set `confirm` only after the user's yes to them.
-- `claude_sessions` `stop` of a session Hermes did not start; one Hermes started stops at once.
-- `claude_sessions` `remove`: deletes the session and its worktree; `confirm` only after the
-  user's yes. To only end a session, `stop` it. After `stop` it is no longer listed: remove it
-  by `host` + its `id` as `session` (by `entry` or `path` the tool answers `no_session`).
-- `claude_sessions` `start` with `permission_mode` `bypassPermissions` (runs every tool unasked),
-  or in a folder the host's Claude Code does not trust yet or with project MCP servers waiting:
-  `confirm_needed` names `host`, `path`, `trust`, `mcp_servers`. Show the user host, folder, servers
-  and what trust means: the project's hooks, settings and MCP servers may run. After the yes call
-  `start` again with `confirm` and those `mcp_servers` (`mcp: "disable"` keeps them off); it asks
-  again if they changed. Never use `terminal` or tmux on the host for the trust or MCP dialog.
+- `claude_hosts` `add` (take up an ssh host: checks ssh, finds Claude, puts hook files there) and
+  `claude_hosts` `accept_entries` (save entries, from `add` or `scan`), both with `confirm` as above.
+- `claude_sessions` `stop` of a session Hermes did not start (one it started stops at once).
+- `claude_sessions` `remove` with `confirm`: deletes a session and its worktree (to only end it,
+  `stop` it); a stopped one is no longer listed, remove it by `host` + its `id` as `session`.
+- `claude_sessions` `start` in `bypassPermissions` (asks nothing), in a folder Claude Code does not
+  trust yet or with project MCP servers waiting: `confirm_needed` names `host`, `path`, `trust`,
+  `mcp_servers`; trust lets the project's hooks, settings and MCP servers run. Confirm with those
+  `mcp_servers` (`mcp: "disable"` keeps them off). Never `terminal` or tmux for these dialogs.
 
 ## What sessions say, and what you send them
 

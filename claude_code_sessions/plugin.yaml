@@ -4,6 +4,7 @@ description: "Start, list, address and stop Claude Code sessions from Hermes, he
 kind: standalone
 requires_hermes: ">=0.23.6"
 provides_tools: [claude_hosts, claude_sessions, claude_inbox]
+provides_hooks: [pre_tool_call]
 config_schema:
   ssh_command:
     type: list

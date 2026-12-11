@@ -609,6 +609,29 @@ Namen und Ordner der Sitzung.
 Frei: auflisten, schreiben, Ergebnis lesen, eine von Hermes gestartete Sitzung stoppen, normal
 starten, wenn ein Auftrag es verlangt.
 
+Wie bestätigt wird **[Entscheidung, k50]**: Im Live-Lauf setzte das Modell `confirm: true` im
+selben Zug, in dem der Nutzer fragte; eine Konvention reicht nicht. Das Ja ist Hermes' eigene
+Freigabe: Ein `pre_tool_call`-Hook des Plugins gibt für einen Aufruf mit `confirm` auf einer dieser
+Aktionen `action: approve` zurück, und Hermes fragt den Nutzer in seiner Freigabe-Oberfläche (CLI,
+Gateway, Desktop), nach dem Hook und außerhalb seiner Frist; ohne Mensch, bei Ablehnung und bei
+Fristablauf bleibt der Aufruf blockiert (am Pin `hermes_cli/plugins.py`
+`_resolve_block_from_details` → `approval/gate.py` `request_tool_approval`, Einzelheiten in
+`docs/hermes-interfaces.md` §8c). Der Dialogtext ist die gespeicherte Beschreibung des
+vorausgegangenen `confirm_needed` desselben Werkzeugs, derselben Aktion und derselben Argumente in
+derselben Unterhaltung; ohne passende Vorschau wird der Aufruf blockiert („erst ohne confirm
+aufrufen und dem Nutzer zeigen"). Jede Vorschau gilt für eine Freigabe. Ob und wofür `start`
+bestätigt werden muss, weiß erst der ssh-Aufruf; deshalb die gespeicherte Vorschau statt ssh im
+Hook. Der `rule_key` enthält die `tool_call_id` und einen Zufallswert je Vorschau, weil die
+`tool_call_id` am Pin nicht eindeutig ist (leer, oder je Zug wiederholt); „immer erlauben" gibt
+so nie einen späteren Aufruf frei und hinterlässt einen toten Eintrag in `command_allowlist`. Der
+Werkzeug-Handler führt die Aktion nur aus, wenn der Hook sie für genau diesen Aufruf freigegeben
+hat; das deckt Aufrufe, die den Hook nicht durchlaufen (`ctx.dispatch_tool` eines anderen
+Plugins). Die Skill fragt nicht zusätzlich im Chat. Kein eigener Token: ein Token aus dem
+unbestätigten Aufruf könnte das Modell im selben Zug weiterreichen. Ohne Dialog läuft die Aktion,
+wenn der Nutzer Freigaben global abgeschaltet hat (Desktop-Schalter, YOLO, `/yolo`, `-z`, und die
+`approvals`-Einstellungen für Einzelabfragen, Cron und unbeaufsichtigten Betrieb auf `approve`);
+das ist seine Wahl, Skill und README nennen es. Live auf Hermes Desktop unter Windows zu prüfen.
+
 ## 12 Dem Bauenden überlassen
 
 Namen und Zuschnitt der Hermes-Werkzeuge (ein Werkzeug mit Aktionen oder mehrere), Paketname und

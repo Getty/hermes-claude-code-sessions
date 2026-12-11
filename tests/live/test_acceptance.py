@@ -195,6 +195,7 @@ class FakeCtx:
         self.unload_callbacks = []
         self.injected = []
         self.tools = {}
+        self.hooks = {}
         self.skills = []
 
     def get_config(self, key, default=None):
@@ -208,6 +209,9 @@ class FakeCtx:
 
     def register_skill(self, name, path, description="", frontmatter=None):
         self.skills.append(name)
+
+    def register_hook(self, name, callback):
+        self.hooks.setdefault(name, []).append(callback)
 
     def register_tool(self, name, toolset, schema, handler, *, is_async=False, description="", **_kw):
         self.tools[name] = {"toolset": toolset, "schema": schema, "handler": handler, "is_async": is_async}
@@ -367,8 +371,14 @@ def test_acceptance_linux(monkeypatch, capsys):
         registry_file = home / "claude-code-sessions.yaml"
 
         def call(tool, **args):
+            if args.get("confirm") is True:
+                # k50: a confirming call passes Hermes' gate first; the preview is the unconfirmed call before it
+                [gate] = ctx.hooks["pre_tool_call"]
+                verdict = gate(tool_name=tool, args=dict(args), session_id="acceptance-session",
+                               tool_call_id="call_acceptance", task_id="acceptance")
+                assert verdict is None or verdict["action"] == "approve", "the gate blocked %s: %s" % (args, verdict)
             with scoped_session_key(KEY):
-                text = ctx.tools[tool]["handler"](args, task_id="acceptance")
+                text = ctx.tools[tool]["handler"](args, task_id="acceptance", session_id="acceptance-session")
             assert isinstance(text, str), "handler returned %r, not JSON text" % (text,)
             return json.loads(text)
 

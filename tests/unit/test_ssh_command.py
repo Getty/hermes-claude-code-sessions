@@ -37,6 +37,10 @@ class Ctx:
         self.read = []
         self.tools = {}
         self.unload = []
+        self.hooks = {}   # k50: register() also registers the pre_tool_call hook of the confirmation gate
+
+    def register_hook(self, name, callback):
+        self.hooks.setdefault(name, []).append(callback)
 
     def get_config(self, key, default=None):
         self.read.append(key)

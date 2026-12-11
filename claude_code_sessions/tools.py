@@ -12,7 +12,8 @@ Every module function is called through its module, so the tests can replace it.
 Confirmation (architecture 11): removing a session, stopping one Hermes did not start (k39),
 starting in `bypassPermissions` or in a folder whose trust or project MCP servers Claude Code
 would ask for (k68), adding a host and accepting entries do nothing without `confirm: true`; they
-describe what would happen.
+describe what would happen. `confirm: true` counts only for a call Hermes' approval dialog let through
+(k50, `confirm_gate`): the description is the dialog's text, and the handler takes the gate's mark.
 A start command must be on the host's allow list (`Host.commands`); on a Windows host only `claude`
 starts (natively, k77).
 
@@ -31,8 +32,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from . import (claude_config, discovery, judge, messenger, permissions, provenance, registry, sessions, transcript,
-               watcher)
+from . import (claude_config, confirm_gate, discovery, judge, messenger, permissions, provenance, registry, sessions,
+               transcript, watcher)
 from .paths import norm_windows
 from .permissions import HookError, NotPending, PermissionRequest
 from .registry import PERMISSION_MODES, Entry, Host, RegistryError
@@ -127,6 +128,12 @@ def _not_found(text: str, **fields) -> _Done:
 
 def _confirmed(args: dict) -> bool:
     return args.get("confirm") is True
+
+
+def _approves(approved: str | None, description: str) -> bool:
+    """Whether the user's yes in Hermes' dialog (`approved`, its text; None without one) covers what
+    the action would do now, described as `description` (k50: the state at the dialog may be gone)."""
+    return approved is not None and approved == confirm_gate.dialog_text(description)
 
 
 def _text(args: dict, key: str, *, required: bool = True) -> str | None:
@@ -293,16 +300,15 @@ def _suggestions(found: list[discovery.ProjectCandidate]) -> list[dict]:
              "claude_md_head": c.claude_md_head} for c in found]
 
 
-def _hosts_add(args: dict, deps: Deps) -> dict:
+def _hosts_add(args: dict, deps: Deps, approved: str | None = None) -> dict:
     alias = _text(args, "host")
     registry._check_alias(alias)
-    if not _confirmed(args):
-        return {"status": "confirm_needed", "host": alias,
-                "description": "Rechner %s aufnehmen: per ssh prüfen, Befehle (claude, claude_with_*) "
-                               "erkennen, Hook-Dateien unter %s ablegen, den Botenbefehl prüfen, den "
-                               "Rechner speichern und unter den Suchwurzeln Projekte als Einträge "
-                               "vorschlagen (nicht gespeichert). Erst mit confirm: true."
-                               % (alias, permissions.HOOK_DIR)}
+    description = ("Rechner %s aufnehmen: per ssh prüfen, Befehle (claude, claude_with_*) erkennen, Hook-Dateien "
+                   "unter %s ablegen, den Botenbefehl prüfen, den Rechner speichern und unter den Suchwurzeln "
+                   "Projekte als Einträge vorschlagen (nicht gespeichert). Erst mit confirm: true."
+                   % (alias, permissions.HOOK_DIR))
+    if not _approves(approved, description):
+        return {"status": "confirm_needed", "host": alias, "description": description}
     reg = registry.load(deps.registry_path)  # a broken file stops here, before any ssh
     remote = deps.remote(alias)
     found = discovery.detect_os(remote)  # Windows: every later call goes through its Git-Bash
@@ -355,14 +361,31 @@ def _entry_from(item: Any) -> Entry:
                  model=item.get("model"))
 
 
-def _hosts_accept(args: dict, deps: Deps) -> dict:
+def _entry_line(item: Any, reg: registry.Registry) -> str:
+    """One entry as the confirmation dialog names it (k50): name, host and path, the start settings
+    that are set, and the entry of that name it replaces, with where that one points today."""
+    if not isinstance(item, dict):
+        return repr(item)
+    line = "%s (%s:%s" % tuple(item.get(k) for k in ("name", "host", "path"))
+    for field in ("permission_mode", "command", "model"):
+        if item.get(field) not in (None, ""):
+            line += ", %s %s" % (field, item[field])
+    line += ")"
+    old = reg.entries.get(item.get("name")) if isinstance(item.get("name"), str) else None
+    if old is not None:
+        line += " ersetzt den bestehenden Eintrag %s (%s:%s)" % (old.name, old.host, old.path)
+    return line
+
+
+def _hosts_accept(args: dict, deps: Deps, approved: str | None = None) -> dict:
     items = args.get("entries")
     if not isinstance(items, list) or not items:
         raise _rejected("entries fehlt (Liste von {name, host, path, description, ...})")
-    if not _confirmed(args):
-        return {"status": "confirm_needed", "entries": items,
-                "description": "Diese Einträge in die Verzeichnisdatei schreiben. Erst mit confirm: true."}
     reg = registry.load(deps.registry_path)
+    description = ("Diese Einträge in die Verzeichnisdatei schreiben: %s. Erst mit confirm: true."
+                   % "; ".join(_entry_line(item, reg) for item in items))
+    if not _approves(approved, description):
+        return {"status": "confirm_needed", "entries": items, "description": description}
     saved, rejected = [], []
     for item in items:
         name = item.get("name") if isinstance(item, dict) else None
@@ -446,7 +469,7 @@ def _confirmed_servers(args: dict) -> list[str] | None:
 
 def _start_description(host: str, folder: str, mode: str, trust: bool, servers: list[str], mcp: str,
                        changed: bool) -> str:
-    parts = []
+    parts = ["Sitzung auf %s im Ordner %s starten (Modus %s)." % (host, folder, mode)]
     if changed:
         parts.append("Die wartenden MCP-Server sind nicht die bestätigten (mcp_servers); bitte erneut fragen.")
     if mode == "bypassPermissions":
@@ -465,7 +488,7 @@ def _start_description(host: str, folder: str, mode: str, trust: bool, servers: 
     return " ".join(parts)
 
 
-def _sessions_start(args: dict, deps: Deps) -> dict:
+def _sessions_start(args: dict, deps: Deps, approved: str | None = None) -> dict:
     prompt = _text(args, "prompt")
     reg = registry.load(deps.registry_path)
     host, entry = _place(args, reg)
@@ -498,12 +521,17 @@ def _sessions_start(args: dict, deps: Deps) -> dict:
     entry = dataclasses.replace(entry, path=folder)
     trusted = claude_config.is_trusted(remote, folder)
     pending = claude_config.pending_mcp_servers(remote, folder)
-    # The servers belong to the yes: a confirming call names the ones it was shown (any order).
-    changed = _confirmed(args) and set(confirmed_servers or []) != set(pending)
-    if ((mode == "bypassPermissions" or not trusted or pending) and not _confirmed(args)) or changed:
+    # The yes covers what the dialog showed: the same mode, trust and waiting servers now (k50); the
+    # confirming call names the servers it was shown (any order).
+    def describe(changed: bool) -> str:
+        return _start_description(host.alias, folder, mode, not trusted, pending, mcp, changed)
+
+    needs_yes = mode == "bypassPermissions" or not trusted or bool(pending)
+    covered = _approves(approved, describe(False)) or _approves(approved, describe(True))
+    changed = approved is not None and set(confirmed_servers or []) != set(pending)
+    if (needs_yes and not covered) or changed:
         return {"status": "confirm_needed", "host": host.alias, "path": folder, "permission_mode": mode,
-                "trust": not trusted, "mcp_servers": pending,
-                "description": _start_description(host.alias, folder, mode, not trusted, pending, mcp, changed)}
+                "trust": not trusted, "mcp_servers": pending, "description": describe(changed)}
     hook_settings = permissions.install(remote)
     if not trusted:
         claude_config.trust_folder(remote, folder)
@@ -618,7 +646,12 @@ def _sessions_result(args: dict, deps: Deps) -> dict:
     return {"status": "ok", "host": host.alias, "id": target.id, "name": target.name, "replies": replies}
 
 
-def _sessions_stop(args: dict, deps: Deps) -> dict:
+def _session_line(host: str, short_id: str, name: str | None, cwd: str | None) -> str:
+    """A session as the confirmation dialog names it (k50)."""
+    return "%s%s auf %s%s" % (short_id, " (%s)" % name if name else "", host, " in %s" % cwd if cwd else "")
+
+
+def _sessions_stop(args: dict, deps: Deps, approved: str | None = None) -> dict:
     """A session Hermes started on that host is stopped right away; any other one only with
     confirm, and only when the host lists it (k39)."""
     host, remote, short_id, info = _managed(args, deps, look_up=False)
@@ -627,30 +660,32 @@ def _sessions_stop(args: dict, deps: Deps) -> dict:
             info = next((i for i in sessions.list_sessions(remote) if i.id == short_id), None)
         if info is None:
             raise _not_found("keine Sitzung %r auf %s" % (short_id, host.alias))
-        if not _confirmed(args):
+        description = ("Sitzung %s stoppen. Sie hat nicht Hermes gestartet. claude stop beendet sie; die "
+                       "Unterhaltung bleibt. Erst mit confirm: true."
+                       % _session_line(host.alias, short_id, info.name, info.cwd))
+        if not _approves(approved, description):  # the session the dialog named, not one the handle points at now
             return {"status": "confirm_needed", "host": host.alias, "id": short_id, "name": info.name,
-                    "cwd": info.cwd,
-                    "description": "Diese Sitzung hat nicht Hermes gestartet. claude stop beendet sie; "
-                                   "die Unterhaltung bleibt. Erst mit confirm: true."}
+                    "cwd": info.cwd, "description": description}
     sessions.stop(remote, short_id)
     return {"status": "ok", "host": host.alias, "id": short_id,
             "note": "Gestoppt; die Unterhaltung bleibt, claude --resume geht weiter."}
 
 
-def _sessions_remove(args: dict, deps: Deps) -> dict:
+def _sessions_remove(args: dict, deps: Deps, approved: str | None = None) -> dict:
     """Always asks first, naming the session: from the listing, else from Hermes' record of it
-    (a stopped session is no longer listed, k27), else by its id alone."""
-    confirmed = _confirmed(args)
-    host, remote, short_id, info = _managed(args, deps, look_up=not confirmed)
-    if not confirmed:
-        if info is not None:
-            name, cwd = info.name, info.cwd
-        else:
-            record = _tracked_record(deps, host, short_id)
-            name, cwd = None, (record["entry"]["path"] if record else None)
+    (a stopped session is no longer listed, k27), else by its id alone. The confirmed call looks it
+    up the same way and acts only on the session the dialog named (k50)."""
+    host, remote, short_id, info = _managed(args, deps, look_up=True)
+    if info is not None:
+        name, cwd = info.name, info.cwd
+    else:
+        record = _tracked_record(deps, host, short_id)
+        name, cwd = None, (record["entry"]["path"] if record else None)
+    description = ("Sitzung %s entfernen. claude rm entfernt die Sitzung und auch ihren Worktree (worktree), wenn "
+                   "das sicher geht. Erst mit confirm: true." % _session_line(host.alias, short_id, name, cwd))
+    if not _approves(approved, description):
         return {"status": "confirm_needed", "host": host.alias, "id": short_id, "name": name, "cwd": cwd,
-                "description": "claude rm entfernt die Sitzung und auch ihren Worktree (worktree), wenn "
-                               "das sicher geht. Erst mit confirm: true."}
+                "description": description}
     sessions.remove(remote, short_id)
     return {"status": "ok", "host": host.alias, "id": short_id}
 
@@ -762,7 +797,7 @@ def _inbox_answer(args: dict, deps: Deps) -> dict:
 # --- dispatch --------------------------------------------------------------------------------
 
 
-_ACTIONS: dict[str, dict[str, Callable[[dict, Deps], dict]]] = {
+_ACTIONS: dict[str, dict[str, Callable[..., dict]]] = {
     "claude_hosts": {"list": _hosts_list, "add": _hosts_add, "scan": _hosts_scan,
                      "accept_entries": _hosts_accept},
     "claude_sessions": {"list": _sessions_list, "start": _sessions_start, "send": _sessions_send,
@@ -772,7 +807,7 @@ _ACTIONS: dict[str, dict[str, Callable[[dict, Deps], dict]]] = {
 }
 
 
-def _run(tool: str, args: Any, deps: Deps) -> str:
+def _run(tool: str, args: Any, deps: Deps, session_id: str = "") -> str:
     actions = _ACTIONS[tool]
     args = args if isinstance(args, dict) else {}
     action = args.get("action")
@@ -780,7 +815,17 @@ def _run(tool: str, args: Any, deps: Deps) -> str:
         if action not in actions:
             raise _rejected("%s: action %s; eine von %s" % (
                 tool, "fehlt" if action in (None, "") else "%r ist unbekannt" % (action,), sorted(actions)))
-        result = actions[action](args, deps)
+        if confirm_gate.gated(tool, args):
+            # k50: `confirm: true` counts only with the mark Hermes' approval left for exactly this call,
+            # and the action acts only when the dialog's text (`approved`) still describes what it would
+            # do; otherwise it runs unconfirmed (describes anew, or does what needs no yes).
+            approved = confirm_gate.take_mark(session_id, tool, args) if _confirmed(args) else None
+            result = actions[action]({k: v for k, v in args.items() if k != "confirm"}, deps, approved=approved)
+            if result.get("status") == "confirm_needed":
+                result["description"] = confirm_gate.dialog_text(result["description"])
+                confirm_gate.store_preview(session_id, tool, args, result["description"])
+        else:
+            result = actions[action](args, deps)
     except _Done as done:
         result = done.result
     except _ERRORS as exc:
@@ -791,16 +836,16 @@ def _run(tool: str, args: Any, deps: Deps) -> str:
     return json.dumps(result, ensure_ascii=False, default=str)
 
 
-def claude_hosts(args: dict, deps: Deps) -> str:
-    return _run("claude_hosts", args, deps)
+def claude_hosts(args: dict, deps: Deps, session_id: str = "") -> str:
+    return _run("claude_hosts", args, deps, session_id)
 
 
-def claude_sessions(args: dict, deps: Deps) -> str:
-    return _run("claude_sessions", args, deps)
+def claude_sessions(args: dict, deps: Deps, session_id: str = "") -> str:
+    return _run("claude_sessions", args, deps, session_id)
 
 
-def claude_inbox(args: dict, deps: Deps) -> str:
-    return _run("claude_inbox", args, deps)
+def claude_inbox(args: dict, deps: Deps, session_id: str = "") -> str:
+    return _run("claude_inbox", args, deps, session_id)
 
 
 # --- schemas ---------------------------------------------------------------------------------
@@ -815,7 +860,8 @@ def _schema(name: str, description: str, actions: list[str], properties: dict) -
 
 _STR = {"type": "string"}
 _CONFIRM = {"type": "boolean",
-            "description": "true only after the user agreed to exactly this action"}
+            "description": "true only on the call after its confirm_needed, with the same arguments; Hermes "
+                           "then asks the user in its approval dialog"}
 _PLACE = {
     "entry": {"type": "string", "description": "entry name (claude_hosts list)"},
     "host": {"type": "string", "description": "host alias"},

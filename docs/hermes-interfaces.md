@@ -250,6 +250,163 @@ der Pin-venv gegen den echten `plugin.yaml` unter einem Wegwerf-Home in `.dev/sc
 | Anzeige im Plugins-Hub und in `hermes plugins config` | `hermes_cli/plugins_settings/fields.py:25-31` (`list` → Feldtyp `json`), `:90-126`; Liste der Plugins `tui_gateway/methods_tools.py:1705`; Desktop-Formular `apps/desktop/src/app/settings/plugin-settings-form.tsx:116`, `:132-140`, `:226`; CLI `hermes_cli/plugins_settings/cli.py:145-164` | Gezeigt und bearbeitet als JSON-Feld (Desktop: JSON-Text, CLI: JSON oder YAML), nicht als Liste von Zeilen. Wert ohne Eintrag in `config.yaml`: der Default `["ssh"]`. | ausgeführt (`plugin_settings_fields` → `('ssh_command', 'json', ['ssh'])`); Desktop-Formular gelesen |
 | Speichern | `hermes_cli/plugins_settings/fields.py:33-35`, `:129-153`; Desktop-RPC `tui_gateway/methods_tools.py:1875-1903` | Ein Text wird abgelehnt, **eine Abbildung (`{a: b}`) aber angenommen**, weil `json` Liste und Abbildung zulässt; das fängt erst `HermesHost.ssh_command()`. Ein nicht deklarierter Schlüssel (`registry_path`) wird abgelehnt. Speichern lädt das Plugin **nicht neu** (nur das Ereignis `settings.changed`); deshalb liest das Plugin die Einstellung je `Remote` und nicht einmal in `register`. | ausgeführt (Text abgelehnt, Abbildung gespeichert, `registry_path` abgelehnt); RPC gelesen |
 
+## 8c. Bestätigung über Hermes' Freigabe: `pre_tool_call` → `request_tool_approval` (k50)
+
+Entscheidung auf k50: ein `pre_tool_call`-Hook des Plugins gibt für einen Aufruf mit `confirm: true` auf
+einer bestätigungspflichtigen Aktion (Entwurf §11) `action: approve` zurück; Hermes fragt den Nutzer.
+"ausgeführt" heißt hier: mit `.dev/venv/bin/python` unter Wegwerf-Homes in `.dev/scratch/k50-probe/`, mit
+einem Probe-Plugin (ein Werkzeug, ein Hook, der `approve` mit `rule_key = "k50_probe:" + tool_call_id`
+zurückgibt), aufgerufen über `tools.calls.handle_function_call`; die CLI-Rückfrage über `input()` mit
+`HERMES_INTERACTIVE=1` und einer Antwort auf stdin, `approvals.timeout: 5`, `plugins.hook_callback_timeout: 1`.
+Kein Modell, kein Gateway, kein Desktop, kein Telegram. **Nicht unter Windows ausgeführt.**
+
+### Hook: Registrierung, Aufruf, Rückgabe
+
+| Schnittstelle | Beleg | Befund | Wie |
+|---|---|---|---|
+| Registrieren | `plugins_context.py:808-810` → `hermes_cli/plugins_dispatch.py:567-577`; Name in `hermes_cli/plugins.py:114-115` (`VALID_HOOKS`) | `ctx.register_hook("pre_tool_call", callback)` → `PluginRegistration` (mit `on_unload` abgebaut wie alles im Ledger, §1). | gelesen, ausgeführt |
+| kwargs | `hermes_cli/plugins.py:1276-1296`; `telemetry_schema_version` `plugins_dispatch.py:291-292`; Kürzung auf die Signatur `plugins_dispatch.py:250-263` | `tool_name`, `args` (immer ein dict), `task_id`, `session_id`, `tool_call_id`, `turn_id`, `api_request_id`, `conversation_id`, `middleware_trace`, `telemetry_schema_version`. Ein Rückruf mit `**kwargs` bekommt alles. | ausgeführt (genau diese Namen) |
+| Rückgaben | `hermes_cli/plugins.py:1256-1261` (`_PreToolCallDirective`: `action`, `message`, `rule_key`, `modified_args`), `:1297-1328` | `{"action": "block", "message": str}` (ohne Text ignoriert); `{"action": "approve", "message"?, "rule_key"?}`; `{"action": "modify", "args": dict}` (flach über die Argumente gemischt, mehrere sammeln sich an). Alles andere wird ignoriert. | gelesen |
+| Mehrere Hooks | `hermes_cli/plugins.py:1281-1287`, `:1316-1327` | `block` vor `approve` vor nichts, unabhängig von der Reihenfolge; unter mehreren `approve` gewinnt das erste gültige (Text und `rule_key` des ersten). Ein `block` eines fremden Plugins sticht unser `approve`. | gelesen |
+| sync/async | `plugins_dispatch.py:264-273` (`_invoke_hook_callback`, Awaitables über `resolve_plugin_command_result` `:214-247`), `:600-650` (`ainvoke_hook`) | Beides geht; ein `async def`-Rückruf läuft auf dem Synchron-Pfad in einem Hilfs-Thread mit eigener Schleife. Der Hook bleibt sync. | gelesen |
+| Thread, Prozess | `plugins_dispatch.py:350-430` (`_run_hook_callback_bounded`: `contextvars.copy_context()` `:388`, Daemon-Thread `hermes-hook-<name>` `:412`); `isolation: host`: `hermes_cli/plugin_host_child.py:1-7` | Jeder `pre_tool_call` läuft je Aufruf auf einem eigenen Daemon-Thread mit kopiertem Kontext, im selben Prozess wie der Werkzeug-Handler. Im Modus `host` laufen Hook und Handler beide im Plugin-Host-Prozess. Ein gemeinsamer Speicher von Hook und Handler braucht also eine Sperre, kein Dateiformat. | ausgeführt (Hook-Thread `hermes-hook-_hook`, gleiche PID wie der Handler) |
+| Frist des Hooks | `plugins_dispatch.py:183-184` (30 s, höchstens 600), `hermes_cli/plugins.py:245-270` (`plugins.hook_callback_timeout`), `plugins_dispatch.py:60`, `:296-323` | Läuft der Rückruf über die Frist oder noch vom letzten Mal, wird der Aufruf **blockiert** (`pre_tool_call plugin callback timed out or is still running`); danach 60 s Sperre für den Rückruf. Der Hook darf also nie ssh rufen. | ausgeführt (Rückruf schläft 3 s bei Frist 1 s → blockiert, Handler nicht gerufen) |
+| Ausnahme im Hook | `plugins_dispatch.py:89-94`, `:318-323` | Wird zu `block` mit Text `pre_tool_call plugin callback <name> raised <Typ>: …`. | ausgeführt (`RuntimeError` → blockiert, Handler nicht gerufen) |
+| Ausnahme im Verteiler | `tools/calls.py:191-202`; `agent/tool_executor.py:672-686`; `agent/agent_runtime_helpers.py:1975-1987` | Wirft `_dispatch_pre_tool_call_hooks` selbst (nicht ein Rückruf), schlucken alle drei Aufrufer die Ausnahme und **führen das Werkzeug aus** (offen). | gelesen |
+| Welche Argumente der Hook sieht (Agentenschleife) | `agent/tool_executor.py:185-196` (`_parse_tool_arguments`: „without repairing or coercing"), `:400-443`, `:463-467` (Brücke `tool_call` vor dem Hook ausgepackt), `:773-857` (Anfrage- und Ausführungs-Middleware, dann `_dispatch_authorized_once` `:689-728` mit dem Hook), `:1750-1766` (`handle_function_call(..., skip_pre_tool_call_hook=True)`), Typ-Reparatur erst `tools/calls.py:312` | Der Hook sieht den echten Werkzeugnamen und die Argumente nach jeder Middleware, **vor der Typ-Reparatur**: `confirm` kann als `"true"` ankommen, das der Handler danach als `True` bekommt (`tools/arg_coercion.py:228-230`, auch `" TRUE "`); `entries` kann als JSON-Text ankommen. Sonst bekommt der Handler dieselben Argumente wie der Hook (oder die per `modify` geänderten). | gelesen |
+| … (direkter Pfad) | `tools/calls.py:300-391`: Typ-Reparatur `:312`, Brücke `:330-354`, Anfrage-Middleware `:365-366`, Hook `:372`, Ausführungs-Middleware `:255-266` | Über `handle_function_call` ohne `skip` (execute_code-RPC, Brücken) sieht der Hook reparierte Argumente; eine Ausführungs-Middleware läuft hier **nach** dem Hook und könnte die Argumente noch ändern. | gelesen; ausgeführt (`"true"` kam im Hook als `true` an) |
+| Kein Hook | `hermes_cli/plugins_context.py:541-550` (`ctx.dispatch_tool` → `registry.dispatch`) | Ein anderes Plugin, das unser Werkzeug über `ctx.dispatch_tool` ruft, umgeht `pre_tool_call` ganz. | gelesen |
+
+### `approve` → `request_tool_approval`
+
+| Schnittstelle | Beleg | Befund | Wie |
+|---|---|---|---|
+| Übergang | `hermes_cli/plugins.py:1356-1385`, Aufrufer `:1388-1396` | `request_tool_approval(tool_name, message or "", rule_key=rule_key or tool_name)`, mit `turn_id`/`tool_call_id`/`session_id` im Beobachtungskontext. Läuft auf dem Aufrufer-Thread **nach** `invoke_hook`, also außerhalb der Hook-Frist. Wirft das Gate → `BLOCKED: plugin approval gate failed for <tool>`; nicht freigegeben → der Text des Gates wird das Werkzeugergebnis. | gelesen; ausgeführt |
+| `rule_key` fehlt | `hermes_cli/plugins.py:1374` gegen `approval/gate.py:1405-1406` | Ohne `rule_key` setzt der Verteiler den **Werkzeugnamen** ein, nicht den Hash aus `message`, den `request_tool_approval` selbst nähme. Ein "immer" gälte dann jedem späteren Aufruf des Werkzeugs. Die Doku nennt `rule_key` optional (`website/docs/user-guide/features/hooks.md:582`). | gelesen |
+| Was gezeigt wird | `approval/gate.py:1393-1431`; CLI `approval/prompt.py:110-180`; Desktop/TUI `tui_gateway/server.py:639-651`, `:692-716`, `apps/desktop/src/app/session/hooks/use-message-stream/gateway-event/approval-request.ts:22-50` | `description` = unser `message`; `command` = `<tool_name> (plugin approval rule)`; Schlüssel `pattern_key = "plugin_rule:" + rule_key`. CLI: `⚠️  DANGEROUS COMMAND: <message>` / `<claude_sessions> (plugin approval rule)` / `[o]nce | [s]ession | [a]lways | [d]eny`. Desktop: Karte mit `description` und `command`, Auswahl `once`, `session`, `always`, `deny`; Gateway und TUI schwärzen geheimnisartige Stellen (`redact_approval_display`). | ausgeführt (CLI-Text wörtlich); Desktop gelesen |
+| Wege zum Menschen | CLI `approval/gate.py:1165-1190` (Rückruf je Thread oder `input()`); Gateway/Desktop `:1110-1163` über den registrierten Benachrichtiger: Desktop `tui_gateway/session_registry.py:126`, Messaging `gateway/run_turn_runner.py:1098` → Telegram `plugins/platforms/telegram/adapter.py:3844` | Gateway wartet blockierend auf `/approve`/Knopf (`approval/gateway_wait.py:169-200`), gleiche Aufrufe mit gleichem `command` und `pattern_key` werden zusammengelegt (`:177-182`). Kein Benachrichtiger und keine CLI → blockiert (`gate.py:698-727`). Kann der angehängte Desktop-Client nicht antworten, wird die Anfrage zurückgezogen → blockiert (`tui_gateway/server.py:706-716`). | gelesen (Gateway, Desktop, Telegram nicht ausgeführt) |
+| Frist der Rückfrage | `approval/context.py:327-346`, Default `hermes_cli/config_defaults.py:1621` (`approvals.timeout: 300`) | Ohne Antwort in der Frist: blockiert („Silence is not consent"). Die Wartezeit zählt nicht gegen die Werkzeug-Deadline (`agent/tool_executor.py:490-559`, `:896-905`; `approval/prompt.py:47-53`). | ausgeführt (Frist 5 s, keine Antwort → blockiert) |
+| Abgelehnt | `approval/gate.py:1186-1189`, `:972-984` (`_ACTION_GATE`) | `BLOCKED: User denied this potentially dangerous action (matched '<message>'). Do NOT retry …` als Werkzeugergebnis, Handler nicht gerufen. | ausgeführt |
+| Ohne Mensch | `approval/gate.py:1258-1294` | Kein `HERMES_INTERACTIVE`, kein Gateway → blockiert (`fail_closed_when_no_human`). `-q`: `approvals.single_query_mode` (Default `deny` → blockiert, `approve` → **freigegeben ohne Frage**). Cron: `approvals.cron_mode`, Webhook/API-Server: `approvals.unattended_mode` (beide Default `deny`, `approve` → freigegeben). Defaults `hermes_cli/config_defaults.py:1623-1625`; Erkennung `approval/context.py:180-233`. | ausgeführt (kein Mensch → blockiert; `-q` deny → blockiert, approve → freigegeben); Cron, Webhook gelesen |
+| Überspringen | `approval/gate.py:1249-1253`, `:398-404`, `:48` | Ohne Frage freigegeben: YOLO (`--yolo`/`HERMES_YOLO_MODE`, beim Import eingefroren), `/yolo` der Sitzung, `hermes -z` (`gateway/session_finite.py:27-30`, `hermes_cli/main.py:2775`), `approvals.mode: off` (schreibt der Desktop-Schalter „Approvals: off", Kommentar `gate.py:1249`). `approvals.mode: smart` fragt bei Plugin-Regeln **trotzdem** den Menschen: `_human_decision` wird ohne `smart` gerufen (`gate.py:1296-1300`, `:1034-1037`). Abgezweigte Hintergrund-Forks: immer abgelehnt (`gate.py:1020-1031`). | ausgeführt (YOLO, `off` → ohne Frage; `smart` → gefragt); `-z`, `/yolo` gelesen |
+| Erlaubnisliste | `approval/gate.py:1255` (`is_approved` vor jeder Frage), `:456-477`, `:504-519` (`_persist_choice`), `:573` | Geprüft wird nur `plugin_rule:<rule_key>` (Sitzung oder dauerhaft); keine Liste nach Werkzeugnamen. "session" merkt den Schlüssel für die Sitzung, "always" schreibt ihn nach `command_allowlist` in `config.yaml` des Profils; ein späterer Aufruf mit **demselben** `rule_key` geht ohne Frage durch, auch in einem neuen Prozess. | ausgeführt (`always` → `command_allowlist: [plugin_rule:k50_probe:call_B1]`; derselbe `tool_call_id` in neuem Prozess → ohne Frage; neuer `tool_call_id` → gefragt) |
+| Ist `tool_call_id` einmalig? | `session_rules/turns.py:1141-1149`; `agent/message_sanitization.py:568-571`, `:574-585`; `agent/acp_openai_bridge.py:136-138` | **Nein.** Er kann leer sein. Fehlt die Kennung des Anbieters, setzt Hermes eine deterministische aus Name, Argumenten und Index (`call_<sha>`) oder `acp_call_<n>`; manche Anbieter nennen jeden Aufruf `call_0`. Doppelte werden nur innerhalb der Sitzung umbenannt (`<id>_d<n>`, ebenfalls deterministisch). Ein "always" auf `…:call_0` gibt also in einer späteren Sitzung einen anderen Aufruf frei; leer fiele der Schlüssel auf Werkzeug und Aktion zurück. | gelesen |
+| Kennt der Handler `tool_call_id`? | `tools/calls.py:238-249`; `approval/context.py:26`, `:128-133`, gebunden in `tools/calls.py:220-236` | Nicht über kwargs: der Handler bekommt `task_id`, `session_id`, `conversation_id`, `user_task`. Lesbar nur über die private ContextVar `approval.context._approval_tool_call_id`: keine Schnittstelle, darauf nicht bauen. Gebraucht wird er nicht, wenn die Vorschau nach Sitzung, Werkzeug und Argumenten gesucht wird. | ausgeführt (Handler-kwargs `session_id`, `task_id`, `user_task`; `session_id` gleich dem des Hooks) |
+
+### Vorschlag für den Hook (Schritt 2)
+
+- `register(ctx)`: `ctx.register_hook("pre_tool_call", gate.pre_tool_call)`; der Hook ist sync, schnell, ohne
+  ssh und ohne Datei-I/O; jeder Fehler darin endet als `block` (Hermes, s. o.).
+- `pre_tool_call(tool_name, args, session_id="", tool_call_id="", **_)`:
+  - fremdes Werkzeug, oder Aktion ohne Bestätigung (§11: `claude_hosts add`/`accept_entries`,
+    `claude_sessions start`/`stop`/`remove`), oder `confirm` fehlt, ist `None`, `False` oder `"false"` → `None`.
+    Jeder andere Wert von `confirm` (`True`, `"true"`, `"yes"`, `1`) zählt als Bestätigungswunsch, weil der Hook in
+    der Agentenschleife vor der Typ-Reparatur liegt;
+  - keine passende Vorschau → `{"action": "block", "message": "confirm: true ohne vorherige Vorschau: erst
+    ohne confirm aufrufen, die Beschreibung dem Nutzer zeigen, dann mit confirm: true und denselben Argumenten."}`;
+  - sonst die Vorschau **entnehmen** (einmal gültig), eine Freigabe-Marke für denselben Schlüssel ablegen und
+    `{"action": "approve", "message": <gespeicherte description>, "rule_key":
+    "claude_code_sessions:<tool>:<action>:<tool_call_id>:<nonce>"}` zurückgeben; `nonce` ist eine Zufallszahl der
+    Vorschau (`secrets.token_hex(8)`), weil `tool_call_id` nicht einmalig ist (s. o.).
+- Handler: liefert er `confirm_needed`, legt er die Vorschau unter dem Schlüssel ab (überschreibt eine ältere). Mit
+  `confirm: true` auf einer Aktion aus §11 nimmt er die Freigabe-Marke desselben Schlüssels; fehlt sie (kein Hook
+  lief: `ctx.dispatch_tool`, ein schluckender Verteiler, eine Ausführungs-Middleware, die die Argumente nach dem
+  Hook änderte), antwortet er `confirm_needed` statt zu handeln. `start` prüft wie bisher danach noch selbst, ob
+  sich Vertrauen und MCP-Server geändert haben.
+- Speicher: Prozessspeicher des Plugins (ein Modul-dict mit `threading.Lock`), nicht `ctx.state`: Hook und Handler
+  laufen im selben Prozess auf verschiedenen Threads (s. o.); eine Datei teilte Vorschauen über Prozesse und
+  Neustarts, das soll gerade nicht sein. Vorschauen und Marken verfallen nach einer Frist (Vorschlag: Marke nach
+  `approvals.timeout` + 60 s, Vorschau nach 30 min).
+
+**Schlüssel der Vorschau** = `(session_id, tool_name, kanonische Argumente)`. Kanonisch: erst
+`tools.arg_coercion.coerce_tool_args(tool_name, deepcopy(args))` (dieselbe Reparatur wie vor dem Handler,
+`tools/arg_coercion.py:21`; fehlt der Import → `block`), dann `confirm` und `mcp_servers` weglassen (der
+bestätigende `start` gibt `mcp_servers` zurück, die Vorschau hatte keine; der Handler prüft sie gegen die wartenden
+Server), Schlüssel mit `None` oder `""` weglassen, dann `json.dumps(..., sort_keys=True, ensure_ascii=False,
+separators=(",", ":"))`. `action` und `mcp` gehören zum Schlüssel; die Reihenfolge von `entries` auch.
+Abgelehnt oder ohne Antwort: die Vorschau ist verbraucht, ein neues `confirm: true` wird blockiert, das Modell muss
+neu fragen. Zweites `confirm: true` (Wiederholung, parallel im selben Zug): findet keine Vorschau → blockiert. Eine
+neue `session_id` (z. B. nach einer Verdichtung, `tui_gateway/session_compression.py:324-350`) findet die alte
+Vorschau nicht → blockiert, nicht freigegeben.
+
+### Gegen die Entscheidung auf k50
+
+1. **`rule_key` mit `tool_call_id` reicht nicht.** `tool_call_id` kann leer, deterministisch oder `call_0` sein (s. o.);
+   ein "always" kann dann einen späteren Aufruf in einer anderen Sitzung freigeben. Mit einer Zufallszahl je Vorschau
+   im `rule_key` hält die Zusage „‚immer' gibt nie einen späteren Aufruf frei"; jedes "always" hinterlässt weiter
+   einen toten Eintrag in `command_allowlist`.
+2. **Mehr Wege ohne Dialog als „Freigaben aus, YOLO, `-z`":** auch `/yolo` der Sitzung, `-q` mit
+   `approvals.single_query_mode: approve`, Cron mit `approvals.cron_mode: approve`, Webhook/API-Server mit
+   `approvals.unattended_mode: approve`. Alle sind Wahl des Nutzers; Skill und README müssen sie nennen.
+3. **Der Hook allein ist nicht das ganze Tor:** `ctx.dispatch_tool` umgeht ihn, und eine Ausnahme im Verteiler (nicht
+   im Rückruf) führt das Werkzeug aus. Darum die Freigabe-Marke im Handler (oben).
+4. **Der Hook sieht `confirm` ungeprüft** (`"true"` statt `True`); prüfte er `is True`, liefe `"true"` am Dialog
+   vorbei in den Handler, der es als `True` bekommt.
+5. **Dialogtext:** die `description` von `accept_entries` nennt die Einträge nicht („Diese Einträge in die
+   Verzeichnisdatei schreiben."); im Dialog sähe der Nutzer nicht, was er freigibt. Die Beschreibungen müssen alles
+   tragen, was der Dialog zeigen soll.
+
+### Umsetzung (Schritt 2)
+
+`claude_code_sessions/confirm_gate.py`, registriert in `register()`; `_run` in `tools.py` nimmt die Marke und legt
+die Vorschau ab, `__init__._handler` reicht das `session_id`-kwarg weiter. Was der Bau zusätzlich gezeigt hat:
+
+- **`provides_hooks: [pre_tool_call]` in `plugin.yaml`.** Ohne die Angabe meldet `hermes plugins doctor`
+  „registration adds hook 'pre_tool_call' not listed in provides_hooks" (`hermes_cli/plugin_dev.py:485-491`), und
+  die Fähigkeitsprobe von `plugin_validate.py:485-501` wertet einen nicht angegebenen Hook als Fehler. Die Angabe
+  zeigt Hermes auch in der Katalogansicht (`plugin_catalog.py:694`, gelesen). Ausgeführt: `make doctor`
+  vorher mit WARN, nachher ohne.
+- **Die Marke entsteht vor der Antwort des Nutzers.** Der Hook kann nicht erfahren, ob der Nutzer zustimmt;
+  `request_tool_approval` läuft nach ihm. Die Marke trägt den Dialogtext und bleibt nach „deny" oder Fristablauf
+  liegen, bis ihre Frist (`MARK_TTL_S` = 360 s: Default `approvals.timeout` 300 s + 60 s) abläuft oder ein Aufruf
+  desselben Schlüssels sie nimmt: `take_mark` nimmt **alle** Marken des Schlüssels auf einmal (eine Marke einer
+  abgelehnten Runde dient keinem späteren Aufruf) und gibt den Text der jüngsten zurück. Nutzen könnte eine
+  liegengebliebene Marke nur ein Aufruf mit denselben Argumenten in derselben Unterhaltung, der den Hook nicht
+  durchläuft (`ctx.dispatch_tool`, ein offen fehlschlagender Verteiler), und auch der nur für genau das, was der
+  Dialog beschrieb (nächster Punkt). Die Frist wird bewusst nicht aus `approvals.timeout` gelesen (Datei-I/O im
+  Hook): wer die Frist höher gesetzt hat und später als 360 s zustimmt, bekommt `confirm_needed`, nie eine Aktion
+  ohne Ja.
+- **Prüfzeit und Nutzungszeit (Review Runde 1).** Der Dialog zeigt den Stand zur Vorschau; der Handler handelt
+  auf dem Stand beim Ausführen (ein Sitzungsname, ein Eintrag oder Ordner zeigt jetzt auf eine andere Sitzung; ein
+  neuer wartender MCP-Server, verlorenes Vertrauen; `mcp_servers` gehört nicht zum Schlüssel). Darum baut jede
+  bestätigungspflichtige Aktion ihre Beschreibung aus dem jetzigen Stand und handelt nur, wenn sie gleich dem
+  freigegebenen Dialogtext ist; sonst `confirm_needed` mit der neuen Beschreibung (neue Vorschau), nichts getan.
+  `start`, das jetzt kein Ja mehr braucht, läuft wie ohne `confirm`; `remove` sucht die Sitzung dafür auch mit
+  `confirm` in der Liste.
+- **Ein Dialogtext, eine Zeile.** Steuer-, Format- und Zeilentrennzeichen (vom Modell gelieferte Namen und Pfade,
+  ein Sitzungsname vom Rechner) stehen maskiert (`\x0a`), bevor die Beschreibung zurückgeht und als Vorschau
+  liegt; der Hook gibt genau diesen Text als `message`.
+- **Schranken:** je höchstens 256 Vorschauen und Marken im Prozess, Abgelaufenes zuerst, dann das Älteste.
+  Vorschau 30 min. Fehlt `tools.arg_coercion` oder scheitert die Kanonisierung, legt der Handler keine Vorschau
+  ab, der Hook blockiert, die Marke fehlt (geschlossen).
+- **Dialogtext:** `accept_entries` nennt je Eintrag Name, Rechner, Pfad, gesetzte `permission_mode`, `command`,
+  `model` und, wenn er einen bestehenden Eintrag gleichen Namens ersetzt, wohin dieser heute zeigt; `stop` und
+  `remove` nennen die Sitzung (Kennung, Name, Rechner, Ordner), `start` Rechner, Ordner und Modus; vorher stand im
+  Dialog nicht, welche Sitzung gemeint ist.
+
+### Live prüfbar ohne Desktop und ohne Anbieter
+
+Der Pin bringt einen geskripteten Anbieter (`tests/fakes/fake_llm_provider.py`: OpenAI-Chat-Completions auf
+127.0.0.1, Antworten als `ToolCall`/`Text` vorgegeben, `write_hermes_home`) und einen Treiber für den echten
+Desktop-Backend-Prozess (`tests/e2e/core/terminal/_gateway_client.py`: `python -m hermes_cli.main serve`, „the exact
+argv Desktop spawns", WebSocket-JSON-RPC, Antwort auf die Server-Anfrage `approval`); Vorbild ist
+`tests/e2e/core/terminal/test_interactive_roundtrip.py`. Damit läuft der ganze Weg Modell → `tool_call`-Brücke →
+Hook → `request_tool_approval` → Desktop-Anfrage → Antwort → Handler ohne Zugangsdaten. Vorschlag für den
+Test-Writer (Home unter `.dev/scratch/`, Plugin nach `<home>/.hermes/plugins/` verlinkt,
+`plugins.enabled: [claude_code_sessions]`, `approvals: {mode: manual, timeout: 60}`), Aktion `claude_hosts
+accept_entries` (schreibt nur die Verzeichnisdatei, kein ssh):
+
+```
+PYTHONPATH=.dev/hermes-agent:. HERMES_HOME=.dev/home .dev/venv/bin/python -m pytest -q tests/live/test_confirm_gate_serve.py
+```
+
+Fälle: Vorschau, dann `confirm: true` → Anfrage `approval` mit `description` = Vorschau und `command` =
+`<claude_hosts> (plugin approval rule)`; `deny` → Ergebnis `BLOCKED`, Datei unverändert; `once` → Eintrag
+gespeichert; `always` → `plugin_rule:…` in `command_allowlist`, ein zweiter Durchgang fragt wieder; `confirm: true`
+ohne Vorschau → keine Anfrage, `block`; `approvals.mode: off` → keine Anfrage. Die klassische CLI per PTY
+(`tests/e2e/core/terminal/_pty.py`) und `hermes chat -q` (→ blockiert) gehen ebenso. Der Desktop-Renderer und
+Telegram bleiben ungeprüft; die Probe dieses Schritts lag unter `.dev/scratch/k50-probe/`.
+
 ## 9. Gate
 
 | Bedingung (Entwurf §9) | Befund | Hält? |

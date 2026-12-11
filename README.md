@@ -23,6 +23,25 @@ A request belongs to the Hermes that started its session: a second Hermes on the
 answers: the hook gives up after 600 s at most, and the session waits at its own permission prompt
 (`claude attach` on that host).
 
+## Confirmation
+
+Taking up a host, saving entries, removing a session, stopping one Hermes did not start, and
+starting one in `bypassPermissions`, in a folder Claude Code does not trust yet or with project MCP
+servers waiting need your yes, and the yes is Hermes' own approval dialog, not the model's word.
+Hermes first calls the tool without `confirm` and shows you what would happen; when it calls again
+with `confirm: true` and the same arguments, Hermes puts that same description to you in its
+approval dialog (CLI prompt, Desktop card, or `/approve` on a messaging channel), and the action
+runs only if you approve it there. Deny, or no answer within `approvals.timeout`, and nothing
+happens. A `confirm: true` without that preview first is blocked; each preview serves one approval,
+and "always" in the dialog applies to that one call only (it leaves an unused entry in
+`command_allowlist`).
+
+The dialog does not appear when you have switched approvals off for Hermes as a whole: approvals
+off (`approvals.mode: off`, also the Desktop switch), YOLO (`--yolo`, `HERMES_YOLO_MODE`), `/yolo`
+in a session, `hermes -z`, or `approvals.single_query_mode`, `approvals.cron_mode` or
+`approvals.unattended_mode` set to `approve`. Then these actions run on the model's
+`confirm: true` after the preview: that is your global choice, and the plugin follows it.
+
 ## Requirements
 
 - Hermes Agent 0.23.6 or later (`requires_hermes` in `plugin.yaml`), with the Python it ships;

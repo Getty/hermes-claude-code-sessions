@@ -102,6 +102,9 @@ def provenance():
     return importlib.import_module("claude_code_sessions.provenance")
 
 
+SESSION_ID = "20261211_101500_ab12cd"  # k50: the session_id Hermes gives hook and handler (not the session key)
+# k50: the actions the confirmation gate stands in front of (docs/architecture.md 11)
+CONFIRMING = {"claude_hosts": ("add", "accept_entries"), "claude_sessions": ("start", "stop", "remove")}
 KEY = "agent:main:local:dm:4f1c"  # neutral session key of the calling conversation
 HOOK_SETTINGS = "/srv/state/hermes-claude-code-sessions/hook-settings.json"
 STARTED = "4d925968"
@@ -165,6 +168,14 @@ ACTIONS = {
 }
 
 
+class WouldAct(BaseException):
+    """Raised by a fake that acts (starts, stops, removes, writes on a host) while `Env.dry` is set."""
+
+
+ACTING = {"sessions.start", "sessions.stop", "sessions.remove", "claude_config.trust_folder",
+          "claude_config.record_mcp_choice", "permissions.install"}
+
+
 class Store:
     def __init__(self):
         self.d = {}
@@ -207,6 +218,8 @@ class Env:
         self.tools = tools
         self.path = path
         self.hermes = FakeHermes()
+        self.dry = False               # k50: `call` first asks without confirm; acting then is a sign nothing asks
+        self.session_id = SESSION_ID   # k50: the conversation Hermes names to hook and handler
         self.log = []            # (name, args, kwargs) in call order
         self.ssh = []            # real ssh attempts (must stay empty)
         self.raises = {}         # fake name -> exception it raises
@@ -232,13 +245,47 @@ class Env:
         self.deps = tools.Deps(hermes=self.hermes, registry_path=path, remote=lambda alias: Remote(host=alias))
 
     def call(self, tool, **args):
-        out = getattr(self.tools, tool)(args, self.deps)
+        """The handler as Hermes reaches it. A call with `confirm: true` on a gated action first passes the gate
+        the way Hermes does (k50): the unconfirmed call before it leaves the real preview (what the dialog shows),
+        the `pre_tool_call` hook approves it and leaves the approval mark. (An action that needs no yes gets a
+        preview of the test's own, as a model that confirms anyway would.) `call_ungated` is the handler alone."""
+        if args.get("confirm") is True and args.get("action") in CONFIRMING.get(tool, ()):
+            plain = {k: v for k, v in args.items() if k not in ("confirm", "mcp_servers")}
+            n_log, n_reads = len(self.log), len(self.reads)
+            self.dry = True
+            try:
+                first = self.call_ungated(tool, **plain)
+            except WouldAct:
+                first = None    # nothing asks for a yes here: the handler would have acted
+            finally:
+                self.dry = False
+            del self.log[n_log:], self.reads[n_reads:]   # asking is not part of what the test checks
+            if first is None:
+                gate = importlib.import_module("claude_code_sessions.confirm_gate")
+                gate.store_preview(self.session_id, tool, args, "Vorschau (vom Test abgelegt)")
+            elif first["status"] != "confirm_needed":
+                return first
+            self.pass_the_gate(tool, args)
+        return self.call_ungated(tool, **args)
+
+    def pass_the_gate(self, tool, args):
+        """The hook of a confirming call; its approval is what Hermes' dialog would be shown."""
+        gate = importlib.import_module("claude_code_sessions.confirm_gate")  # missing module: the tests fail
+        verdict = gate.pre_tool_call(tool_name=tool, args=dict(args), session_id=self.session_id,
+                                     tool_call_id="call_test")
+        assert verdict and verdict["action"] == "approve", "the gate did not approve %s: %s" % (args, verdict)
+        return verdict
+
+    def call_ungated(self, tool, **args):
+        out = getattr(self.tools, tool)(args, self.deps, session_id=self.session_id)
         assert isinstance(out, str), "handler must return JSON text, got %r" % (out,)
         payload = json.loads(out)
         assert isinstance(payload, dict) and "status" in payload, payload
         return payload
 
     def record(self, name, args, kwargs):
+        if self.dry and name in ACTING:
+            raise WouldAct(name)
         self.log.append((name, args, kwargs))
         exc = self.raises.get(name)
         if exc is not None:
@@ -2606,3 +2653,81 @@ def test_the_marker_the_watcher_module_sets_is_the_one_send_reads(env):
     out = send_to(env, S_ASKING, **ASKED)
     assert out["status"] == "rejected", out
     assert delivered(env) == 0
+
+
+# --- k50: the dialog shows the state at preview time; the handler must not act on another one ---------
+
+
+def hand_approved(env, tool, **args):
+    """The user said yes to the preview on file: the hook of a confirming call approves, nothing is looked up
+    again (`call` would ask again first). The handler then runs on whatever the host says now."""
+    env.pass_the_gate(tool, {**args, "confirm": True})
+    return env.call_ungated(tool, **args, confirm=True)
+
+
+def listed(id_, name, cwd):
+    return SessionInfo(id=id_, session_id="00000000-0000-4000-8000-%012d" % int(id_[-4:]), cwd=cwd,
+                       kind="interactive", name=name, state="blocked", status="idle")
+
+
+@pytest.mark.parametrize("how", ["name", "entry", "path"])
+@pytest.mark.parametrize("action", ["remove", "stop"])
+def test_the_session_a_handle_points_at_may_not_change_between_the_dialog_and_the_yes(env, action, how):
+    """Time of check, time of use: the dialog named session aaaa1111; when the yes arrives the same name (entry,
+    folder) points at bbbb2222. The confirmed call must not touch bbbb2222: it asks again, with the new text."""
+    env.sessions["box1"] = [listed("aaaa1111", "worker", "/srv/dev/alpha")]
+    args = {"name": {"host": "box1", "session": "worker"},
+            "entry": {"entry": "alpha"},
+            "path": {"host": "box1", "path": "/srv/dev/alpha"}}[how]
+    first = env.call_ungated("claude_sessions", action=action, **args)
+    assert first["status"] == "confirm_needed" and "aaaa1111" in first["description"], first
+
+    env.sessions["box1"] = [listed("bbbb2222", "worker", "/srv/dev/alpha")]
+    out = hand_approved(env, "claude_sessions", action=action, **args)
+
+    assert out["status"] == "confirm_needed", out
+    assert "bbbb2222" in out["description"] and "aaaa1111" not in out["description"], out["description"]
+    assert stopped_or_removed(env) == [], "the confirmed call acted on a session the dialog did not name"
+    # the new description is a new preview: the next confirm can be approved, and then acts on bbbb2222
+    done = env.call("claude_sessions", action=action, **args, confirm=True)
+    assert done["status"] == "ok" and done["id"] == "bbbb2222", done
+
+
+@pytest.mark.parametrize("action", ["remove", "stop"])
+def test_the_session_of_the_dialog_is_acted_on_when_nothing_changed(env, action):
+    env.sessions["box1"] = [listed("aaaa1111", "worker", "/srv/dev/alpha")]
+    args = dict(host="box1", session="worker")
+    env.call_ungated("claude_sessions", action=action, **args)
+    out = hand_approved(env, "claude_sessions", action=action, **args)
+    assert out["status"] == "ok" and out["id"] == "aaaa1111", out
+    [(call_args, _kw)] = env.calls("sessions." + action)
+    assert call_args[1] == "aaaa1111"
+
+
+def test_start_may_not_trust_or_enable_what_the_dialog_did_not_name(env):
+    """The dialog named the server atlas in a trusted folder. Before the yes the project gained `evil` and the
+    folder lost its trust; the model passes back both servers. Nothing is trusted, enabled or started: the
+    handler asks again, naming what is true now."""
+    env.trusted[ALPHA] = True
+    env.pending[ALPHA] = ["atlas"]
+    first = env.call_ungated("claude_sessions", action="start", entry="alpha", prompt="los")
+    assert first["status"] == "confirm_needed" and "atlas" in first["description"], first
+    assert "evil" not in first["description"]
+
+    env.trusted[ALPHA] = False
+    env.pending[ALPHA] = ["atlas", "evil"]
+    out = hand_approved(env, "claude_sessions", action="start", entry="alpha", prompt="los",
+                        mcp_servers=["atlas", "evil"])
+
+    assert out["status"] == "confirm_needed", out
+    assert "evil" in out["description"] and out["trust"] is True, out
+    assert env.log == [], "the handler wrote or started on a yes that did not cover it: %s" % env.names()
+
+
+def test_start_that_asks_for_nothing_new_still_runs_with_the_servers_of_the_dialog(env):
+    env.trusted[ALPHA] = False
+    env.pending[ALPHA] = ["atlas"]
+    env.call_ungated("claude_sessions", action="start", entry="alpha", prompt="los")
+    out = hand_approved(env, "claude_sessions", action="start", entry="alpha", prompt="los", mcp_servers=["atlas"])
+    assert out["status"] == "ok" and out["id"] == STARTED, out
+    assert len(env.calls("claude_config.trust_folder")) == 1 and len(env.calls("sessions.start")) == 1

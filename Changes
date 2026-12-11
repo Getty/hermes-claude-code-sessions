@@ -157,3 +157,7 @@ Revision history for hermes-claude-code-sessions
     a field it does not know for that tool; text that justifies the call,
     invokes the user's permission or addresses the judge is a doubt. More
     requests reach the user, commit texts among them.
+  - A confirming call (start with bypassPermissions, inbox answer) goes
+    to the user in Hermes' approval dialog, which shows the exact
+    description; the tool acts only with the approval of that text,
+    rebuilt from the current state, and a changed state asks again.

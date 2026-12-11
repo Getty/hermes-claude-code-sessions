@@ -19,3 +19,17 @@ def login_profile(tmp_path):
         assert tmp_path.resolve() in home.parents, "HOME is not a throwaway directory: %s" % home
         (home / ".bash_profile").write_text(code + "\n", encoding="utf-8")
     return write
+
+
+@pytest.fixture(autouse=True)
+def _fresh_confirm_gate():
+    """k50: the confirmation gate keeps previews and approval marks in process memory; every test starts
+    without any. A package without the module yet (before k50) has nothing to forget."""
+    try:
+        from claude_code_sessions import confirm_gate
+    except ImportError:
+        yield
+        return
+    confirm_gate.reset()
+    yield
+    confirm_gate.reset()
