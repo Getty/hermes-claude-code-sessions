@@ -1,0 +1,15 @@
+---
+class: standard
+created: 2026-12-11T08:49:09Z
+id: 94
+priority: low
+status: backlog
+tags:
+- watcher
+- state
+title: 'ExitPlanMode doubt events keep the whole plan: the inbox is no longer bounded
+  in size'
+updated: 2026-12-11T08:49:09Z
+---
+
+From the k55 review. Since k55 a doubt event for ExitPlanMode keeps the whole tool_input (the user sees the whole plan), while every other event is bounded (text 8000, reason 1000, input about 4 KB). MAX_EVENTS = 200 was sized against Hermes 10 MB limit, which covers the whole plugin state.json (hermes_cli/plugins_state.py at the pin a6d60eda); past it every state.set raises, the watcher can no longer save anything. Realistic plans are a few KB and a plan is bounded by the model output, so this needs many large open plan doubts. Options: a generous cap with a visible cut marker on the event copy (the allow already re-reads the whole input from the spool), or show the whole plan by reading the spool at claude_inbox list time and keep the event bounded. Decide (it touches the k55 decision: the user sees the whole plan), test, make test green.
