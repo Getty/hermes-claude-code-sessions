@@ -1,0 +1,15 @@
+---
+class: standard
+created: 2026-12-11T07:55:11Z
+id: 93
+priority: low
+status: backlog
+tags:
+- watcher
+- permissions
+title: 'A stuck session that blocks again before the next listing stays stuck: its
+  permission request is never judged'
+updated: 2026-12-11T07:55:11Z
+---
+
+From the k30 review. A session marked stuck on the new-MCP-servers dialog stays stuck as long as the listing shows it blocked, for any reason (watcher.py _observe). If the user approves the servers via claude attach and the session blocks again on a permission request or a question before the next listing (up to SESSIONS_S), it stays stuck: if it is the host only session, the spool is never read, its request is never judged and the k38 hang report never fires. The finish is still reported once it leaves blocked. Not a regression (before k30 the watcher ended). Open: whether the dialog sets waitingFor was never recorded, so the watcher cannot tell the dialog from a permission prompt today. Done: decide (record the dialog waitingFor, or read the spool for stuck sessions too), test, make test green.
