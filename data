@@ -1,0 +1,33 @@
+---
+class: standard
+completed: 2026-12-11T12:29:46Z
+created: 2026-12-08T13:55:10Z
+id: 60
+priority: low
+started: 2026-12-11T11:47:42Z
+status: done
+tags:
+- hosts
+title: hosts add suggests every project under the search roots (419 on a dev host)
+updated: 2026-12-11T12:30:09Z
+---
+
+Windows run (k32): claude_hosts add / scan returned 419 suggestions on a host with many projects, while the project wanted sat deeper than the scan depth. A model has to page through that and the user has to pick from it. Done: decide a cap or a filter (name, recent use) and say in the result how to reach deeper folders (open with project, or host + path), test, make test green.
+
+2026-12-11 04:57 Entscheidung (Hub, 2026-12-11, Getty kann widersprechen): Höchstens 25 Vorschläge, total dabei, alphabetisch nach Pfad; neues optionales project (Teilstück des Ordnernamens, ohne Groß/Klein, gleicher Name wie bei open) filtert vor der Kappung. Gekappt: Hinweis im Ergebnis ("N weitere; mit project eingrenzen; Ordner tiefer als die Suchtiefe mit host + path bei start/send oder accept_entries mit path"). Keine Rangfolge nach Nutzung, keine Einstellung. Grund: 419 Zeilen kann weder Modell noch Nutzer durchgehen; den Namen kennt der Nutzer; Nutzungsdaten bräuchten weiteres Lesen auf dem Rechner.
+
+2026-12-11 11:47 Schritt 1: Architektur §7 Punkt 2 (Vorschläge kappen) geschrieben; Schritt 2: rote Tests (hccs-test-writer).
+
+2026-12-11 11:59 Schritt 2 (test-writer): rote Tests am Ende von tests/unit/test_tools.py (Block k60). Wahl: Schluessel hint, total immer, project leer = fehlt. 26 rot, alle neu.
+
+2026-12-11 12:11 Schritt 3 (worker): tools.py: SUGGESTIONS_SHOWN = 25 (Modulkonstante); _suggestions filtert project (Teilstück des letzten Pfadteils, casefold) im Plugin, sortiert nach Pfad, kappt, gibt suggestions + total (+ hint, wenn gekappt); add (project vor dem confirm geprüft, Dialogtext unverändert) und scan nutzen es; Schema claude_hosts: project (add, scan), Beschreibung nennt 25. README: ein Satz. SKILL.md unverändert: steht schon auf 120 Zeilen (MAX_LINES in test_skill/test_windows_host_guide), jede Zeile mehr macht 2 Tests rot; Modell erfährt es aus Werkzeugbeschreibung und hint. make test: 2 failed, 1660 passed. Rot ist nur test_project_filters_before_the_cap_so_total_is_the_filtered_count[scan/add]: erwartet für project=needle2 bei needle00..needle26 total 8, es sind 7 (needle20..needle26). Der Test rechnet falsch, der Code nicht. make doctor OK. Hermes-Pin a6d60eda; nicht unter Windows ausgeführt.
+
+2026-12-11 12:15 Test korrigiert: needle2 trifft needle20..26 = 7 (mein Zaehlfehler, nicht 8); live/test_acceptance.py add mit project=. make test: 1662 passed.
+
+Tests grün (make test 1662), zur Review.
+
+2026-12-11 12:20 Korrektur: total gibt es, wenn der Scan lief; bei scan_error von add: suggestions [], scan_error, kein total, kein hint. Neue Tests: casefold-Sortierung, hint nennt scan, scan_error-Fall; live-add-Vorschau mit gleichem project.
+
+2026-12-11 12:25 Review-Runde 1, worker: tools.py _suggestions sortiert nach (path.casefold(), path); hint nennt 'mit claude_hosts scan und project ... eingrenzen' vor accept_entries. README unverändert (sagt nur 'alphabetically'). test_tools.py: 413 passed; make test: 1667 passed; make doctor OK. Hermes-Pin a6d60eda; nicht unter Windows ausgeführt.
+
+2026-12-11 12:29 Committed as ecc35d8. Live-Abnahme (tests/live) nicht gefahren; nicht unter Windows ausgeführt.
