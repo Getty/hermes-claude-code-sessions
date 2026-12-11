@@ -1,0 +1,18 @@
+---
+class: standard
+created: 2026-12-08T05:56:24Z
+id: 17
+priority: medium
+status: backlog
+tags:
+- design
+- providers
+title: 'Same provider as Hermes: propose claude_with_<provider> for Claude Code sessions'
+updated: 2026-12-11T04:48:02Z
+---
+
+Maintainer, 2026-12-08: if Hermes itself runs on a provider (e.g. MiniMax), the plugin should offer to run Claude Code sessions through the same provider (claude_with_minimax) instead of the Claude subscription, when the user agrees.
+Stage 1 (no secrets): read which provider Hermes uses; when a host's command allowlist has a matching claude_with_<provider>, propose it as default_command when adding the host or starting. Ask, never switch silently.
+Stage 2 (needs a design decision): host lacks the starter -> setting it up means bringing the provider key to the host, which the design forbids today ('never reads, shows or transfers a key'). Belongs to host setup (architecture §8, own card) via /agent-machine on the host; the plugin only proposes and starts it with explicit consent. Hub: agent-developer k32.
+
+2026-12-11 04:48 Getty 2026-12-11: Nichts vorschlagen, wenn auf dem Zielrechner schon ein Claude-Code-Login existiert (Subscription oder anderer Zugang). Nur wenn dort gar kein Claude-Zugang ist und der Nutzer nie eine Claude-Subscription nutzen wollte, schlägt das Plugin claude_with_<provider> vor (Provider wie Hermes). Den Key kopiert das Plugin nie selbst; liegt der Starter samt Key nicht bereit, sagt es, was der Nutzer dort einrichten muss.
