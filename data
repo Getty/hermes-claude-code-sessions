@@ -1,0 +1,32 @@
+---
+class: standard
+completed: 2026-12-11T07:30:45Z
+created: 2026-12-08T11:04:21Z
+id: 29
+priority: low
+started: 2026-12-11T07:10:13Z
+status: done
+tags:
+- config
+- drift
+title: poll_s and sessions_s are read but not declared in config_schema
+updated: 2026-12-11T07:30:55Z
+---
+
+From the k25 review. hermes_host.py config() reads poll_s and sessions_s via ctx.get_config, but plugin.yaml config_schema does not declare them: Hermes' settings page and 'hermes plugins config' refuse them (hermes_cli/plugins_settings/fields.py at a6d60eda2aa6); only a hand edit of config.yaml sets them. Decide: declare them (type, default, description, with a test like test_every_schema_key_is_read_by_the_code in the other direction) or drop them as settings. Done: what Hermes shows equals what the code reads, both ways; make test green.
+
+2026-12-11 04:57 Entscheidung (Hub, 2026-12-11, Getty kann widersprechen): poll_s und sessions_s als Einstellungen streichen; feste Modul-Konstanten (5 s / 60 s), kein get_config dafür. Tests, die sie heute über Einstellungen setzen (Live-Abnahme, Contract-Test hermes_host), patchen die Konstanten; docs/acceptance.md zieht mit. Neuer Test: jede gelesene Einstellung steht im config_schema. Grund: so wenig Konfiguration wie möglich; die Takte sind Innereien; eine nur von Hand setzbare Einstellung ist ein versteckter Schalter.
+
+2026-12-11 07:10 Umsetzung begonnen (Auftrag 2026-12-11): Schritt 1 Test (hccs-test-writer).
+
+2026-12-11 07:15 Test step done (hccs-test-writer), uncommitted: new guards in tests/unit/test_ssh_command.py (every get_config key declared in config_schema, dynamic + AST), tests/unit/test_watcher.py (POLL_S/SESSIONS_S constants handed to Watcher by ensure), contract probe 'intervals', unit host test; tests moved to patched constants. Red until the worker lands POLL_S/SESSIONS_S and drops HermesHost.config(). Card stays in-progress.
+
+2026-12-11 07:15 Worker step started (hccs-worker): POLL_S/SESSIONS_S constants in watcher.py, drop HermesHost.config()/CONFIG_DEFAULTS.
+
+2026-12-11 07:19 Worker step done (hccs-worker), uncommitted: watcher.POLL_S=5/SESSIONS_S=60 read in ensure; HermesHost.config() and CONFIG_DEFAULTS removed; watcher docstring and docs/hermes-interfaces.md 8b updated; README and shipped skill already named only ssh_command. make test at a6d60eda2aa6: 1398 passed, 1 failed: tests/unit/test_hermes_host_unit.py::test_poll_and_sessions_intervals_are_not_settings fails with AttributeError 'FakeCtx' object has no attribute 'read'. That is a defect in the test's fake (FakeCtx in that file records no get_config keys), not in the plugin; fix belongs to hccs-test-writer (add self.read=[] and append in get_config).
+
+2026-12-11 07:23 Test fix: FakeCtx in tests/unit/test_hermes_host_unit.py records get_config keys (read); make test: 1399 passed. Unblocked.
+
+2026-12-11 07:30 Review hccs-reviewer: ready, make test 1399 passed. Nebenbefund (nicht blockierend, angenommen): der Contract-Test prüft den Vorgabewert von get_config für einen ungesetzten Schlüssel am Pin nicht mehr. Nächster Schritt: Commit (hccs-release-manager).
+
+2026-12-11 07:30 Committed cd7b270 (hccs-release-manager): local only, not pushed.
