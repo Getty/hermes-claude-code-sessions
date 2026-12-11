@@ -1,0 +1,29 @@
+---
+class: standard
+completed: 2026-12-11T13:33:02Z
+created: 2026-12-08T23:20:58Z
+id: 80
+priority: medium
+started: 2026-12-11T13:02:08Z
+status: done
+tags:
+- windows
+- hosts
+title: 'Windows detection edge cases: uname Windows_NT, missing bash.exe, Git without
+  a GitForWindows key'
+updated: 2026-12-11T13:33:02Z
+---
+
+Follow-ups from the k76 review round 2 (none blocked k76). (1) busybox-w32/uutils print "Windows_NT" for uname -s; such a host is taken as posix and add fails later with a confusing error: count Windows_NT as Windows. (2) the found bash path is never checked to exist; a bad InstallPath gives "claude not found" instead of naming the bash path. (3) 32-bit Git (WOW6432Node), scoop or portable Git write no GitForWindows key: add refuses the host; decide whether to look further or name it in the error. (4) DefaultShell PowerShell/pwsh never run live. Check: make test, live on the Windows test VM for (4).
+
+2026-12-11 04:58 Entscheidung (Hub, 2026-12-11, Getty kann widersprechen): (1) Windows_NT zählt als Windows. (2) Der gefundene Bash-Pfad wird vor der Übernahme geprüft; Fehler nennt den Pfad. (3) Zusätzlich HKLM\SOFTWARE\WOW6432Node\GitForWindows lesen (offizieller Installer, gleiche Form); scoop/portable nicht suchen, die Fehlermeldung nennt sie und den Weg (Git for Windows per Installer); keine Einstellung für einen Bash-Pfad. (4) DefaultShell PowerShell 5.1 live auf der Windows-Test-VM, bevor sie als getragen gilt; pwsh 7 bleibt "nicht vorgesehen" (§7.2). Grund: klare Meldung statt verwirrender Folgefehler; nicht raten, wo kein Registry-Anker ist; keine Konfiguration.
+
+2026-12-11 13:02 Schritt 1: Architektur §7.2 Punkt 1 (Randfälle) geschrieben. Wahl des Hauptagenten: Schlüssel in der Reihenfolge HKLM, HKLM\WOW6432Node, HKCU; der erste Pfad, dessen bash.exe es gibt, gilt; gibt es Schlüssel, aber keine Datei, nennt der Fehler die Pfade. Schritt 2: rote Tests.
+
+2026-12-11 13:07 Schritt 2 (Tests): rote Tests in tests/unit/test_detect_os.py und tests/unit/test_bash_exists.py, Fake tests/fake_ssh_windows um WOW6432Node (FAKE_GIT_WOW) und Shell busybox (Windows_NT) erweitert, k80-Zeile in docs/acceptance.md (PowerShell 5.1 live: nicht gefahren). Naht: discovery.bash_exists(windows, path) -> bool, ueber run_native, rc 0 = vorhanden. Naechster Schritt: Worker.
+
+2026-12-11 13:18 Schritt 3 (Worker): rote Tests grün. discovery.py: _WINDOWS_UNAME nimmt Windows_NT; _GIT_KEYS HKLM, HKLM\SOFTWARE\WOW6432Node\GitForWindows, HKCU; neu bash_exists(windows, path) über run_native: powershell -NoProfile -NonInteractive -Command "if([IO.File]::Exists('<pfad>')){exit 0};exit 1", Pfad in '...' mit verdoppelten Anführungszeichen (' und die typografischen U+2018-U+201B), keine " auf der Befehlszeile; cmd 'if exist' verworfen, weil es % im Pfad expandiert. detect_os prüft je gefundenen Pfad in Schlüsselreihenfolge, erster vorhandener gewinnt; Schlüssel ohne Datei: Fehler nennt die Pfade; kein Schlüssel: Fehler nennt die drei Schlüssel, scoop/portables Git nicht gesucht, Ausweg Installer. Guide references/windows-host.md: zwei Fehlerzeilen. Check: targeted 38 passed; make test 1723 passed (exit 0); make doctor OK. Hermes-Pin a6d60eda. Not exercised on Windows; PowerShell-5.1-Live-Lauf (Punkt 4) und bash_exists live nicht gefahren.
+
+2026-12-11 13:32 Committed as 417a5b3. Offene Live-Prüfungen auf der Windows-Test-Maschine: Windows PowerShell 5.1 als DefaultShell (Entscheidung Punkt 4); bash_exists/[IO.File]::Exists, WOW6432Node-Schlüssel und Windows_NT (busybox-w32) real. Nicht unter Windows ausgeführt.
+
+Committed as 417a5b3
