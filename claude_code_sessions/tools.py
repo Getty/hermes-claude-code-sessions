@@ -701,8 +701,24 @@ def _inbox_answer(args: dict, deps: Deps) -> dict:
                         "Eingang entfernt: hier kann er nie beantwortet werden."
                         % (doubt["request_id"], session or "?", doubt["host"], session or "<Kennung>",
                            doubt["host"]))
+    tool_name = doubt.get("tool_name", "")
+    if decision == "allow" and tool_name == "AskUserQuestion":
+        # k55: Claude Code ignores a hook's allow on AskUserQuestion; the session would block.
+        raise _rejected("allow auf AskUserQuestion (Abfrage %s) beantwortet die Frage nicht: Claude Code "
+                        "übergeht es, und die Sitzung bliebe blockiert. Die Antwort des Nutzers geht als deny "
+                        "mit der Antwort als message. Nichts beantwortet, der Zweifel bleibt offen."
+                        % doubt["request_id"])
+    remote = deps.remote(doubt["host"])
     try:
-        permissions.answer(deps.remote(doubt["host"]), doubt["request_id"], decision, framed)
+        updated_input = None
+        if decision == "allow" and tool_name == "ExitPlanMode":
+            # k55: Claude Code ignores this allow without the whole tool input as updatedInput. It is
+            # read from the spool, which holds exactly what the hook waits on, not from the event.
+            waiting = next((r for r in permissions.pending(remote) if r.id == doubt["request_id"]), None)
+            if waiting is None:
+                raise NotPending(doubt["host"], doubt["request_id"])
+            updated_input = waiting.tool_input
+        permissions.answer(remote, doubt["request_id"], decision, framed, updated_input=updated_input)
     except NotPending:
         watcher.discard(state, [doubt["id"]])
         attach = "claude attach %s auf %s" % (session, doubt["host"]) if session else \

@@ -473,6 +473,48 @@ def test_answer_allow_ignores_the_message(home):
     assert decision(read_ans(home, "req-4")) == {"behavior": "allow"}
 
 
+# k55: ExitPlanMode's allow needs `updatedInput` (the whole tool input) or Claude Code ignores it.
+PLAN_INPUT = {"plan": "# Plan\n- schritt \"eins\" `x` $(y)\n- ä ✓", "planFilePath": "/home/someone/.claude/plans/p.md"}
+
+
+def test_answer_allow_with_updated_input_writes_it_into_the_decision(home):
+    put_req(home, "req-u1", "2026-12-08T10:00:01Z")
+
+    permissions_mod().answer(make_remote(), "req-u1", "allow", updated_input=PLAN_INPUT)
+
+    assert decision(read_ans(home, "req-u1")) == {"behavior": "allow", "updatedInput": PLAN_INPUT}
+
+
+def test_answer_deny_ignores_updated_input(home):
+    put_req(home, "req-u2", "2026-12-08T10:00:01Z")
+
+    permissions_mod().answer(make_remote(), "req-u2", "deny", "nein", updated_input=PLAN_INPUT)
+
+    assert decision(read_ans(home, "req-u2")) == {"behavior": "deny", "message": "nein"}
+
+
+def test_answer_allow_without_updated_input_is_unchanged(home):
+    put_req(home, "req-u3", "2026-12-08T10:00:01Z")
+
+    permissions_mod().answer(make_remote(), "req-u3", "allow", updated_input=None)
+
+    assert read_ans(home, "req-u3") == ALLOW
+
+
+def test_answer_updated_input_roundtrip_with_the_hook_passes_it_unchanged(home):
+    payload = dict(HOOK_INPUT, tool_name="ExitPlanMode", tool_input=PLAN_INPUT)
+    proc = start_hook(home, payload, timeout="30")
+    wait_for_reqs(home)
+    [pending] = permissions_mod().pending(make_remote())
+    assert pending.tool_input == PLAN_INPUT
+
+    permissions_mod().answer(make_remote(), pending.id, "allow", updated_input=pending.tool_input)
+    rc, out, _err = finish(proc)
+
+    assert rc == 0
+    assert decision(json.loads(out)) == {"behavior": "allow", "updatedInput": PLAN_INPUT}
+
+
 def test_answer_sends_message_over_stdin_not_the_command_line(home, tmp_path):
     put_req(home, "req-5", "2026-12-08T10:00:01Z")
 

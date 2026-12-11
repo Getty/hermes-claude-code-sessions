@@ -218,6 +218,7 @@ class Env:
         self.delivery = None     # what the messenger handle's wait() returns
         self.handles = []
         self.events = []         # the open events behind the faked watcher.inbox
+        self.spool = []          # k55: the PermissionRequests the faked permissions.pending lists
         # k68: what the host says before a start. Reads are kept in `reads` (name, host, path, len(log)
         # at that moment), not in `log`: asking is harmless, so `log == []` still means "nothing was
         # started, nothing written".
@@ -342,8 +343,12 @@ def env(tmp_path, monkeypatch):
         e.record("permissions.install", (remote,), {})
         return HOOK_SETTINGS
 
-    def answer(remote, id, behavior, message=""):
-        e.record("permissions.answer", (remote, id, behavior, message), {})
+    def answer(remote, id, behavior, message="", updated_input=None):
+        e.record("permissions.answer", (remote, id, behavior, message), dict(updated_input=updated_input))
+
+    def pending(remote):  # k55: read at answer time; a read, so it stays out of `log`
+        e.reads.append(("pending", remote.host, None, len(e.log)))
+        return list(e.spool)
 
     def read_result(remote, session, n=3):
         e.record("transcript.read_result", (remote, session), {})
@@ -385,6 +390,7 @@ def env(tmp_path, monkeypatch):
         (sessions, "remove", remove), (discovery, "discover_commands", discover_commands),
         (discovery, "scan_projects", scan_projects), (discovery, "probe_messenger", probe_messenger),
         (permissions, "install", install), (permissions, "answer", answer),
+        (permissions, "pending", pending),
         (transcript, "read_result", read_result), (messenger, "start_delivery", start_delivery),
         (watcher, "track", track), (watcher, "ensure", ensure), (watcher, "adopt", adopt),
         (watcher, "inbox", inbox), (watcher, "drain", drain),
@@ -1459,6 +1465,98 @@ def test_inbox_answer_unknown_id_or_bad_decision_answers_nothing(env):
     assert env.call("claude_inbox", action="answer", id="ev-1", decision="vielleicht", **ASKED)["status"] == "rejected"
     assert env.calls("permissions.answer") == []
     assert [ev["id"] for ev in env.events] == ["ev-1", "ev-2"]
+
+
+# --- k55: ExitPlanMode and AskUserQuestion doubts --------------------------------------------
+# Decision of the main agent (card k55, not the maintainer's): allow on an ExitPlanMode doubt goes
+# out with `updatedInput` = the whole tool input, re-read from the spool at answer time (the event
+# carries a bounded copy); without it Claude Code ignores the allow. allow on an AskUserQuestion
+# doubt would block the session and is rejected; deny with the answer as message goes through.
+
+PLAN_FULL = {"plan": "# Plan\n" + "- step with detail\n" * 600,
+             "planFilePath": "/home/someone/.claude/plans/plan-1.md"}
+PLAN_EVENT_COPY = {"truncated": '{"plan": "# Plan\\n- step with detail'}  # what judge._bounded_input leaves
+PLAN_DOUBT = dict(DOUBT, id="ev-5", request_id="req-9", tool_name="ExitPlanMode", tool_input=PLAN_EVENT_COPY)
+ASK_DOUBT = dict(DOUBT, id="ev-6", request_id="req-10", tool_name="AskUserQuestion",
+                 tool_input={"questions": [{"question": "Which flavour?"}]})
+
+
+def spool_request(id, tool_name, tool_input):
+    return PermissionRequest(id=id, session_id=UUID_A, cwd="/srv/dev/alpha", tool_name=tool_name,
+                             tool_input=tool_input, suggestions=[])
+
+
+def answer_plan(env, decision, **extra):
+    track_record(env, "box1", S_A.id)
+    env.events[:] = [dict(PLAN_DOUBT)]
+    env.spool[:] = [spool_request("req-8", "Bash", {"command": "ls"}),
+                    spool_request("req-9", "ExitPlanMode", PLAN_FULL)]
+    return env.call("claude_inbox", action="answer", id="ev-5", decision=decision, **ASKED, **extra)
+
+
+def test_exit_plan_mode_allow_sends_the_full_input_from_the_spool_as_updated_input(env):
+    assert PLAN_EVENT_COPY != PLAN_FULL
+    out = answer_plan(env, "allow")
+    assert out["status"] == "ok", out
+    [(args, kw)] = env.calls("permissions.answer")
+    assert (args[0].host, args[1], args[2]) == ("box1", "req-9", "allow")
+    assert kw.get("updated_input") == PLAN_FULL, "allow went out without the spool's full tool input"
+    assert [ev["id"] for ev in env.events] == [], "the answered doubt must leave"
+    [logged] = judge.decisions(env.hermes.state)
+    assert (logged["by"], logged["decision"], logged["tool_name"]) == ("maintainer", "allow", "ExitPlanMode")
+
+
+def test_exit_plan_mode_deny_carries_the_message_and_no_updated_input(env):
+    out = answer_plan(env, "deny", message="Plan zu gross, bitte kleiner schneiden")
+    assert out["status"] == "ok", out
+    [(args, kw)] = env.calls("permissions.answer")
+    assert (args[1], args[2]) == ("req-9", "deny")
+    assert "Plan zu gross, bitte kleiner schneiden" in args[3]
+    assert kw.get("updated_input") is None
+
+
+def test_exit_plan_mode_allow_for_a_request_gone_from_the_spool_is_not_pending(env):
+    track_record(env, "box1", S_A.id)
+    env.events[:] = [dict(PLAN_DOUBT)]
+    env.spool[:] = [spool_request("req-8", "Bash", {"command": "ls"})]  # req-9 timed out meanwhile
+    out = env.call("claude_inbox", action="answer", id="ev-5", decision="allow", **ASKED)
+    assert out["status"] == "not_pending", out
+    assert env.calls("permissions.answer") == [], "an allow went out without the full input to send"
+    assert env.events == [], "the doubt must leave, as with every not_pending"
+
+
+def test_other_tools_allow_does_not_read_the_spool_or_send_updated_input(env):
+    track_record(env, "box1", S_A.id)
+    env.events[:] = [dict(DOUBT)]
+    out = env.call("claude_inbox", action="answer", id="ev-1", decision="allow", **ASKED)
+    assert out["status"] == "ok", out
+    [(_args, kw)] = env.calls("permissions.answer")
+    assert kw.get("updated_input") is None
+    assert [r for r in env.reads if r[0] == "pending"] == []
+
+
+@pytest.mark.parametrize("id", ["ev-6", "req-10"])
+def test_ask_user_question_allow_is_rejected_and_answers_nothing(env, id):
+    track_record(env, "box1", S_A.id)
+    env.events[:] = [dict(ASK_DOUBT)]
+    out = env.call("claude_inbox", action="answer", id=id, decision="allow", **ASKED)
+    assert out["status"] == "rejected", out
+    assert "deny" in out["error"], "the text must say to answer with deny and the answer as message: %r" % out
+    assert env.calls("permissions.answer") == [], "an allow on AskUserQuestion would block the session"
+    assert judge.decisions(env.hermes.state) == []
+    assert [ev["id"] for ev in env.events] == ["ev-6"], "a rejected answer leaves the doubt open"
+
+
+def test_ask_user_question_deny_with_the_answer_goes_through(env):
+    track_record(env, "box1", S_A.id)
+    env.events[:] = [dict(ASK_DOUBT)]
+    out = env.call("claude_inbox", action="answer", id="ev-6", decision="deny", message="Vanille", **ASKED)
+    assert out["status"] == "ok", out
+    [(args, kw)] = env.calls("permissions.answer")
+    assert (args[1], args[2]) == ("req-10", "deny")
+    assert "Vanille" in args[3]
+    assert kw.get("updated_input") is None
+    assert env.events == []
 
 
 def test_inbox_permissions_returns_protocol(env):

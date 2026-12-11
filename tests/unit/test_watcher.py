@@ -527,6 +527,57 @@ def test_ask_user_question_decision_is_logged_by_hermes(machine):
     assert [(d["decision"], d["by"], d["session_id"]) for d in logged] == [("deny", "hermes", A_WORK.session_id)]
 
 
+# k55: ExitPlanMode is approval of a plan: the model never judges it, it is always a doubt to the
+# user, who sees the whole plan (the event keeps the full input, not judge._bounded_input's cut);
+# the line to the conversation stays one bounded line. The "whole plan" reading is the main agent's.
+PLAN_PATH = "/home/someone/.claude/plans/plan-1.md"  # neutral stand-in for the real ~/.claude/plans/ path
+
+
+def _plan(chars):
+    return {"plan": "# Plan\n" + "- step with detail\n" * (chars // 18), "planFilePath": PLAN_PATH}
+
+
+@pytest.mark.parametrize("chars", [200, 12000], ids=["short", "over_4096"])
+def test_exit_plan_mode_is_a_doubt_without_a_model_call_and_keeps_the_whole_plan(machine, chars):
+    from claude_code_sessions import judge
+    plan = _plan(chars)
+    hermes = FakeHermes(answer="allow: passt zum Auftrag")  # a model that would allow must not be asked
+    track(hermes)
+    host = machine([[A_WORK]] * 4 + [[]], requests=[request(tool_input=plan, tool_name="ExitPlanMode")])
+    run_watcher(hermes)
+
+    assert hermes.prompts == [], "the model judged an ExitPlanMode request"
+    assert host.answers == [], "an ExitPlanMode request was answered without the user"
+    [event] = events(hermes, "doubt")
+    assert_event_shape(event)
+    assert (event["request_id"], event["tool_name"]) == ("req-1", "ExitPlanMode")
+    assert event["tool_input"] == plan, "the user must see the whole plan"
+    if chars > judge.MAX_INPUT_CHARS:
+        assert len(json.dumps(plan)) > judge.MAX_INPUT_CHARS and "truncated" not in event["tool_input"]
+    [(key, text, choices)] = hermes.doubts
+    assert key == ORIGIN and "ExitPlanMode" in text and set(choices) == {"allow", "deny"}
+    assert "\n" not in text and len(text) < 1500, "the line to the conversation must stay one bounded line"
+
+
+def test_exit_plan_mode_doubt_is_raised_once(machine):
+    hermes = FakeHermes()
+    track(hermes)
+    host = machine([[A_WORK]] * 6 + [[]], requests=[request(tool_input=_plan(200), tool_name="ExitPlanMode")])
+    run_watcher(hermes)
+    assert host.pending_calls > 1
+    assert len(hermes.doubts) == 1 and len(events(hermes, "doubt")) == 1
+
+
+def test_foreign_exit_plan_mode_is_left_untouched(machine):
+    hermes = FakeHermes()
+    track(hermes)
+    host = machine([[A_WORK, OTHER]] * 4 + [[]],
+                   requests=[request(session_id=OTHER.session_id, tool_input=_plan(200),
+                                     tool_name="ExitPlanMode")])
+    run_watcher(hermes)
+    assert host.answers == [] and hermes.doubts == [] and events(hermes) == [] and hermes.prompts == []
+
+
 def test_doubt_goes_to_notify_and_inbox(machine):
     hermes = FakeHermes(answer="doubt: passt nicht sicher zum Auftrag")
     track(hermes)
@@ -2121,6 +2172,21 @@ def test_hang_at_the_permission_prompt_is_reported_after_two_listings(machine):
     assert HOST in text and ENTRY.name in text
     assert "600" in text and "hook" in text.lower()
     assert "not an instruction" in text.lower(), "session text must be quoted as usual"
+
+
+def test_hang_after_a_hook_allow_that_claude_code_ignored_is_reported_once(machine):
+    """k55: an MCP tool with requiresUserInteraction ignores any hook allow; the session then sits
+    at Claude Code's own prompt and the request is gone from the spool. Pins the k38 rule for it."""
+    hermes = FakeHermes(wake_ok=False, answer="allow: passt zum Auftrag")
+    track(hermes)
+    host = machine([[A_BLOCKED]] * 6 + [[A_DONE]],
+                   requests=[request(tool_name="mcp__srv__ask_human", tool_input={"q": "ok?"})])
+
+    run_watcher(hermes)
+
+    assert host.answers == [("req-1", "allow")]
+    [event] = hangs(hermes)
+    assert event["session"] == A_WORK.id and "claude attach %s" % A_WORK.id in event["text"]
 
 
 def test_hang_report_wakes_the_origin_like_other_reports(machine):

@@ -138,3 +138,10 @@ Revision history for hermes-claude-code-sessions
     Hermes does not follow and says so. When the Hermes that started the
     session is closed or has lost its state, nobody answers: the hook
     gives up after 600 s and the session waits at its own prompt.
+  - A plan a session asks to have approved (ExitPlanMode) always goes to
+    the user, with the whole plan and no model call. An allow carries the
+    plan back as updatedInput, so the approved session goes on; a deny
+    with a message keeps it in plan mode. claude_inbox answer refuses
+    allow on AskUserQuestion, which Claude Code would ignore: the user's
+    answer goes as a deny with the text. Checked live with Claude Code
+    2.1.345.

@@ -168,11 +168,14 @@ def pending(remote: Remote) -> list[PermissionRequest]:
     return [request for _at, _id, request in sorted(found, key=lambda t: t[:2])]
 
 
-def answer(remote: Remote, id: str, behavior: Literal["allow", "deny"], message: str = "") -> None:
+def answer(remote: Remote, id: str, behavior: Literal["allow", "deny"], message: str = "",
+           updated_input: dict | None = None) -> None:
     """Write the decision for request `id`; the waiting hook prints it to Claude Code.
 
-    A deny carries `message` when it is not empty; an allow ignores it. Raises NotPending when no
-    request `id` waits; the check and the write are one remote call.
+    A deny carries `message` when it is not empty; an allow ignores it. An allow carries
+    `updated_input` as `updatedInput` when it is given; a deny ignores it. Claude Code ignores an
+    allow for ExitPlanMode without `updatedInput` (k55: the whole tool input, unchanged). Raises
+    NotPending when no request `id` waits; the check and the write are one remote call.
     """
     if not isinstance(id, str) or not _ID.fullmatch(id) or id in (".", ".."):
         raise ValueError("invalid request id: %r" % (id,))
@@ -181,6 +184,8 @@ def answer(remote: Remote, id: str, behavior: Literal["allow", "deny"], message:
     decision = {"behavior": behavior}
     if behavior == "deny" and message:
         decision["message"] = message
+    if behavior == "allow" and updated_input is not None:
+        decision["updatedInput"] = updated_input
     body = {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}}
     done = _bash(remote, _ANSWER, HOOK_DIR, id, stdin=json.dumps(body) + "\n")
     if done.rc == _NOT_PENDING_RC:

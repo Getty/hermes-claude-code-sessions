@@ -331,6 +331,19 @@ verloren, sein Watcher beendet oder sein Prozess zu, antwortet niemand; der Hook
 600 s auf, und die Sitzung wartet an ihrer eigenen Abfrage (Stufe 3). Zwei Prozesse auf **einem**
 Hermes-Home (Gateway und CLI) trennt das nicht (k92).
 
+Werkzeuge, bei denen ein `allow` des Hooks nicht reicht **[Entscheidung, k55]**: Claude Code
+übergeht ein `allow` ohne `updatedInput` für `ExitPlanMode` und `AskUserQuestion`; die Sitzung
+bleibt dann an ihrer eigenen Abfrage stehen. `ExitPlanMode` beurteilt nie das Modell: einen Plan
+freizugeben ist Zustimmung, die Abfrage geht immer als Zweifel an den Nutzer, mit dem ganzen Plan.
+`allow` geht mit `updatedInput` gleich der vollständigen Eingabe, beim Antworten neu aus dem Spool
+gelesen; `deny` mit Nachricht lässt die Sitzung im Planmodus, sie legt den Plan als Text vor und
+beendet den Zug. Live geprüft mit Claude Code 2.1.345 (die Freigabe trägt, ein `allow` ohne
+`updatedInput` blockiert). `AskUserQuestion` eigener Sitzungen wird wie bisher ohne Modell mit
+Nachricht abgelehnt (k48); `claude_inbox answer` lehnt `allow` darauf ab, die Antwort geht als
+`deny` mit Text. MCP-Werkzeuge mit `requiresUserInteraction` übergehen ebenfalls jedes `allow`; die
+Sitzung bleibt an Claude Codes eigener Abfrage stehen, und Hermes meldet das als Hänger (§6.4
+Stufe 3).
+
 ### 6.5 Rückmeldungen an den Maintainer
 
 Antworten, die nachkommen, Fertig-Meldungen und Freigabe-Zweifel wecken Hermes, statt auf
