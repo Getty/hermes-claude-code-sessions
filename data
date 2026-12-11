@@ -1,0 +1,15 @@
+---
+class: standard
+created: 2026-12-11T13:39:19Z
+id: 98
+priority: low
+status: backlog
+tags:
+- k50
+- confirm
+title: start's confirmation dialog does not name the start command (claude_with_*
+  sends the work to another provider)
+updated: 2026-12-11T13:39:19Z
+---
+
+From the k50 review round 2 (nit 3, pre-existing before k50). When start needs a yes (bypassPermissions, untrusted folder, new MCP servers), the dialog names host, folder, mode, trust and servers, but not the command. A claude_with_* starter sends the task to another provider. The command must be on the host allow list and changing an entry command shows in the accept_entries dialog, so this is transparency, not a bypass. Decide whether the dialog names the command (and, since k72, the model); test; make test green.
