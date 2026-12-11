@@ -1,0 +1,35 @@
+---
+claimed_at: 2026-12-11T07:55:41Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-11T07:55:46Z
+created: 2026-12-08T11:04:26Z
+id: 30
+priority: low
+started: 2026-12-11T07:31:16Z
+status: done
+tags:
+- sessions
+- watcher
+title: 'MCP dialog detection: only Claude Code 2.1.339 recorded, stuck mark never
+  cleared'
+updated: 2026-12-11T07:55:46Z
+---
+
+Non-blocking notes from the k26 reviews. (1) The detector rests on one recording (Claude Code 2.1.339, tests/unit/fixtures/mcp-dialog-*.raw); a scrolled several-server list was not recorded; re-record when Claude Code changes the dialog. (2) watcher.py: a session marked stuck stays marked; if the user approves the servers via claude attach, its finish is not reported. (3) An answered MCP header earlier in the logs plus another dialog whose footer also ends in 'Esc to reject' would read as stuck (not observed). Done: decide each, test what is changed, make test green.
+
+2026-12-11 04:57 Entscheidung (Hub, 2026-12-11, Getty kann widersprechen): (1) Erkennung bleibt bei der einen Aufnahme; §6.1 vermerkt "aufgenommen mit 2.1.339"; neu aufnehmen, sobald ein Dialog unerkannt bleibt. (2) Eine als stuck gemeldete Sitzung hält den Watcher ihres Rechners am Leben (nur Auflisten im sessions_s-Takt, kein Spool), bis sie blocked verlässt; dann zählt sie wieder als arbeitend und ihr Ende wird gemeldet; Test. (3) Keine Änderung. Grund: eine Fertig-Meldung darf nicht still verschluckt werden (heute endet der Watcher, wenn die stuck-Sitzung die einzige ist); (3) ist nicht beobachtet, eine falsche Stuck-Meldung ist laut und wird durch (2) aufgehoben.
+
+2026-12-11 07:35 Test step: 5 failing tests added to tests/unit/test_watcher.py (k30 section, before test_working_session_whose_logs_hold_the_phrase...). All red today because the watcher ends after the stuck report (1 listing) and a stuck session's finish is never reported. make test: 5 failed, 1399 passed. Next: worker.
+
+2026-12-11 07:36 Worker step started: 5 k30 tests confirmed red (watcher ends after 1 listing). Plan: watcher.py keeps running while a stuck record is tracked (list only, no spool); _observe clears stuck when the session leaves blocked and reports a finish of a working or stuck record once.
+
+2026-12-11 07:40 Worker step done in claude_code_sessions/watcher.py (uncommitted): _end_if_idle keeps the watcher while a working or stuck record is tracked (new _watched); _requests still only for working (_active), so no spool while only stuck ones remain; _observe clears stuck and counts the session working again once it leaves blocked, and reports a finish of a working or stuck record once (stuck cleared); module and _stuck docstrings updated. README/shipped skill describe no old stuck behaviour: unchanged. Checked against Hermes a6d60eda2aa6 (v0.23.6); no Hermes interface touched. pytest -k stuck: the 5 k30 tests pass. make test: 1 failed, 1403 passed. The failure is the k26 test test_stuck_session_does_not_keep_the_watcher_running: its listing shows the session stuck forever ([[STUCK]] repeated) and it asserts the watcher ends; k30 replaces that claim (the watcher now stays until the session leaves blocked), so it times out. Also found: resume() ensures watchers only for hosts with a working record; after a Hermes restart a stuck session gets no watcher until something else starts one, so its later finish would go unreported. Not changed (no test); fix would be one condition (working or stuck) in resume.
+
+2026-12-11 07:44 Test follow-up: retired k26 test_stuck_session_does_not_keep_the_watcher_running (asserted the replaced claim; the k30 tests cover it). Added test_resume_starts_the_watcher_of_a_host_whose_only_session_is_stuck (red: resume() looks only at working). make test: 1 failed, 1403 passed.
+
+2026-12-11 07:48 Worker done (uncommitted, claude_code_sessions/watcher.py only): the watcher stays while a working or stuck record is tracked (_watched in _end_if_idle); spool only for working ones (_active); _observe clears stuck when the session leaves blocked (working again) and reports a finish of a working or stuck record once; resume() now also starts the watcher of a host with a stuck record (module + resume docstrings updated). README/shipped skill unchanged (describe no old stuck behaviour). Checked against Hermes a6d60eda2aa6 (v0.23.6); no Hermes interface touched. Red first: resume test failed (spawned == []). make test: 1404 passed in 182.31s. Not exercised on Windows; no live run.
+
+2026-12-11 07:55 Review hccs-reviewer: ready, make test 1404 passed. Nebenbefund (keine Regression) als eigene Karte angelegt. Nächster Schritt: Commit.
+
+2026-12-11 07:55 Committed locally as ca11cb7 (not pushed). Changes entry added.
