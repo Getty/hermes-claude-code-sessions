@@ -1,0 +1,14 @@
+---
+class: standard
+created: 2026-12-11T04:56:35Z
+id: 92
+priority: medium
+status: backlog
+tags:
+- permissions
+- watcher
+title: Two Hermes processes on one Hermes home both judge the same permission request
+updated: 2026-12-11T04:56:35Z
+---
+
+Found while deciding k46 (Gegenleser hccs-reviewer, 2026-12-11). k46 makes a request belong to the Hermes whose plugin state tracks its session. Two processes on ONE Hermes home (e.g. gateway daemon + CLI, Desktop + CLI) share that state (file-locked, per home), but _watchers is per process, and claude_sessions list / claude_inbox list call resume in each. So both processes treat the session as their own and both judge and answer the same request. Decide how one process holds a host (e.g. a lease in plugin state), test with two watchers on one state and one spool, make test green.
