@@ -136,6 +136,19 @@ Bibliothek `ruamel.yaml`.
    Sitzung später per `SendMessage` unter genau diesem Namen erreichbar ist.
 3. Die kurze ID aus der Ausgabe ist der Griff für `stop`, `rm`, `logs`, `attach`.
 
+Modell **[Entscheidung, k72]**: `start` nimmt ein optionales `model`, geprüft wie das Feld im
+Eintrag (dasselbe Muster, kein führendes `-`), ohne Liste. Es gilt nur für diesen Start und geht
+als `--model` an den Befehl (ein `claude_with_*`-Starter reicht es mit `"$@"` weiter; so im
+Skript gelesen, nicht gefahren); der Eintrag bleibt unverändert. Das Ergebnis nennt das Modell,
+das an den Befehl ging (aus `model` oder dem Eintrag; `null`: keins, es gilt die Vorgabe des
+Befehls). Die Skill sagt: nennt der Nutzer ein Modell, `model` mitgeben. Einen unbekannten
+Modellnamen nimmt Claude Code 2.1.345 bei `--bg` ohne Fehler an (Exit 0, „backgrounded"); nach
+etwa 20 s steht die Sitzung auf `failed`, im Transkript eine Fehlermeldung von Claude Code
+(`model_not_found`, „There's an issue with the selected model …"), ohne Rückfall auf ein anderes
+Modell. Das Plugin meldet das über das Ende der Sitzung: die Meldung „beendet (failed)" trägt die
+letzte Antwort aus dem Transkript, also diese Fehlermeldung, damit Hermes dem Nutzer den Grund
+sagen kann. Auch das Plugin fällt nie still auf die Vorgabe zurück.
+
 Erststart-Dialoge **[Entscheidung, k68]**: Claude Code 2.1.339 hält eine `--bg`-Sitzung in einem
 neuen Ordner an zwei Dialogen an, die das Plugin selbst beantwortet, nach dem Ja des Nutzers:
 

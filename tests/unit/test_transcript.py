@@ -132,6 +132,16 @@ def test_last_replies_ignores_user_text_and_other_line_types():
     assert tr().last_replies(jsonl, 3) == ["the answer"]
 
 
+def test_last_replies_picks_up_the_synthetic_model_not_found_error():
+    """k72: Claude Code 2.1.345 writes an unknown model as an assistant line (model "<synthetic>",
+    isApiErrorMessage, error model_not_found) with a text block; that text is the reply the watcher quotes
+    when the session ends `failed`. Fixture shaped like the live line."""
+    jsonl = (Path(__file__).resolve().parent / "fixtures" / "transcript-model-not-found.jsonl").read_text(
+        encoding="utf-8")
+    [reply] = tr().last_replies(jsonl, 3)
+    assert reply.startswith("There's an issue with the selected model ("), reply
+
+
 def test_last_replies_skips_lines_that_are_not_json():
     jsonl = "\n".join(["not json {", assistant(text("kept")), ""])
 

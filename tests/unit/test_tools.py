@@ -2929,3 +2929,72 @@ def test_add_whose_scan_fails_has_no_suggestions_no_total_and_no_hint(env):
     assert out["suggestions"] == [] and "scan_error" in out and "abgebrochen" in out["scan_error"], out
     assert "total" not in out and "hint" not in out, "the count is unknown when the scan did not run: %s" % out
     assert "box3" in registry.load(env.path).hosts
+
+
+# --- k72: `model` on start -------------------------------------------------------------------------
+# The choice of the test writer: the model that goes to the command is the `model` of the entry that
+# `sessions.start` receives (the handler already hands it a copy of the entry, with the folder
+# normalised); the entry in the registry file is never written.
+
+def test_schema_of_start_describes_model():
+    tools = importlib.import_module("claude_code_sessions.tools")
+    props = tools.SCHEMAS["claude_sessions"]["parameters"]["properties"]
+    assert "model" in props, "claude_sessions has no `model` argument"
+    assert props["model"]["type"] == "string"
+    assert "start" in props["model"]["description"].lower(), "the description must say it belongs to start"
+
+
+@pytest.mark.parametrize("how, passed, expected", [
+    ({"entry": "alpha"}, "haiku", "haiku"),                        # the entry has no model
+    ({"entry": "beta"}, "sonnet", "sonnet"),                       # model wins over entry.model (haiku)
+    ({"entry": "beta"}, None, "haiku"),                            # without model: the entry's, as today
+    ({"entry": "beta"}, "", "haiku"),                              # empty counts as absent
+    ({"entry": "alpha"}, None, None),                              # none at all: the command's own default
+    ({"entry": "alpha"}, "", None),
+    ({"host": "box2", "path": "/srv/dev/zeta"}, "opus", "opus"),   # a temporary entry
+], ids=["no_entry_model", "model_wins", "entry_model", "empty_with_entry_model", "none", "empty", "temporary"])
+def test_start_model_goes_to_the_command_and_into_the_result(env, how, passed, expected):
+    extra = {} if passed is None else {"model": passed}
+    out = env.call("claude_sessions", action="start", prompt="los", **how, **extra)
+    assert out["status"] == "ok", out
+    [(args, _kw)] = env.calls("sessions.start")
+    assert args[1].model == expected
+    assert "model" in out and out["model"] == expected, out
+
+
+def test_start_with_model_leaves_the_registry_entry_alone(env):
+    before = env.path.read_text(encoding="utf-8")
+    out = env.call("claude_sessions", action="start", entry="beta", prompt="los", model="sonnet")
+    assert out["status"] == "ok", out
+    [(args, _kw)] = env.calls("sessions.start")
+    assert args[1].model == "sonnet", "the start did not take the model it was given"
+    assert env.path.read_text(encoding="utf-8") == before
+    assert registry.load(env.path).entries["beta"].model == "haiku"
+
+
+@pytest.mark.parametrize("bad", ["-x", "--model", "--dangerously-skip-permissions", "a b", "a;b", "x$(y)", "a`b`",
+                                 "opus\nsonnet", "mod\u00e9l", "a'b"])
+def test_start_rejects_a_bad_model_before_any_call(env, bad):
+    before = env.path.read_text(encoding="utf-8")
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="los", model=bad)
+    assert out["status"] == "rejected" and out["error"], out
+    assert env.log == [], "a bad model did something: %s" % env.names()
+    assert env.reads == [] and env.ssh == [], "a bad model reached the host: %s %s" % (env.reads, env.ssh)
+    assert env.path.read_text(encoding="utf-8") == before
+
+
+@pytest.mark.parametrize("model", ["haiku", "claude-sonnet-4-5", "opus[1m]", "anthropic/claude.v2:beta"])
+def test_start_accepts_what_the_entry_field_accepts(env, model):
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="los", model=model)
+    assert out["status"] == "ok" and out["model"] == model, out
+
+
+def test_start_that_needs_a_yes_works_with_model_in_preview_and_confirm(env):
+    """k50: preview and confirm carry the same args; `model` is one of them."""
+    first = env.call_ungated("claude_sessions", action="start", entry="gamma", prompt="Raeum auf", model="haiku")
+    assert first["status"] == "confirm_needed", first
+    assert env.log == [], "start in bypassPermissions without confirm did: %s" % env.names()
+    out = env.call("claude_sessions", action="start", entry="gamma", prompt="Raeum auf", model="haiku", confirm=True)
+    assert out["status"] == "ok" and out["model"] == "haiku", out
+    [(args, kw)] = env.calls("sessions.start")
+    assert args[1].model == "haiku" and kw["permission_mode"] == "bypassPermissions"

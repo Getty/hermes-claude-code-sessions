@@ -9,10 +9,10 @@ It adds three tools and a skill that tells Hermes how to use them:
 - `claude_hosts`: the machines and the project folders on them ("entries"), found by a scan
   for folders with a `CLAUDE.md` and kept in `<HERMES_HOME>/claude-code-sessions.yaml`. A scan
   suggests at most 25 folders, alphabetically; `project` (part of a folder name) narrows them.
-- `claude_sessions`: list, start (`claude --bg`), send a message to, read the result of, stop
-  and remove sessions.
-- `claude_inbox`: what came back while nobody asked: late replies, finished or stuck sessions,
-  and permission requests.
+- `claude_sessions`: list, start (`claude --bg`; a `model` you name applies to that start only),
+  send a message to, read the result of, stop and remove sessions.
+- `claude_inbox`: what came back while nobody asked: late replies, finished sessions (a failed
+  one with its last reply, say an unknown model), stuck sessions and permission requests.
 
 A background watcher follows the sessions Hermes started. A small hook on each host passes
 their permission requests to Hermes, which allows or denies them against the session's task;

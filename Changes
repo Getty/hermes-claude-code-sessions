@@ -169,3 +169,10 @@ Revision history for hermes-claude-code-sessions
     project (part of a folder name, any case) narrows them before the cap;
     when the list is cut, hint says to narrow with scan and project, or to
     name a folder deeper than the scan with host and path or accept_entries.
+  - claude_sessions start takes an optional model (haiku, sonnet, opus or
+    a full name) for that start only; it wins over the entry's model, the
+    entry stays as it is, and the result names the model. An unknown model
+    does not fail the start: Claude Code 2.1.345 exits 0, the session
+    ends failed with model_not_found and falls back to no other model. The
+    inbox's finished event of a failed session now quotes its last reply,
+    so the reason reaches Hermes.

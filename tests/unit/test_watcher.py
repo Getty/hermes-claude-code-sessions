@@ -2407,3 +2407,107 @@ def test_the_answered_marker_is_per_session(machine, last_reply):
     run_watcher(hermes)
     assert watcher.answered(hermes.state, HOST, A_WORK.id) is False
     assert watcher.answered(hermes.state, HOST, OTHER.id) is True
+
+
+# --- k72: a session that finished `failed` quotes its last reply ---------------------------------------
+# Claude Code 2.1.345 backgrounds a session with an unknown model, and after about 20 s its state is
+# `failed`; the only trace of why is the last reply in the transcript (the synthetic API error). The
+# finished event quotes it like the asks event does; a `done` finish stays as it is.
+
+def _model_error_reply():
+    from claude_code_sessions import transcript
+    jsonl = (Path(__file__).resolve().parent / "fixtures" / "transcript-model-not-found.jsonl").read_text(
+        encoding="utf-8")
+    [reply] = transcript.last_replies(jsonl, 3)
+    return reply
+
+
+@pytest.fixture
+def failure_reply(monkeypatch):
+    """`transcript.read_result` of every session: the synthetic model error of the fixture."""
+    from claude_code_sessions import transcript
+    calls = []
+
+    def read_result(remote, session, n=3):
+        calls.append(session.id)
+        return ["Earlier.", _model_error_reply()]
+
+    monkeypatch.setattr(transcript, "read_result", read_result)
+    return calls
+
+
+def test_failed_finish_quotes_the_last_reply(machine, failure_reply):
+    hermes = FakeHermes()
+    track(hermes)
+    machine([[A_WORK], [A_FAILED], []])
+    run_watcher(hermes)
+    [text] = finished_texts(hermes)
+    quoted = assert_quoted(text, A_WORK.id)
+    assert any(line.startswith("There's an issue with the selected model (") for line in quoted), quoted
+    assert "Earlier." not in "\n".join(quoted), "only the last reply is quoted"
+    assert failure_reply == [A_WORK.id], "the transcript is read once for the one failed finish"
+
+
+def test_failed_finish_in_the_inbox_quotes_the_last_reply(machine, failure_reply):
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    machine([[A_WORK], [A_FAILED], []])
+    run_watcher(hermes)
+    [event] = events(hermes, "finished")
+    assert_event_shape(event)
+    quoted = assert_quoted(event["text"], A_WORK.id)
+    assert any(line.startswith("There's an issue with the selected model (") for line in quoted), quoted
+
+
+def test_failed_finish_with_an_unreadable_transcript_still_goes_out_without_the_quote(machine, unread_reply):
+    hermes = FakeHermes()
+    track(hermes)
+    machine([[A_WORK], [A_FAILED], []])
+    run_watcher(hermes)
+    [text] = finished_texts(hermes)
+    quoted = assert_quoted(text, A_WORK.id)
+    assert not any("issue with the selected model" in line for line in quoted), quoted
+
+
+def test_failed_finish_quotes_a_long_reply_bounded_like_the_question(machine, monkeypatch):
+    from claude_code_sessions import transcript
+    long = "x" * 5000
+    monkeypatch.setattr(transcript, "read_result", lambda remote, session, n=3: [long])
+    hermes = FakeHermes()
+    track(hermes)
+    machine([[A_WORK], [A_FAILED], []])
+    run_watcher(hermes)
+    [text] = finished_texts(hermes)
+    quoted = "\n".join(assert_quoted(text, A_WORK.id))
+    assert "x" * 100 in quoted, "a long reply is quoted, not dropped"
+    assert quoted.count("x") <= 2000, "the quote is cut at MAX_QUOTE (2000): %d characters" % quoted.count("x")
+
+
+def test_failed_finish_strips_control_characters_from_the_reply(machine, monkeypatch):
+    from claude_code_sessions import transcript
+    monkeypatch.setattr(transcript, "read_result",
+                        lambda remote, session, n=3: ["model gone\x1b[2J\x07\n" + INJECTED])
+    hermes = FakeHermes()
+    track(hermes)
+    machine([[A_WORK], [A_FAILED], []])
+    run_watcher(hermes)
+    [text] = finished_texts(hermes)
+    assert any(line.startswith(INJECTED) for line in assert_quoted(text, A_WORK.id)), text
+
+
+def test_done_finish_does_not_read_the_transcript(machine, failure_reply):
+    hermes = FakeHermes()
+    track(hermes)
+    machine([[A_WORK], [A_DONE], []])
+    run_watcher(hermes)
+    [text] = finished_texts(hermes)
+    assert failure_reply == [], "a `done` finish reads no transcript"
+    assert not any("issue with the selected model" in line for line in assert_quoted(text, A_WORK.id)), text
+
+
+@pytest.mark.parametrize("host,entry_name", NAME_SETS)
+def test_failed_finish_header_stays_within_the_cap_with_real_names(machine, failure_reply, host, entry_name):
+    hermes = named_run(machine, [[A_WORK], [A_FAILED], []], host, entry_name)
+    [text] = [t for _key, t in hermes.woken if "has finished" in t]
+    quoted = assert_quoted(text, A_WORK.id, host=shown(host))
+    assert any("issue with the selected model" in line for line in quoted), quoted

@@ -298,3 +298,9 @@ def test_a_refused_answer_is_not_sent_again_the_user_is_told_and_asked(skill):
             and re.search(r"(not|never|n't) (send|resend|repeat)[^.]{0,30}(again|it)|do not send|never resend|not resend", u, re.I)
             and re.search(r"tell the user|ask the user|tell and ask", u, re.I)]
     assert hits, "the skill must say: when a session refuses an answer, do not send it again; tell the user and ask"
+
+
+def test_skill_tells_the_model_to_pass_model_to_start_when_the_user_names_one(skill):
+    """k72: without it a wish like "mit haiku" is lost and the session runs on the default."""
+    units = _units_with(skill["body"], r"`model`", r"\bstart\b", r"\buser\b")
+    assert units, "no line of the skill says: the user names a model -> pass `model` to start"

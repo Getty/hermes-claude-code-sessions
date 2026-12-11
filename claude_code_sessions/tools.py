@@ -510,6 +510,10 @@ def _start_description(host: str, folder: str, mode: str, trust: bool, servers: 
 
 def _sessions_start(args: dict, deps: Deps, approved: str | None = None) -> dict:
     prompt = _text(args, "prompt")
+    # Only for this start, never saved (k72); the entry field's rule, checked before anything runs.
+    model = _text(args, "model", required=False)
+    if model is not None and (model.startswith("-") or not registry._MODEL.fullmatch(model)):
+        raise _rejected("model %r: nur A-Z a-z 0-9 . _ : [ ] / -, nicht mit - am Anfang" % model)
     reg = registry.load(deps.registry_path)
     host, entry = _place(args, reg)
     command = _text(args, "command", required=False) or entry.command or host.default_command
@@ -538,7 +542,7 @@ def _sessions_start(args: dict, deps: Deps, approved: str | None = None) -> dict
         raise _rejected("%s auf %s ist das Home-Verzeichnis oder ein Ordner darüber: Claude Code vertraut ihm nie "
                         "dauerhaft, dort startet keine Sitzung. Einen Projektordner im Home wählen."
                         % (folder, host.alias))
-    entry = dataclasses.replace(entry, path=folder)
+    entry = dataclasses.replace(entry, path=folder, model=model or entry.model)
     trusted = claude_config.is_trusted(remote, folder)
     pending = claude_config.pending_mcp_servers(remote, folder)
     # The yes covers what the dialog showed: the same mode, trust and waiting servers now (k50); the
@@ -588,7 +592,7 @@ def _sessions_start(args: dict, deps: Deps, approved: str | None = None) -> dict
                   origin=deps.hermes.current_session_key())
     watcher.ensure(deps.hermes, remote)
     out = {"status": "ok", "id": short_id, "name": name, "host": host.alias, "path": entry.path,
-           "command": command, "permission_mode": mode}
+           "command": command, "permission_mode": mode, "model": entry.model}
     # A dialog drawn later than this is reported by the watcher (architecture 6.1).
     try:
         logs = sessions.read_logs(remote, short_id)
@@ -940,6 +944,9 @@ SCHEMAS: dict[str, dict] = {
          "command": {"type": "string", "description": "start: starter from the host's allowed commands"},
          "permission_mode": {"type": "string", "enum": list(PERMISSION_MODES),
                              "description": "start: bypassPermissions needs confirm"},
+         "model": {"type": "string",
+                   "description": "start: the model the user named (e.g. haiku, sonnet, opus), for this start "
+                                  "only; wins over the entry's model"},
          "mcp_servers": {"type": "array", "items": {"type": "string"},
                          "description": "start with confirm: the mcp_servers of the confirm_needed the user "
                                         "said yes to, passed back unchanged"},

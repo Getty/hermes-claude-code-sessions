@@ -393,10 +393,20 @@ class Watcher:
         self._note_prompts(listing)
         for short_id, record, info in finished:
             entry = _entry(record)
-            text = _marked("Session %s on %s (entry %s) has finished (%s). Its name follows."
+            # A `failed` session's only trace of why is its last reply (an unknown model, k72).
+            replies = []
+            if info.state == "failed":
+                try:
+                    replies = await asyncio.to_thread(transcript.read_result, self.remote, info)
+                except Exception:
+                    log.warning("claude_code_sessions: reading the last reply of %s on %s failed", short_id,
+                                self.host, exc_info=True)
+            quoted = [q for q in (_quote(info.name or ""), _quote(replies[-1]) if replies else "") if q]
+            text = _marked("Session %s on %s (entry %s) has finished (%s). Its name follows%s."
                            % (short_id, _one_line(self.host), _one_line(entry.name),
-                              _one_line(info.state or info.status or "")),
-                           _quote(info.name or ""))
+                              _one_line(info.state or info.status or ""),
+                              ", then its last reply" if replies else ""),
+                           "\n".join(quoted))
             await self._deliver("finished", record.get("origin", ""), short_id, text)
         for short_id, record in await self._stuck(listing):
             # W2 header cap (600): with host and entry at MAX_NAME, 70 characters are left for the folder.

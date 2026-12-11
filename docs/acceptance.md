@@ -76,6 +76,7 @@ unbeantwortet). Fünf grüne Läufe der jetzigen Fassung sind eine Stichprobe, k
 | 2a | `claude_hosts accept_entries` ohne `confirm` | `confirm_needed` | kein Eintrag gespeichert |
 | 2b | `claude_hosts accept_entries`, `confirm: true` | `ok` | genau dieser Eintrag (Modus `manual`, Haiku) gespeichert |
 | 3 | `claude_sessions start` | `ok` | kurze id, Name `hermes-<eintrag>-<hex>`, Befehl `claude`, Modus `manual` |
+| 3b | `claude_sessions start` mit `model` (k72; nicht gefahren) | `ok`, `model` im Ergebnis | die Sitzung läuft mit diesem Modell, der Eintrag blieb unverändert; mit einem unbekannten Modell endet sie nach etwa 20 s `failed` und die Fertig-Meldung zitiert die Fehlermeldung des Transkripts (`model_not_found`) |
 | 4a | (Watcher) | — | genau eine Abfrage beurteilt, `allow`, im Protokoll `by: "hermes"`, Bash; der protokollierte Befehl erfüllt die Regel; keine Unterhaltung dazu geweckt. Beobachtet: alle grünen Läufe schickten genau `touch erlaubt.txt` |
 | 4b | (Watcher) | — | Sitzung `done`, Datei angelegt, Fertig-Meldung als Weck-Text an die Ursprungs-Unterhaltung |
 | 5 | `claude_sessions send` | `replied` | Antwort der Sitzung enthält `PONG`; der Bote ist danach geschlossen |
