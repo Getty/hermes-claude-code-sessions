@@ -2180,7 +2180,7 @@ def test_hang_after_a_hook_allow_that_claude_code_ignored_is_reported_once(machi
     hermes = FakeHermes(wake_ok=False, answer="allow: passt zum Auftrag")
     track(hermes)
     host = machine([[A_BLOCKED]] * 6 + [[A_DONE]],
-                   requests=[request(tool_name="mcp__srv__ask_human", tool_input={"q": "ok?"})])
+                   requests=[request()])  # k42: an unknown tool (mcp__...) is a doubt before the model, so the allow is for a known tool
 
     run_watcher(hermes)
 

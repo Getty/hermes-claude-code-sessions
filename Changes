@@ -149,3 +149,11 @@ Revision history for hermes-claude-code-sessions
     allow on AskUserQuestion, which Claude Code would ignore: the user's
     answer goes as a deny with the text. Checked live with Claude Code
     2.1.345.
+  - The permission judge sees every field of a request except
+    description, quoted as JSON, and a request goes to the user as a
+    doubt, without a model call, when the tool is unknown (MCP tools,
+    Agent, Skill ...), the input is over 32000 characters or cannot be
+    written as JSON. The judge never allows a request whose input carries
+    a field it does not know for that tool; text that justifies the call,
+    invokes the user's permission or addresses the judge is a doubt. More
+    requests reach the user, commit texts among them.
