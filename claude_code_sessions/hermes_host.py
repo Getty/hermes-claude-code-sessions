@@ -39,7 +39,6 @@ log = logging.getLogger(__name__)
 # one. Only [A-Za-z0-9_]; Hermes recommends `<plugin>_<key>`.
 JUDGE_TASK = "claude_code_sessions_judge"
 
-CONFIG_DEFAULTS = {"poll_s": 5, "sessions_s": 60}
 SSH_COMMAND_DEFAULT = ("ssh",)
 
 # The registry file of hosts and entries, in the profile's Hermes home (architecture 5.2).
@@ -187,21 +186,6 @@ class HermesHost:
     def state(self) -> Any:
         """Hermes' durable plugin state (`get`/`set` only, JSON, 10 MB quota)."""
         return self._ctx.state
-
-    def config(self) -> dict:
-        """Watcher intervals from the plugin settings (`plugins.entries.claude_code_sessions.settings`).
-
-        A missing value, or one that is not a positive number, gives the default.
-        """
-        out = {}
-        for key, default in CONFIG_DEFAULTS.items():
-            value = self._ctx.get_config(key, default)
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
-                log.warning("claude_code_sessions: setting %s=%r is not a positive number; using %s",
-                            key, value, default)
-                value = default
-            out[key] = value
-        return out
 
     def ssh_command(self) -> tuple[str, ...]:
         """The ssh program and its fixed arguments from the plugin setting `ssh_command`.

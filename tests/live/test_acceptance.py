@@ -5,7 +5,7 @@ handlers the way Hermes calls them: `register(ctx)` on a fake `ctx` registers th
 each call is the registered handler with Hermes' `args` dict, run inside
 `gateway.session_context.scoped_session_key(KEY)` (how the pinned Hermes binds a conversation's
 key outside a turn), returning JSON text. Behind the handlers everything is real: the HermesHost
-built by `register`, the watcher on the plugin's own loop (`poll_s` 1, `sessions_s` 2), the
+built by `register`, the watcher on the plugin's own loop (`POLL_S` 1, `SESSIONS_S` 2, patched constants), the
 registry file, the hook, the messenger, and `claude` 2.1.x on this machine.
 
 The "remote" machine is this machine through tests/fake_ssh: a throwaway `bin/` with `ssh ->
@@ -189,7 +189,7 @@ class FakeCtx:
     plugin_id = "claude_code_sessions"
 
     def __init__(self, project):
-        self.settings = {"poll_s": 1, "sessions_s": 2}
+        self.settings = {}
         self.state = Store()
         self.llm = FakeLlm(project)
         self.unload_callbacks = []
@@ -348,6 +348,10 @@ def test_acceptance_linux(monkeypatch, capsys):
         return handle
 
     monkeypatch.setattr(messenger, "start_delivery", spy_start_delivery)
+
+    from claude_code_sessions import watcher  # the intervals are constants (k29), patched for the run
+    monkeypatch.setattr(watcher, "POLL_S", 1)
+    monkeypatch.setattr(watcher, "SESSIONS_S", 2)
 
     ctx = FakeCtx(project)
     failure = None

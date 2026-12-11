@@ -2,7 +2,7 @@
 
 A subprocess runs the pinned Hermes (.dev/hermes-agent, venv .dev/venv) against a throwaway
 HERMES_HOME under .dev/test-homes/ whose config.yaml enables the package, links it into plugins/
-and sets one plugin setting (poll_s: 2). hermes_host_probe.py loads the plugin as Hermes does,
+and sets one plugin setting (ssh_command). hermes_host_probe.py loads the plugin as Hermes does,
 builds HermesHost on a real PluginContext for the loaded manifest and calls every ctx method
 HermesHost uses: get_config, state, register_auxiliary_task, llm.complete, inject_message,
 on_unload; then unloads the plugin through `PluginManager.unload`, the path Hermes takes on
@@ -55,7 +55,6 @@ plugins:
   entries:
     claude_code_sessions:
       settings:
-        poll_s: 2
         ssh_command: ["C:/Windows/System32/OpenSSH/ssh.exe", "-F", "cfg"]
 """
 
@@ -97,8 +96,9 @@ def test_registers_auxiliary_task_on_construction(probe):
     assert len(owned) == 1, f"expected one auxiliary task of the plugin, got {owned}"
 
 
-def test_config_reads_plugin_settings(probe):
-    assert value(probe, "config") == {"poll_s": 2, "sessions_s": 60}
+def test_watcher_intervals_are_fixed_constants_not_settings(probe):
+    """k29: poll_s and sessions_s are no plugin settings; the host offers no config()."""
+    assert value(probe, "intervals") == {"poll_s": 5, "sessions_s": 60, "host_config": False}
 
 
 def test_ssh_command_reads_plugin_settings(probe):

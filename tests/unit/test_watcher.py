@@ -26,7 +26,7 @@ Decisions of the test writer (not of the maintainer); the worker takes these nam
 - `Watcher(hermes, remote, *, poll_s, sessions_s)` with `async run()`; run returns when no tracked
   session of `remote.host` is left and no adopted messenger of that host is open.
 - `ensure(hermes, remote) -> concurrent.futures.Future`: starts `Watcher(...).run()` through
-  `hermes.spawn` with poll_s/sessions_s from `hermes.config()`; while that watcher runs, a second
+  `hermes.spawn` with poll_s/sessions_s from the module constants `POLL_S` (5) and `SESSIONS_S` (60) (k29); while that watcher runs, a second
   call returns the same future and spawns nothing.
 - `adopt(hermes, handle, *, host, target_session_id, origin)`: hands an open DeliveryHandle to the
   watcher of `host` (the caller calls `ensure` for that host as well).
@@ -188,9 +188,6 @@ class FakeHermes:
         self.doubts = []
         self.spawned = []
         self.lock = threading.Lock()
-
-    def config(self):
-        return {"poll_s": POLL, "sessions_s": SESSIONS}
 
     def ask_model(self, prompt):
         with self.lock:
@@ -406,8 +403,35 @@ def test_remote_errors_do_not_end_watcher(machine):
     assert host.answers == [("req-1", "allow")]
 
 
-def test_ensure_starts_one_watcher_per_host(machine, loop):
+def test_the_watcher_intervals_are_module_constants():
     from claude_code_sessions import watcher
+    assert (watcher.POLL_S, watcher.SESSIONS_S) == (5, 60)
+
+
+def test_ensure_hands_the_module_constants_to_the_watcher(loop, monkeypatch):
+    """k29: a spawned watcher runs with watcher.POLL_S / SESSIONS_S, not with settings."""
+    from claude_code_sessions import watcher
+    seen = []
+
+    class Recorder:
+        def __init__(self, hermes, remote, *, poll_s, sessions_s):
+            seen.append((poll_s, sessions_s))
+
+        async def run(self):
+            return None
+
+    monkeypatch.setattr(watcher, "POLL_S", 0.123)
+    monkeypatch.setattr(watcher, "SESSIONS_S", 4.5)
+    monkeypatch.setattr(watcher, "Watcher", Recorder)
+    hermes = FakeHermes(loop=loop)
+    watcher.ensure(hermes, Remote(host="box9")).result(TIMEOUT)
+    assert seen == [(0.123, 4.5)]
+
+
+def test_ensure_starts_one_watcher_per_host(machine, loop, monkeypatch):
+    from claude_code_sessions import watcher
+    monkeypatch.setattr(watcher, "POLL_S", POLL)
+    monkeypatch.setattr(watcher, "SESSIONS_S", SESSIONS)
     hermes = FakeHermes(loop=loop)
     track(hermes)
     track(hermes, host="box2")
@@ -419,7 +443,7 @@ def test_ensure_starts_one_watcher_per_host(machine, loop):
     other = watcher.ensure(hermes, Remote(host="box2"))
     assert second is first, "a second ensure for the same host started another watcher"
     assert len(hermes.spawned) == 2
-    first.result(TIMEOUT)  # ends: intervals came from hermes.config(), not the 5 s / 60 s defaults
+    first.result(TIMEOUT)  # ends: intervals came from the patched constants, not the 5 s / 60 s defaults
     other.result(TIMEOUT)
 
     track(hermes)
@@ -817,11 +841,13 @@ def test_discard_ignores_unknown_ids(machine):
 # --- rulings R7-R9 ---------------------------------------------------------------------------
 
 
-def test_ensure_after_end_decision_starts_new_watcher(machine, loop):
+def test_ensure_after_end_decision_starts_new_watcher(machine, loop, monkeypatch):
     """R7: between "run() decided to end" and "its future is done", ensure must not hand out
     the old future. The fake spawn's hook runs exactly in that window, on the loop thread, and
     does what a tool thread does on a start: track, then ensure."""
     from claude_code_sessions import watcher
+    monkeypatch.setattr(watcher, "POLL_S", POLL)
+    monkeypatch.setattr(watcher, "SESSIONS_S", SESSIONS)
     hermes = FakeHermes(wake_ok=False, loop=loop)
     track(hermes)
     machine([[A_WORK], [], [T_WORK], [T_DONE], []])  # alpha vanishes; then beta, started meanwhile, runs and ends

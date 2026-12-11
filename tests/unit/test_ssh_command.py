@@ -129,10 +129,58 @@ def test_every_schema_key_is_read_by_the_code(home, ctxs):
     import claude_code_sessions
     claude_code_sessions.register(ctx)
     host = HermesHost(ctx)
-    host.config()
     host.ssh_command()
     unread = set(schema()) - set(ctx.read)
     assert not unread, "plugin.yaml shows settings the code never reads: %s" % sorted(unread)
+
+
+def test_every_setting_the_code_reads_is_declared_in_the_schema(home, ctxs, monkeypatch):
+    """k29, the other direction: what the code reads through get_config is what Hermes shows.
+
+    Drives the code paths that read settings with a recording ctx (register, the host's
+    ssh_command, the watcher start `ensure`; the Watcher itself is a stub that ends at once) and
+    compares the keys read with plugin.yaml's config_schema. A key read but not declared is a
+    hidden switch: Hermes' settings page and `hermes plugins config` refuse it.
+    """
+    import claude_code_sessions
+    from claude_code_sessions import watcher
+    from claude_code_sessions.hermes_host import HermesHost
+    from claude_code_sessions.remote import Remote
+
+    class EndsAtOnce:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def run(self):
+            return None
+
+    monkeypatch.setattr(watcher, "Watcher", EndsAtOnce)
+    ctx = ctxs()
+    claude_code_sessions.register(ctx)
+    host = HermesHost(ctx)
+    host.ssh_command()
+    watcher.ensure(host, Remote(host=HOST)).result(10)
+    undeclared = set(ctx.read) - set(schema())
+    assert not undeclared, "the code reads settings that plugin.yaml does not declare: %s" % sorted(undeclared)
+
+
+def test_every_get_config_call_in_the_package_names_its_key_literally():
+    """Companion of the guard above: it sees only the keys the driven paths read. A call whose key is
+    a literal in the source can be checked against the schema without driving it; one whose key is a
+    variable cannot, so it is refused."""
+    import ast
+    undeclared, indirect = [], []
+    for path in sorted((REPO / "claude_code_sessions").glob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "get_config":
+                key = node.args[0] if node.args else None
+                if isinstance(key, ast.Constant) and isinstance(key.value, str):
+                    if key.value not in schema():
+                        undeclared.append("%s:%d %s" % (path.name, node.lineno, key.value))
+                else:
+                    indirect.append("%s:%d" % (path.name, node.lineno))
+    assert not indirect, "get_config with a key that is not a string literal: %s" % indirect
+    assert not undeclared, "get_config keys missing from config_schema: %s" % undeclared
 
 
 # --- HermesHost.ssh_command -------------------------------------------------------------------

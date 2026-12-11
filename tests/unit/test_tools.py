@@ -186,9 +186,6 @@ class FakeHermes:
     def current_session_key(self):
         return self.key
 
-    def config(self):
-        return {"poll_s": 5, "sessions_s": 60}
-
 
 class FakeHandle:
     def __init__(self, delivery):

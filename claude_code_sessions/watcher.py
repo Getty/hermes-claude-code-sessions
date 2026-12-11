@@ -3,14 +3,14 @@
 `track` records a session Hermes started (k14 calls it after a start), `ensure` runs the watcher
 of that host on the plugin loop (`HermesHost.spawn`), `adopt` hands it a messenger that is still
 waiting for a reply, `resume` ensures the watcher of every host with a session tracked as working
-(the list actions call it, so a Hermes restart does not leave those unwatched). Every `poll_s` the
+(the list actions call it, so a Hermes restart does not leave those unwatched). Every `POLL_S` the
 watcher reads the pending permission requests of the host and judges each once: allow/deny are
 answered at once and logged, nothing reaches the conversation; a doubt goes to the conversation as
-one line (`notify_doubt`) and always into the open events. Every `sessions_s` (every `poll_s` while
+one line (`notify_doubt`) and always into the open events. Every `SESSIONS_S` (every `POLL_S` while
 a messenger is open) it lists the host's sessions: a tracked session that turns from working to
 finished wakes the conversation it came from, a session the host no longer lists drops out, a
 blocked one whose `claude logs` end on the new-MCP-servers dialog (read at most once per
-`sessions_s`) is reported once as stuck and no longer counts as working. A working one that two
+`SESSIONS_S`) is reported once as stuck and no longer counts as working. A working one that two
 consecutive listings show blocked at the permission prompt, with no request of it in the spool at
 either, hangs at Claude Code's own prompt (the hook gave up): reported once as stuck, it stays
 working; again only after it left that state. A late reply of an adopted messenger, or its end
@@ -45,6 +45,11 @@ from .registry import Entry
 from .remote import Remote
 
 log = logging.getLogger(__name__)
+
+# The watcher's intervals (k29: fixed, no plugin settings): the pending permission requests are read
+# every POLL_S, the host's sessions listed every SESSIONS_S (every POLL_S while a messenger is open).
+POLL_S = 5
+SESSIONS_S = 60
 
 MAX_EVENTS = 200          # open events kept (oldest drop): Hermes' state has a 10 MB quota
 MAX_TEXT = 8000           # characters of an event text (a safeguard; the texts are bounded below)
@@ -227,13 +232,12 @@ def ensure(hermes, remote: Remote) -> concurrent.futures.Future:
     A watcher that has decided to end is no longer handed out (the decision and this check share
     one lock), so a session tracked just before is always watched.
     """
-    config = hermes.config()
     key = (hermes, remote.host)
     with _lock:
         current = _watchers.get(key)
         if current is not None and not current[1].done():
             return current[1]
-        watcher = Watcher(hermes, remote, poll_s=config["poll_s"], sessions_s=config["sessions_s"])
+        watcher = Watcher(hermes, remote, poll_s=POLL_S, sessions_s=SESSIONS_S)
         future = hermes.spawn(watcher.run())
         _watchers[key] = (watcher, future)
         return future

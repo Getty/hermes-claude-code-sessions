@@ -88,10 +88,10 @@ if host is not None:
     def _aux():
         return sorted(k for k, e in manager._aux_tasks.items() if e.get("plugin") == ctx.plugin_id)
 
-    @check("config")
-    def _config():
-        config = host.config()
-        return {"poll_s": config["poll_s"], "sessions_s": config["sessions_s"]}
+    @check("intervals")
+    def _intervals():
+        watcher = importlib.import_module(package + ".watcher")
+        return {"poll_s": watcher.POLL_S, "sessions_s": watcher.SESSIONS_S, "host_config": hasattr(host, "config")}
 
     @check("ssh_command")
     def _ssh_command():

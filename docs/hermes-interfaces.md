@@ -237,7 +237,9 @@ Nichts davon wurde unter Windows ausgeführt.
 
 `plugin.yaml` deklariert nur `ssh_command` (`type: list`, Default `["ssh"]`); `HermesHost.ssh_command()`
 liest es mit `ctx.get_config("ssh_command", ["ssh"])` (§1) bei jedem Bau eines `Remote`
-(`claude_code_sessions/__init__.py`). `registry_path` ist entfallen: die Verzeichnisdatei liegt fest unter
+(`claude_code_sessions/__init__.py`). Es ist die einzige Einstellung, die der Code liest (k29): die Takte
+des Wächters sind feste Konstanten (`watcher.POLL_S` 5 s, `watcher.SESSIONS_S` 60 s), keine Einstellungen.
+`registry_path` ist entfallen: die Verzeichnisdatei liegt fest unter
 `<HERMES_HOME>/claude-code-sessions.yaml` (§8a, Home während `register`). "ausgeführt" heißt hier: mit
 der Pin-venv gegen den echten `plugin.yaml` unter einem Wegwerf-Home in `.dev/scratch/`.
 

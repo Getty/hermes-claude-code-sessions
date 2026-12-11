@@ -17,8 +17,8 @@ Decisions of the test writer (not of the maintainer):
 - `HermesHost(ctx)` is the constructor. By the time it returns it has registered its unload
   callback (`ctx.on_unload`) and the auxiliary task for judging (`ctx.register_auxiliary_task`),
   so the task is visible to the maintainer before the first judgment.
-- `config()` returns a dict with at least `poll_s` (default 5) and `sessions_s` (default 60),
-  read through `ctx.get_config`.
+- k29: no `config()`: the watcher intervals are constants of `watcher` (`POLL_S`, `SESSIONS_S`),
+  no plugin settings; `ssh_command()` is the only setting the host reads through `ctx.get_config`.
 - `ask_model(prompt)` sends one user message whose content is exactly the prompt and passes
   `task=<the key it registered>`.
 - `notify_doubt(session_key, text, choices)` wakes the conversation with exactly one line (no
@@ -94,6 +94,7 @@ class FakeCtx:
 
     def __init__(self, settings=None, inject=True):
         self.settings = settings or {}
+        self.read = []  # the keys asked through get_config
         self.state = Store()
         self.llm = FakeLlm()
         self.unload_callbacks = []
@@ -102,6 +103,7 @@ class FakeCtx:
         self.inject = inject  # True / False, or an exception to raise
 
     def get_config(self, key, default=None):
+        self.read.append(key)
         return self.settings.get(key, default)
 
     def on_unload(self, callback):
@@ -324,17 +326,14 @@ def test_ask_model_returns_completion_text_via_own_task(make_ctx):
     assert call["task"] == ctx.aux_tasks[0]["key"]
 
 
-def test_config_defaults(make_ctx):
+def test_poll_and_sessions_intervals_are_not_settings(make_ctx):
+    """k29: the host reads no poll_s / sessions_s through ctx.get_config and offers no config()."""
     from claude_code_sessions.hermes_host import HermesHost
-    config = HermesHost(make_ctx()).config()
-    assert config["poll_s"] == 5
-    assert config["sessions_s"] == 60
-
-
-def test_config_reads_plugin_settings(make_ctx):
-    from claude_code_sessions.hermes_host import HermesHost
-    config = HermesHost(make_ctx(settings={"poll_s": 2, "sessions_s": 30})).config()
-    assert (config["poll_s"], config["sessions_s"]) == (2, 30)
+    ctx = make_ctx(settings={"poll_s": 2, "sessions_s": 30})
+    host = HermesHost(ctx)
+    host.ssh_command()
+    assert not hasattr(host, "config")
+    assert "poll_s" not in ctx.read and "sessions_s" not in ctx.read
 
 
 def test_state_is_ctx_state(make_ctx):

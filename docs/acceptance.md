@@ -20,7 +20,7 @@ Fake-`ctx` registriert sie (Toolset `claude_code_sessions`, synchron); jeder Auf
 registrierte Handler mit Hermes' `args`, gebunden an einen Unterhaltungsschlüssel über
 `gateway.session_context.scoped_session_key` des Pins, und liefert JSON-Text. Dahinter ist alles
 echt: der in `register` gebaute `HermesHost`, der Watcher auf der plugin-eigenen Schleife
-(`poll_s` 1, `sessions_s` 2), die Verzeichnisdatei im Wegwerf-Hermes-Home, der Hook, der Bote und
+(`POLL_S` 1, `SESSIONS_S` 2: die Modulkonstanten von `watcher`, im Test gepatcht, keine Einstellungen), die Verzeichnisdatei im Wegwerf-Hermes-Home, der Hook, der Bote und
 `claude`. Das unveränderte `Remote(host=alias)` des Plugins erreicht `tests/fake_ssh`, weil ein
 Wegwerf-`bin/ssh` vorne im `PATH` steht.
 
