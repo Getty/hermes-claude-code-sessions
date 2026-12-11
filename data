@@ -1,0 +1,15 @@
+---
+class: standard
+created: 2026-12-11T11:28:04Z
+id: 96
+priority: low
+status: backlog
+tags:
+- k50
+- hardening
+title: 'Confirm gate: take_mark returns a text only when all marks of the key agree;
+  test the accepted ''servers changed'' start text'
+updated: 2026-12-11T11:28:04Z
+---
+
+From the k50 review (round 2, nits 1 and 2). (1) confirm_gate.take_mark returns the text of the newest mark, not of the call being run. With two calls of one session interleaved (hook Z between hook Y and handler Y), Y would act on the text Z was shown. Not reachable at the Hermes pin a6d60eda: plugin tools are not parallel-safe, so each call runs hook, approval and handler before the next one starts, and they are not in execute_code. Hardening: return a text only when every unexpired mark of the key has the same text, otherwise None. Then the sentence in docs/hermes-interfaces.md 8c holds regardless of dispatch order. (2) No test covers start accepting the "servers changed" description (tools.py around the start comparison): confirm with wrong servers, then the changed dialog, then confirm with the right servers, then ok. Done when both are covered by tests and make test is green.
