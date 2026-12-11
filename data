@@ -1,0 +1,28 @@
+---
+class: standard
+completed: 2026-12-11T11:47:11Z
+created: 2026-12-08T11:24:47Z
+id: 43
+priority: medium
+started: 2026-12-11T11:28:33Z
+status: done
+tags:
+- remote
+- portability
+title: Remote commands assume a POSIX login shell (fish and others)
+updated: 2026-12-11T11:47:11Z
+---
+
+Review finding (not now). remote builds 'bash -lc ...' and relies on the login shell to run it as POSIX; a host whose login shell is fish (or another non-POSIX shell) may mangle the command line or the marker. Check against fish, decide support or a clear error, test.
+
+2026-12-11 04:57 Entscheidung (Hub, 2026-12-11, Getty kann widersprechen): Klar ablehnen, nicht unterstützen. claude_hosts add schickt auf POSIX-Rechnern nach der OS-Probe ein festes Argument mit Backslash-Paar, einfachem Anführungszeichen, $, !, Leerzeichen und Zeilenumbruch über den normalen Weg (bash -lc + shlex) und vergleicht das Echo; weicht es ab: "Die Anmeldeshell verändert die Befehlszeile (z. B. fish, tcsh); für diesen Nutzer bash, zsh oder sh einstellen." Fehlt bash (Exit 127): eigene Meldung. Kein Umbau auf den stdin-Weg. Test mit verbogenem Echo; live gegen fish und tcsh in einem Wegwerf-Container. Grund: klare Meldung statt still verbogener Aufträge (fish deutet Backslash-Escapes in einfachen Anführungszeichen, tcsh bricht am Zeilenumbruch); kleinste Änderung. fish-Unterstützung über den stdin-Leser, den Windows schon nutzt, wäre eine eigene Karte, falls gewünscht.
+
+2026-12-11 11:28 Schritt 1: Architektur §7 Punkt 1 (Anmeldeshell) geschrieben; Schritt 2: rote Tests (hccs-test-writer).
+
+2026-12-11 11:34 Schritt 2 (hccs-test-writer): rote Tests tests/unit/test_login_shell.py (7) und tests/unit/test_tools.py (3 rot, 1 Windows-Wächter grün); API: discovery.SHELL_PROBE, check_login_shell(remote), LoginShellError, LOGIN_SHELL_MESSAGE, BASH_MISSING_MESSAGE; docs/acceptance.md Zeile 1c. Karte bleibt in-progress für den Worker.
+
+2026-12-11 11:34 Schritt 3 (hccs-worker): begonnen; discovery.check_login_shell und Aufruf in _hosts_add, dann Live-Lauf gegen fish/tcsh/bash/ohne bash.
+
+2026-12-11 11:39 Schritt 3 (hccs-worker) fertig: discovery.SHELL_PROBE/check_login_shell/LoginShellError/LOGIN_SHELL_MESSAGE/BASH_MISSING_MESSAGE; tools._hosts_add ruft check_login_shell nach detect_os, vor discover_commands, nur bei os != windows; LoginShellError in tools._ERRORS (status error, nichts gespeichert). README: Anmeldeshell muss bash, zsh oder sh sein. Skill und Schema unverändert (die Meldung erklärt sich selbst). Prüfung: Zieltests 388 passed; make test 1635 passed; make doctor OK. Live (Wegwerf-Container, echte check_login_shell und _hosts_add mit Wegwerf-Registry): bash rc=0 Echo gleich, besteht (add endet an fehlendem Claude, nichts gespeichert); fish rc=0 Echo mit einem statt zwei Backslashes -> LOGIN_SHELL_MESSAGE; tcsh rc=1 'e: Event not found.' -> LOGIN_SHELL_MESSAGE; busybox ohne bash: OS-Probe posix, rc=127 -> BASH_MISSING_MESSAGE. Container danach gestoppt, podman ps leer. Hermes-Pin a6d60eda. Nicht auf Windows ausgeführt.
+
+2026-12-11 11:47 Committed as 2dbf4ee. Live geprüft: fish 4.0.2 und tcsh 6.24.13 abgelehnt, bash 5.2.37 durch, busybox ohne bash eigene Meldung (Wegwerf-Container). Nicht live: zsh; nicht unter Windows ausgeführt.
