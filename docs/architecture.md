@@ -176,7 +176,11 @@ Was es nicht selbst beantwortet, meldet es klar statt still zu hängen:
   sondern nennt den einmaligen Schritt am Rechner (`claude --dangerously-skip-permissions`).
 - Nicht angemeldet (`Not logged in` in `claude logs`): Warnung.
 - MCP-Server, die nach der Prüfung dazukommen: die k26-Erkennung über `claude logs` bleibt und rät,
-  die Sitzung zu stoppen und neu zu starten (dann fragt das Plugin).
+  die Sitzung zu stoppen und neu zu starten (dann fragt das Plugin). Die Erkennung ist mit Claude
+  Code 2.1.339 aufgenommen (eine Aufnahme, ein Server); bleibt ein Dialog unerkannt, wird neu
+  aufgenommen. Eine als stuck gemeldete Sitzung hält den Watcher ihres Rechners am Leben (nur
+  Auflisten im Takt der Sitzungsliste, kein Spool), bis sie `blocked` verlässt; dann zählt sie
+  wieder als arbeitend, und ihr Ende wird gemeldet (k30).
 
 Kein Halt (2.1.339 erhoben): `auto`-Modus, externer CLAUDE.md-Import, `enabledPlugins` und
 `extraKnownMarketplaces` in den Projekteinstellungen. Der Bote (`-p`, strikte MCP-Konfiguration)

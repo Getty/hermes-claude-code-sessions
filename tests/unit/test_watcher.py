@@ -1528,13 +1528,96 @@ def test_stuck_session_without_wake_goes_to_inbox(machine):
     assert "MCP" in event["text"]
 
 
-def test_stuck_session_does_not_keep_the_watcher_running(machine):
-    hermes = FakeHermes()
+# --- k30: a stuck session keeps its host's watcher alive until it leaves `blocked` --------------
+# Decision of k30 (hub, 2026-12-11): while the listing shows the stuck session blocked, the watcher
+# stays: it only lists (at the sessions interval; no messenger is open) and reads no spool. When the
+# session leaves `blocked` it counts as working again (stuck cleared); its end is reported once.
+
+
+class SpyMachine(Machine):
+    """Machine that notes when each listing ran and the tracked record of alpha as the watcher left it."""
+
+    def __init__(self, hermes, *args, **kw):
+        super().__init__(*args, **kw)
+        self.hermes = hermes
+        self.stamps = []
+        self.records = []  # the record of alpha before listing n, i.e. after the pass of listing n-1
+
+    def list_sessions(self, remote):
+        from claude_code_sessions import watcher
+        with self.lock:
+            self.stamps.append(time.monotonic())
+            self.records.append(dict(watcher._tracked(self.hermes.state, HOST).get(A_WORK.id) or {}))
+        return super().list_sessions(remote)
+
+
+@pytest.fixture
+def stuck_host(machine, monkeypatch):
+    """`install(hermes, script)` -> the SpyMachine serving HOST."""
+    def install(hermes, script):
+        spy = SpyMachine(hermes, script, requests=[request()], logs={A_WORK.id: MCP_DIALOG})
+        machine([[]])  # lets the fixture patch sessions/permissions
+        for name in ("list_sessions", "pending", "answer", "read_logs"):
+            monkeypatch.setattr((sessions if name in ("list_sessions", "read_logs") else permissions), name,
+                                (lambda n: lambda remote, *a, **kw: getattr(spy, n)(remote, *a, **kw))(name),
+                                raising=False)
+        return spy
+    return install
+
+
+def test_stuck_session_keeps_the_watcher_listing_without_reading_the_spool(stuck_host):
+    hermes = FakeHermes(wake_ok=False)
     track(hermes)
-    host = machine([[STUCK]], logs={A_WORK.id: MCP_DIALOG})  # the listing never changes
-    run_watcher(hermes)  # fails with a timeout when the stuck session keeps counting as working
-    assert len(hermes.woken) == 1
-    assert host.list_calls >= 1
+    host = stuck_host(hermes, [[STUCK]] * 5 + [[]])  # blocked on every listing, then the host no longer lists it
+    run_watcher(hermes)
+    assert host.list_calls >= 6, "the watcher ended while the listing still showed the session blocked"
+    assert host.pending_calls == 0, "the spool was read while only a stuck session was tracked"
+    gaps = [b - a for a, b in zip(host.stamps, host.stamps[1:])]
+    assert min(gaps) >= SESSIONS * 0.9, "listed faster than the sessions interval: %s" % gaps
+
+
+def test_stuck_session_that_works_again_counts_as_working_and_its_finish_is_reported_once(stuck_host):
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    host = stuck_host(hermes, [[STUCK]] * 3 + [[A_WORK]] * 2 + [[A_DONE]])
+    run_watcher(hermes)  # ends only after the finish
+    [finished] = events(hermes, "finished")
+    assert finished["session"] == A_WORK.id
+    assert len(events(hermes, "stuck")) == 1
+    last_stuck = max(i for i, r in enumerate(host.records) if r.get("stuck"))
+    after = host.records[last_stuck + 1:]
+    assert any(r.get("working") and not r.get("stuck") for r in after), \
+        "stuck was not cleared once the session worked again: %s" % host.records
+
+
+def test_stuck_session_that_finishes_straight_from_blocked_is_reported_once(stuck_host):
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    stuck_host(hermes, [[STUCK]] * 3 + [[A_DONE]] * 2)
+    run_watcher(hermes)
+    [finished] = events(hermes, "finished")
+    assert finished["session"] == A_WORK.id
+    assert len(events(hermes, "stuck")) == 1
+
+
+def test_stuck_is_reported_once_while_the_session_stays_blocked(stuck_host):
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    host = stuck_host(hermes, [[STUCK]] * 6 + [[A_DONE]])
+    run_watcher(hermes)
+    assert host.list_calls >= 7, "the watcher did not stay for the repeated listings"
+    assert len(events(hermes, "stuck")) == 1, events(hermes, "stuck")
+
+
+def test_stuck_session_the_host_no_longer_lists_is_dropped_and_the_watcher_ends(stuck_host):
+    from claude_code_sessions import watcher
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    host = stuck_host(hermes, [[STUCK]] * 3 + [[]])
+    run_watcher(hermes)
+    assert host.list_calls >= 4, "the watcher ended before it saw the session gone"
+    assert watcher._tracked(hermes.state, HOST) == {}
+    assert events(hermes, "finished") == []
 
 
 def test_working_session_whose_logs_hold_the_phrase_is_never_read_or_reported(machine):
@@ -2073,3 +2156,22 @@ def test_asking_session_wake_text_user_words_is_the_relied_on_instruction_and_a_
     assert re.search(r"refus", head, re.I), head
     assert re.search(r"not send[^.]{0,20}again|never send[^.]{0,20}again|do not resend|not resend|never resend", head, re.I), head
     assert re.search(r"tell the user", head, re.I), head
+
+
+def test_resume_starts_the_watcher_of_a_host_whose_only_session_is_stuck(machine, loop, monkeypatch):
+    """k30: after a Hermes restart the stuck session's later finish must still be reported."""
+    from claude_code_sessions import watcher
+    monkeypatch.setattr(watcher, "POLL_S", POLL)
+    monkeypatch.setattr(watcher, "SESSIONS_S", SESSIONS)
+    hermes = FakeHermes(wake_ok=False, loop=loop)
+    track(hermes)
+    records = watcher._tracked(hermes.state, HOST)
+    records[A_WORK.id] = {**records[A_WORK.id], "working": False, "stuck": True}
+    watcher._set_tracked(hermes.state, HOST, records)
+    machine([[STUCK]] * 2 + [[A_DONE]])
+
+    watcher.resume(hermes, lambda host: Remote(host=host))
+
+    assert len(hermes.spawned) == 1, "resume started no watcher for the host with a stuck session"
+    wait_until(lambda: events(hermes, "finished"), "the finish of the stuck session")
+    assert len(events(hermes, "finished")) == 1

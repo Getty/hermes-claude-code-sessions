@@ -3,24 +3,25 @@
 `track` records a session Hermes started (k14 calls it after a start), `ensure` runs the watcher
 of that host on the plugin loop (`HermesHost.spawn`), `adopt` hands it a messenger that is still
 waiting for a reply, `resume` ensures the watcher of every host with a session tracked as working
-(the list actions call it, so a Hermes restart does not leave those unwatched). Every `POLL_S` the
+or stuck (the list actions call it, so a Hermes restart does not leave those unwatched). Every `POLL_S` the
 watcher reads the pending permission requests of the host and judges each once: allow/deny are
 answered at once and logged, nothing reaches the conversation; a doubt goes to the conversation as
 one line (`notify_doubt`) and always into the open events. Every `SESSIONS_S` (every `POLL_S` while
 a messenger is open) it lists the host's sessions: a tracked session that turns from working to
 finished wakes the conversation it came from, a session the host no longer lists drops out, a
 blocked one whose `claude logs` end on the new-MCP-servers dialog (read at most once per
-`SESSIONS_S`) is reported once as stuck and no longer counts as working. A working one that two
-consecutive listings show blocked at the permission prompt, with no request of it in the spool at
-either, hangs at Claude Code's own prompt (the hook gave up): reported once as stuck, it stays
-working; again only after it left that state. A late reply of an adopted messenger, or its end
-without one, wakes that conversation too. Whatever cannot wake its conversation goes into the open
-events (`inbox`, `drain`, `discard`).
+`SESSIONS_S`) is reported once as stuck and no longer counts as working: while it stays blocked the
+watcher only lists for it (no spool); once it leaves `blocked` it works again, and its finish (also
+straight from `blocked`) is reported once. A working one that two consecutive listings show blocked
+at the permission prompt, with no request of it in the spool at either, hangs at Claude Code's own
+prompt (the hook gave up): reported once as stuck, it stays working; again only after it left that
+state. A late reply of an adopted messenger, or its end without one, wakes that conversation too.
+Whatever cannot wake its conversation goes into the open events (`inbox`, `drain`, `discard`).
 
-The watcher ends when none of its host's tracked sessions is working or blocked and no messenger
-is open; a session that is done or failed stays tracked (its task and origin are kept for a later
-resume) until the host no longer lists it. What the watcher last saw of a session lives in the
-plugin state, so a later watcher does not report an old finish again.
+The watcher ends when none of its host's tracked sessions is working (blocked ones included) or
+stuck and no messenger is open; a session that is done or failed stays tracked (its task and origin
+are kept for a later resume) until the host no longer lists it. What the watcher last saw of a
+session lives in the plugin state, so a later watcher does not report an old finish again.
 
 Blocking calls (ssh, the model, Hermes' injection) run in `asyncio.to_thread`. Watcher threads and
 tool threads change the state under one process lock.
@@ -244,11 +245,11 @@ def ensure(hermes, remote: Remote) -> concurrent.futures.Future:
 
 
 def resume(hermes, remote_for) -> None:
-    """`ensure` the watcher of every host with a session tracked as working: after a Hermes
-    restart none runs. A host whose remote or watcher cannot be had is logged and skipped."""
+    """`ensure` the watcher of every host with a session tracked as working or stuck (k30): after a
+    Hermes restart none runs. A host whose remote or watcher cannot be had is logged and skipped."""
     with _lock:
         hosts = [host for host, records in (hermes.state.get(_SESSIONS_KEY, None) or {}).items()
-                 if any(r.get("working") for r in records.values())]
+                 if any(r.get("working") or r.get("stuck") for r in records.values())]
     for host in hosts:
         try:
             ensure(hermes, remote_for(host))
@@ -302,7 +303,13 @@ class Watcher:
     # --- end decision (R7, R9) -----------------------------------------------------------------
 
     def _active(self) -> bool:
+        """A tracked session is working: the spool is read."""
         return any(r.get("working") for r in _tracked(self.hermes.state, self.host).values())
+
+    def _watched(self) -> bool:
+        """A tracked session is working or reported as stuck: the watcher keeps listing (k30)."""
+        records = _tracked(self.hermes.state, self.host).values()
+        return any(r.get("working") or r.get("stuck") for r in records)
 
     def _open_messengers(self) -> list[dict]:
         with _lock:
@@ -310,7 +317,7 @@ class Watcher:
 
     def _end_if_idle(self) -> bool:
         with _lock:
-            if self._active() or self._open_messengers():
+            if self._watched() or self._open_messengers():
                 return False
             self._unregister()
             return True
@@ -401,8 +408,10 @@ class Watcher:
 
         Only sessions in state `blocked` are looked into (k16 saw the dialog as `blocked`), each at
         most once per `sessions_s`, also while a messenger makes the listing run every `poll_s`.
-        Each is reported once: it no longer counts as working, so it does not keep the watcher
-        running. Logs that cannot be read are tried again after `sessions_s`.
+        Each is reported once and marked stuck: it no longer counts as working (no spool is read
+        for it, its logs are not read again), but it keeps the watcher listing (k30). `_observe`
+        clears the mark when the session leaves `blocked`: it works again, and its finish is
+        reported once. Logs that cannot be read are tried again after `sessions_s`.
         """
         by_id = {info.id: info for info in listing}
         now = time.monotonic()
@@ -453,11 +462,15 @@ class Watcher:
                 if info.session_id and record.get("session_id") != info.session_id:
                     record["session_id"] = info.session_id
                 if _finished(info):
-                    if record.get("working"):
+                    if record.get("working") or record.get("stuck"):
                         record["working"] = False
+                        record.pop("stuck", None)
                         finished.append((short_id, record, info))
-                else:  # a session reported as stuck stays out of the working ones
-                    record["working"] = not record.get("stuck")
+                elif record.get("stuck") and info.state == "blocked":
+                    record["working"] = False  # still on the dialog: out of the working ones
+                else:  # working, or a stuck one that left `blocked` and works again (k30)
+                    record.pop("stuck", None)
+                    record["working"] = True
                 if record != records[short_id]:
                     records[short_id] = record
                     changed = True
