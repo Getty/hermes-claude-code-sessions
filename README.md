@@ -16,6 +16,11 @@ It adds three tools and a skill that tells Hermes how to use them:
 A background watcher follows the sessions Hermes started. A small hook on each host passes
 their permission requests to Hermes, which allows or denies them against the session's task;
 only requests it is in doubt about go to you, and you answer them through `claude_inbox`.
+A request belongs to the Hermes that started its session: a second Hermes on the same host
+(another profile or machine, say Hermes Desktop beside a Linux Hermes) leaves it alone, and its
+`claude_inbox` `answer` rejects it. If the starting Hermes is closed or has lost its state, nobody
+answers: the hook gives up after 600 s at most, and the session waits at its own permission prompt
+(`claude attach` on that host).
 
 ## Requirements
 

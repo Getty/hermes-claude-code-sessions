@@ -4,9 +4,13 @@
 of that host on the plugin loop (`HermesHost.spawn`), `adopt` hands it a messenger that is still
 waiting for a reply, `resume` ensures the watcher of every host with a session tracked as working
 or stuck (the list actions call it, so a Hermes restart does not leave those unwatched). Every `POLL_S` the
-watcher reads the pending permission requests of the host and judges each once: allow/deny are
-answered at once and logged, nothing reaches the conversation; a doubt goes to the conversation as
-one line (`notify_doubt`) and always into the open events. Every `SESSIONS_S` (every `POLL_S` while
+watcher reads the pending permission requests of the host and judges each request of a session it
+tracks once: allow/deny are answered at once and logged, nothing reaches the conversation; a doubt
+goes to the conversation as one line (`notify_doubt`) and always into the open events. A request
+belongs to the Hermes that started its session (k46): one of a session this Hermes does not track is
+left untouched (not judged, reported, answered or marked); the watcher lists again for an unknown
+session UUID only while a working tracked session does not know its UUID yet. Every `SESSIONS_S`
+(every `POLL_S` while
 a messenger is open) it lists the host's sessions: a tracked session that turns from working to
 finished wakes the conversation it came from, a session the host no longer lists drops out, a
 blocked one whose `claude logs` end on the new-MCP-servers dialog (read at most once per
@@ -537,13 +541,16 @@ class Watcher:
         if not new:
             return
         owners = self._owners()
-        if any(r.session_id not in owners for r in new):  # a session started since the last listing
+        # k46: a request belongs to the Hermes that started its session. An unknown UUID is listed
+        # for only while an own working record does not know its UUID yet (started since the last
+        # listing); any other one is foreign and left untouched: not judged, reported or marked.
+        if any(r.session_id not in owners for r in new) and self._uuid_missing():
             if await self._list():
                 owners = self._owners()
-            else:  # cannot tell whose they are now; ask again on the next pass
-                new = [r for r in new if r.session_id in owners]
         for request in new:
             owner = owners.get(request.session_id)
+            if owner is None:  # foreign, or not yet known: asked again on the next pass
+                continue
             if await self._decide(request, owner):
                 judged.add(request.id)
                 self._remember_judged(judged)
@@ -552,6 +559,11 @@ class Watcher:
         """Session UUID -> (short id, record) of the tracked sessions whose UUID is known."""
         return {r["session_id"]: (sid, r) for sid, r in _tracked(self.hermes.state, self.host).items()
                 if r.get("session_id")}
+
+    def _uuid_missing(self) -> bool:
+        """An own working record does not know its session UUID yet (k46)."""
+        return any(r.get("working") and not r.get("session_id")
+                   for r in _tracked(self.hermes.state, self.host).values())
 
     def _judged(self, requests) -> set[str]:
         """Request ids already judged that are still pending (the others are dropped)."""
@@ -578,20 +590,17 @@ class Watcher:
             all_judged.pop(self.host, None)
         state.set(_JUDGED_KEY, all_judged)
 
-    async def _decide(self, request, owner) -> bool:
-        """Judge and act on one request; True when it is done with (answered, gone or doubted)."""
-        if owner is None:
-            verdict = _judge.Verdict("doubt", "Abfrage einer Sitzung, die Hermes nicht gestartet hat")
-            short_id, record = self._short_id(request.session_id), {}
-        else:
-            short_id, record = owner
-            verdict = self._verdicts.get(request.id)
-            if verdict is None and request.tool_name == "AskUserQuestion":
-                verdict = _judge.Verdict("deny", _ASK_USER_QUESTION_DENIAL)
-            elif verdict is None:
-                verdict = await asyncio.to_thread(_judge.judge, self.hermes.ask_model, request,
-                                                  record.get("task", ""), _entry(record))
-            self._verdicts[request.id] = verdict
+    async def _decide(self, request, owner: tuple[str, dict]) -> bool:
+        """Judge and act on one request of an own session (`owner`: short id, record); True when it
+        is done with (answered, gone or doubted)."""
+        short_id, record = owner
+        verdict = self._verdicts.get(request.id)
+        if verdict is None and request.tool_name == "AskUserQuestion":
+            verdict = _judge.Verdict("deny", _ASK_USER_QUESTION_DENIAL)
+        elif verdict is None:
+            verdict = await asyncio.to_thread(_judge.judge, self.hermes.ask_model, request,
+                                              record.get("task", ""), _entry(record))
+        self._verdicts[request.id] = verdict
         if verdict.decision == "doubt":
             await self._doubt(request, verdict, short_id, record)
             return True
@@ -606,12 +615,6 @@ class Watcher:
         with _lock:
             _judge.log_decision(self.hermes.state, request, verdict, by="hermes")
         return True
-
-    def _short_id(self, session_uuid: str) -> str:
-        for info in self._listing or []:
-            if info.session_id == session_uuid:
-                return info.id
-        return ""
 
     async def _doubt(self, request, verdict, short_id: str, record: dict) -> None:
         short_id = _one_line(short_id)  # session data: one line, also in the event's session field

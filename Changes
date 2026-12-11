@@ -65,8 +65,7 @@ Revision history for hermes-claude-code-sessions
     is denied without a model call, with the instruction to ask in plain
     text and end the turn; the denial tells it that Hermes answers on the
     user's behalf, so the answer arrives as a message from another
-    session. Sessions Hermes did not start still hand it to the user as a
-    doubt.
+    session.
   - A session that asked a question in plain text and ended its turn is
     reported once as waiting for an answer, with the end of its last
     reply. Hermes' model answers it with send only where the user's own
@@ -132,3 +131,10 @@ Revision history for hermes-claude-code-sessions
     user does, and the README has a Windows host section with
     Requirements and Status. The missing-Git-for-Windows message says
     the plugin needs it.
+  - With two Hermes on one host (profiles, or Linux and Hermes Desktop),
+    each judges, reports and answers only the permission requests of
+    sessions it started; it leaves the others untouched, with no doubt
+    and no event. claude_inbox answer refuses a request of a session this
+    Hermes does not follow and says so. When the Hermes that started the
+    session is closed or has lost its state, nobody answers: the hook
+    gives up after 600 s and the session waits at its own prompt.

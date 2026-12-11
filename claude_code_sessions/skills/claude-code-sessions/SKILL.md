@@ -85,8 +85,8 @@ frames the message so the session sees whose word it is. Never invent words or a
 
 ## Permission requests
 
-Sessions started here ask Hermes where Claude Code would prompt; most requests are decided without
-the user, doubtful ones wait in `claude_inbox` `list` (kind `doubt`), announced in one line.
+Sessions this Hermes started ask it where Claude Code would prompt; most requests are decided
+without the user, doubtful ones wait in `claude_inbox` `list` (kind `doubt`), announced in one line.
 
 - Show the user the request (session, host, tool, input) and ask: allow or deny?
 - Call `claude_inbox` `answer` only on the user's explicit word for exactly that request (`id`,
@@ -115,6 +115,6 @@ only while it is open, and only when the Hermes profile has
 ## Statuses
 
 - `ok`: done. `confirm_needed`, `no_session`, `ambiguous`: see above; ask rather than guess.
-- `not_found`: the host, entry, session or project is unknown. `rejected`: the input was refused.
-- `error`: the host or the tool failed; tell the user what `error` says.
+- `not_found`: the host, entry, session or project is unknown. `error`: tell the user what it says.
+- `rejected`: refused, `error` says why; `answer` for a session this Hermes doesn't follow: tell the user.
 - `not_pending`: the permission request no longer waits; pass on its `note` (`claude attach`).

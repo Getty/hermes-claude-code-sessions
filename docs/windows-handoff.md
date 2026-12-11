@@ -173,8 +173,8 @@ Zwischendurch: „Wie steht die Sitzung?" liest das Ergebnis, ohne etwas zu schi
   trotzdem zu Terminal oder tmux, um Dialoge selbst zu bestätigen (k54): als Befund melden.
 - `errors.log` zeigt Versuche von Hermes' Kurator, die Skill des Plugins zu ändern
   („Invalid skill name"): harmlos.
-- Zweifelhafte Freigaben einer Sitzung, die Hermes nicht gestartet hat, landen nur im Eingang,
-  ohne Wecken; „Was liegt bei den Claude-Sitzungen an?" holt sie.
+- Freigabe-Abfragen einer Sitzung, die dieses Hermes nicht gestartet hat, lässt es unberührt:
+  kein Zweifel, kein Eintrag im Eingang (k46). Sie gehören dem Hermes, das die Sitzung startete.
 
 ## 7 Befunde
 
@@ -232,8 +232,9 @@ Hermes führt keinen Admin-Befehl selbst aus. Ein Teil des Tests ist, ob Hermes 
 - `claude` aus npm (`claude.cmd`) startet nicht; nur `claude.exe` vom nativen Installer (k85).
 - `claude_with_*`-Wrapper werden auf Windows-Rechnern abgelehnt (k83); UNC-Ordner
   (`\\server\freigabe`) als Eintrag ebenso.
-- Zwei Hermes auf denselben Windows-Rechner (etwa Linux-Hermes und Desktop): jedes sieht und
-  beantwortet die Freigabe-Anfragen des anderen (k46). Für diesen Test nur ein Hermes.
+- Zwei Hermes auf denselben Windows-Rechner (etwa Linux-Hermes und Desktop): jedes beurteilt nur
+  die Freigabe-Anfragen der Sitzungen, die es selbst gestartet hat (k46); ist das startende Hermes
+  zu, antwortet niemand, und die Sitzung wartet nach höchstens 600 s an ihrer eigenen Abfrage.
 - `send` meldete im Live-Lauf immer „gesendet", nie die Antwort direkt; sie kam über „Wie steht
   die Sitzung?" (k88). Die Boten-Sitzungen bleiben danach einige Minuten in `claude agents`
   gelistet.

@@ -1398,6 +1398,7 @@ def test_inbox_list_keeps_doubts(env):
 @pytest.mark.parametrize("id", ["ev-1", "req-7"])
 @pytest.mark.parametrize("decision", ["allow", "deny"])
 def test_inbox_answer_answers_logs_and_clears(env, id, decision):
+    track_record(env, "box1", S_A.id)  # k46: only the doubt of a session this Hermes tracks is answered
     env.events[:] = [dict(DOUBT), dict(FINISHED)]
     out = env.call("claude_inbox", action="answer", id=id, decision=decision, message="nicht im Build-Ordner", **ASKED)
     assert out["status"] == "ok", out
@@ -1409,6 +1410,7 @@ def test_inbox_answer_answers_logs_and_clears(env, id, decision):
 
 
 def test_inbox_answer_not_pending_clears_doubt(env):
+    track_record(env, "box1", S_A.id)
     env.events[:] = [dict(DOUBT)]
     env.raises["permissions.answer"] = NotPending("box1", "req-7")
     out = env.call("claude_inbox", action="answer", id="ev-1", decision="allow", **ASKED)
@@ -1419,6 +1421,7 @@ def test_inbox_answer_not_pending_clears_doubt(env):
 def test_inbox_answer_not_pending_note_says_how_to_reach_a_session_still_waiting(env):
     """k38 (S5): the hook gives up after 600 s and Claude Code then asks in the session's own
     prompt. The doubt event carries `host` and `session` (the short id); the note names both."""
+    track_record(env, "box1", S_A.id)
     env.events[:] = [dict(DOUBT)]
     env.raises["permissions.answer"] = NotPending("box1", "req-7")
 
@@ -1430,7 +1433,26 @@ def test_inbox_answer_not_pending_note_says_how_to_reach_a_session_still_waiting
     assert "600" in out["note"]
 
 
+@pytest.mark.parametrize("tracked", [None, ("box2", S_A.id), ("box1", S_B.id)],
+                         ids=["not_tracked", "tracked_on_another_host", "another_session_tracked"])
+@pytest.mark.parametrize("id", ["ev-1", "req-7"])
+def test_inbox_answer_rejects_a_doubt_of_a_session_this_hermes_does_not_track(env, id, tracked):
+    """k46: an old doubt event (from before the watcher left foreign requests alone) names a session
+    this Hermes does not track on that host: another Hermes owns the request. Rejected with a German
+    text naming host and session, nothing answered, nothing logged; the stale doubt is discarded."""
+    if tracked:
+        track_record(env, *tracked)
+    env.events[:] = [dict(DOUBT)]
+    out = env.call("claude_inbox", action="answer", id=id, decision="allow", **ASKED)
+    assert out["status"] == "rejected", out
+    assert isinstance(out.get("error"), str) and "box1" in out["error"] and S_A.id in out["error"], out
+    assert env.calls("permissions.answer") == [], "a foreign request was answered"
+    assert judge.decisions(env.hermes.state) == []
+    assert env.events == [], "the stale doubt (it can never be answered here) stayed in the inbox"
+
+
 def test_inbox_answer_unknown_id_or_bad_decision_answers_nothing(env):
+    track_record(env, "box1", S_A.id)
     env.events[:] = [dict(DOUBT), dict(FINISHED)]
     assert env.call("claude_inbox", action="answer", id="ev-9", decision="allow", **ASKED)["status"] == "not_found"
     assert env.call("claude_inbox", action="answer", id="ev-2", decision="allow", **ASKED)["status"] == "not_found"
@@ -1602,7 +1624,7 @@ BROKEN = "hosts:\n  box1: [unclosed\n"
     ("claude_hosts", {"action": "add", "host": "box3", "confirm": True},
      lambda e: e.raises.__setitem__("discovery.discover_commands", RemoteError("box3", "auth")), "box3"),
     ("claude_inbox", {"action": "answer", "id": "ev-1", "decision": "allow", **ASKED},
-     lambda e: (e.events.append(dict(DOUBT)),
+     lambda e: (track_record(e, "box1", S_A.id), e.events.append(dict(DOUBT)),
                 e.raises.__setitem__("permissions.answer", RemoteError("box1", "timeout"))), "box1"),
     ("claude_sessions", {"action": "fly"}, None, "fly"),
     ("claude_inbox", {}, None, "action"),
@@ -1992,6 +2014,7 @@ def test_inbox_answer_needs_user_said_or_interpreted_with_words_else_answers_not
 
 @pytest.mark.parametrize("basis", ["interpreted", "user_said"])
 def test_inbox_answer_frames_the_message(env, basis):
+    track_record(env, "box1", S_A.id)
     env.events[:] = [dict(DOUBT)]
     out = env.call("claude_inbox", action="answer", id="ev-1", decision="deny", message="not in build/",
                    basis=basis, user_words=USER_WORDS)
@@ -2003,6 +2026,7 @@ def test_inbox_answer_frames_the_message(env, basis):
 
 @pytest.mark.parametrize("decision", ["allow", "deny"])
 def test_inbox_answer_without_a_message_frames_the_decision_word(env, decision):
+    track_record(env, "box1", S_A.id)
     env.events[:] = [dict(DOUBT)]
     out = env.call("claude_inbox", action="answer", id="ev-1", decision=decision, **ASKED)
     assert out["status"] == "ok", out

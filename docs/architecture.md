@@ -319,6 +319,18 @@ Jede Entscheidung, die Hermes allein trifft, wird mit Sitzung, Werkzeug, Eingabe
 protokolliert und ist abrufbar **[Vorschlag]**. Sitzungen, die der Maintainer selbst gestartet
 hat, haben den Hook nicht; ihre Freigaben bleiben bei ihnen.
 
+Wem eine Abfrage gehört **[Entscheidung, k46]**: Der Spool auf dem Rechner gehört dem Nutzer, nicht
+einem Hermes; zwei Hermes (Profile oder Rechner, etwa ein Linux-Hermes und Hermes Desktop am selben
+Windows-Rechner) sehen dieselben Abfragen. Eine Abfrage gehört dem Hermes, das die Sitzung gestartet
+hat; sie steht in seinem Plugin-Zustand. Der Watcher beurteilt, meldet und beantwortet nur Abfragen
+eigener Sitzungen; fremde lässt er unberührt und unmarkiert (kein Zweifel, kein Ereignis). Neu
+aufgelistet wird nur, solange ein eigener arbeitender Eintrag seine Sitzungs-UUID noch nicht kennt;
+jede andere unbekannte UUID gilt als fremd. `claude_inbox answer` lehnt die Abfrage einer fremden
+Sitzung ab. Kein Claim-Feld, nichts Neues auf dem Rechner. Grenzen: Ist der Zustand des Starters
+verloren, sein Watcher beendet oder sein Prozess zu, antwortet niemand; der Hook gibt nach höchstens
+600 s auf, und die Sitzung wartet an ihrer eigenen Abfrage (Stufe 3). Zwei Prozesse auf **einem**
+Hermes-Home (Gateway und CLI) trennt das nicht (k92).
+
 ### 6.5 Rückmeldungen an den Maintainer
 
 Antworten, die nachkommen, Fertig-Meldungen und Freigabe-Zweifel wecken Hermes, statt auf

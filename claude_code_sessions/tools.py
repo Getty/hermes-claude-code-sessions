@@ -688,11 +688,23 @@ def _inbox_answer(args: dict, deps: Deps) -> dict:
                   if ev.get("kind") == "doubt" and wanted in (ev.get("id"), ev.get("request_id"))), None)
     if doubt is None:
         raise _not_found("keine offene Freigabe-Abfrage %s (claude_inbox list)" % wanted)
+    session = doubt.get("session") or ""
+    if session not in watcher._tracked(state, doubt["host"]):
+        # k46: the request belongs to the Hermes that started the session (another Hermes, or this one
+        # before the host stopped listing the session); it can never be answered here, so its doubt
+        # leaves the inbox.
+        watcher.discard(state, [doubt["id"]])
+        raise _rejected("Die Abfrage %s gehört zur Sitzung %s, die dieses Hermes auf %s nicht verfolgt: ein "
+                        "anderes Hermes hat sie gestartet, oder der Rechner listet sie nicht mehr. Wartet sie "
+                        "noch, beantworten kann sie nur der Nutzer in der Sitzung selbst (claude attach %s auf "
+                        "%s) oder das Hermes, das sie gestartet hat und verfolgt. Der Zweifel ist aus dem "
+                        "Eingang entfernt: hier kann er nie beantwortet werden."
+                        % (doubt["request_id"], session or "?", doubt["host"], session or "<Kennung>",
+                           doubt["host"]))
     try:
         permissions.answer(deps.remote(doubt["host"]), doubt["request_id"], decision, framed)
     except NotPending:
         watcher.discard(state, [doubt["id"]])
-        session = doubt.get("session") or ""
         attach = "claude attach %s auf %s" % (session, doubt["host"]) if session else \
             "claude attach mit ihrer Kennung auf %s" % doubt["host"]
         return {"status": "not_pending", "id": doubt["id"],
