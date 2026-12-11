@@ -520,6 +520,14 @@ Entscheidung (meine, vorläufig; Bericht „Offene Fragen"):
    UTF-8, damit ein Pfad mit Umlauten heil ankommt (`reg.exe` schreibt sonst in der OEM-Codepage).
    Fehlt Git for Windows: klare Meldung (das Plugin braucht es für Hook, scan und Bote; Claude Code
    selbst kommt laut seiner Doku auch ohne aus und nutzt es für sein Bash-Werkzeug).
+   Randfälle **[Entscheidung, k80]**: `uname -s` mit `Windows_NT` (busybox-w32, uutils als
+   `DefaultShell`) zählt als Windows. Neben `HKLM` und `HKCU` liest das Plugin auch
+   `HKLM\SOFTWARE\WOW6432Node\GitForWindows` (32-Bit-Installer, gleiche Form). Den gefundenen
+   Bash-Pfad prüft es vor der Übernahme; fehlt die Datei, nennt der Fehler den Pfad, statt dass
+   später „claude fehlt" kommt. scoop und ein portables Git schreiben keinen Schlüssel; das Plugin
+   sucht sie nicht und hat keine Einstellung für einen Bash-Pfad, die Fehlermeldung nennt sie und
+   den Ausweg (Git for Windows per Installer). Windows PowerShell 5.1 als `DefaultShell` gilt erst
+   nach einem Live-Lauf auf der Windows-Test-Maschine als getragen; pwsh 7 bleibt nicht vorgesehen.
 2. **Ein fester Befehl für jede `DefaultShell`.** Jeder Aufruf auf einem Windows-Rechner ist
    derselbe konstante Befehl `powershell -NoProfile -NonInteractive -EncodedCommand <Bootstrap>`
    (nur Buchstaben, Ziffern, Leerzeichen und `+/=-`, also unter cmd, PowerShell und Git-Bash

@@ -39,11 +39,34 @@ def box(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
-    for var in ("FAKE_SSH_MODE", "FAKE_SSH_COLLAPSE", "FAKE_GIT_HKLM", "FAKE_GIT_HKCU",
-                "FAKE_GIT_HKLM_TYPE", "FAKE_GIT_HKCU_TYPE"):
+    for var in ("FAKE_SSH_MODE", "FAKE_SSH_COLLAPSE", "FAKE_GIT_HKLM", "FAKE_GIT_HKCU", "FAKE_GIT_WOW",
+                "FAKE_GIT_HKLM_TYPE", "FAKE_GIT_HKCU_TYPE", "FAKE_GIT_WOW_TYPE"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("FAKE_SSH_LOG", str(tmp_path / "ssh.log"))
     monkeypatch.setenv("FAKE_SSH_HEADERS", str(tmp_path / "headers.log"))
+
+
+class Files:
+    """The seam of k80 (see the end of this file): what `discovery.bash_exists(windows, path)` answers.
+    `present` None: every path exists (the k76 tests above); else only the paths in it."""
+
+    def __init__(self):
+        self.present = None
+        self.asked = []
+        self.remotes = []
+
+    def __call__(self, remote, path):
+        self.asked.append(path)
+        self.remotes.append(remote)
+        return self.present is None or path in self.present
+
+
+@pytest.fixture(autouse=True)
+def files(monkeypatch):
+    seen = Files()
+    # raising=False: before k80 the function does not exist yet, and the k76 tests must stay green.
+    monkeypatch.setattr(mods()[0], "bash_exists", seen, raising=False)
+    return seen
 
 
 def probe_remote(**kw):
@@ -162,3 +185,191 @@ def test_a_reg_expand_sz_under_hklm_does_not_hide_a_valid_reg_sz_under_hkcu(monk
     monkeypatch.setenv("FAKE_GIT_HKCU", r"C:\Users\agent\AppData\Local\Programs\Git")
     discovery, _ = mods()
     assert discovery.detect_os(probe_remote()).bash == r"C:\Users\agent\AppData\Local\Programs\Git\bin\bash.exe"
+
+
+# --- k80 (docs/architecture.md 7.2 point 1, "Randfälle"): edge cases of the detection ---------
+#
+# THE SEAM the worker takes: `discovery.bash_exists(windows_remote, path) -> bool`, True when the
+# file `path` (a Windows path, here `<InstallPath>\\bin\\bash.exe`) exists on the host. detect_os
+# calls it as `discovery.bash_exists(...)` (looked up in the module, so the tests replace it there),
+# with a Remote whose `os` is "windows", once per found path in key order, and stops at the first
+# True. It goes through `run_native` (tests/unit/test_bash_exists.py), never through the bash under
+# test. The tests here replace it by `Files` (above); the k76 tests above get "everything exists".
+
+WOW_GIT = r"C:\Program Files (x86)\Git"
+WOW_BASH = WOW_GIT + r"\bin\bash.exe"
+USER_GIT = r"C:\Users\agent\AppData\Local\Programs\Git"
+USER_BASH = USER_GIT + r"\bin\bash.exe"
+
+
+def queried_keys(tmp_path):
+    """The registry keys `reg query` was asked for, in order (decoded from the bootstrap headers)."""
+    import sys
+
+    sys.path.insert(0, str(TESTS))
+    import winboot
+
+    keys = []
+    for line in (tmp_path / "headers.log").read_bytes().splitlines():
+        exe, argstr, _, _ = winboot.decode_header(line)
+        if exe.lower() in ("reg", "reg.exe"):
+            keys.append(winboot.split_command_line(argstr)[1])
+    return keys
+
+
+@pytest.mark.parametrize("shell", ["busybox"])
+def test_uname_windows_nt_counts_as_windows_and_the_registry_follows(monkeypatch, tmp_path, shell):
+    monkeypatch.setenv("FAKE_WIN_SHELL", shell)
+    monkeypatch.setenv("FAKE_GIT_HKLM", GIT)
+    discovery, remote = mods()
+    info = discovery.detect_os(probe_remote())
+    assert (info.os, info.bash) == ("windows", BASH)
+    assert sent_commands(tmp_path)[0] == discovery.PROBE_COMMAND
+    assert queried_keys(tmp_path) == [r"HKLM\SOFTWARE\GitForWindows"]
+
+
+def test_windows_nt_without_git_is_git_for_windows_missing_not_posix(monkeypatch):
+    monkeypatch.setenv("FAKE_WIN_SHELL", "busybox")
+    discovery, _ = mods()
+    with pytest.raises(discovery.GitForWindowsMissing, match="Git for Windows"):
+        discovery.detect_os(probe_remote())
+
+
+def test_a_darwin_uname_stays_posix_and_asks_for_nothing_more(monkeypatch, tmp_path, files):
+    # a posix shell prints Darwin; the host is no Windows host and no file is checked
+    discovery, _ = mods()
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    ssh = fake / "ssh_darwin"
+    ssh.write_text("#!/bin/sh\nprintf 'Darwin\\n'\n")
+    ssh.chmod(0o755)
+    info = discovery.detect_os(mods()[1].Remote(host="mac1", ssh=(str(ssh),)))
+    assert (info.os, info.bash) == ("posix", None)
+    assert files.asked == []
+
+
+def test_linux_host_checks_no_file_and_reads_no_key(monkeypatch, tmp_path, files):
+    monkeypatch.setenv("FAKE_WIN_SHELL", "linux")
+    discovery, _ = mods()
+    assert discovery.detect_os(probe_remote()).os == "posix"
+    assert files.asked == []
+    assert len(sent_commands(tmp_path)) == 1
+
+
+def test_a_host_with_only_the_wow6432node_key_is_found(monkeypatch, tmp_path):
+    monkeypatch.setenv("FAKE_WIN_SHELL", "cmd")
+    monkeypatch.setenv("FAKE_GIT_WOW", WOW_GIT)
+    discovery, _ = mods()
+    info = discovery.detect_os(probe_remote())
+    assert (info.os, info.bash) == ("windows", WOW_BASH)
+
+
+def test_the_keys_are_read_in_order_hklm_then_wow6432node_then_hkcu(monkeypatch, tmp_path):
+    monkeypatch.setenv("FAKE_WIN_SHELL", "cmd")
+    discovery, _ = mods()
+    with pytest.raises(discovery.GitForWindowsMissing):
+        discovery.detect_os(probe_remote())  # no key at all: all three are asked, none skipped
+    assert [k.upper() for k in queried_keys(tmp_path)] == [
+        r"HKLM\SOFTWARE\GITFORWINDOWS",
+        r"HKLM\SOFTWARE\WOW6432NODE\GITFORWINDOWS",
+        r"HKCU\SOFTWARE\GITFORWINDOWS",
+    ]
+
+
+def test_hklm_beats_wow6432node_beats_hkcu(monkeypatch):
+    monkeypatch.setenv("FAKE_WIN_SHELL", "cmd")
+    discovery, _ = mods()
+    monkeypatch.setenv("FAKE_GIT_HKCU", USER_GIT)
+    assert discovery.detect_os(probe_remote()).bash == USER_BASH
+    monkeypatch.setenv("FAKE_GIT_WOW", WOW_GIT)
+    assert discovery.detect_os(probe_remote()).bash == WOW_BASH
+    monkeypatch.setenv("FAKE_GIT_HKLM", GIT)
+    assert discovery.detect_os(probe_remote()).bash == BASH
+
+
+def test_a_reg_expand_sz_under_wow6432node_counts_as_no_value(monkeypatch):
+    monkeypatch.setenv("FAKE_WIN_SHELL", "cmd")
+    monkeypatch.setenv("FAKE_GIT_WOW", r"%ProgramFiles(x86)%\Git")
+    monkeypatch.setenv("FAKE_GIT_WOW_TYPE", "REG_EXPAND_SZ")
+    discovery, _ = mods()
+    with pytest.raises(discovery.GitForWindowsMissing, match="Git for Windows"):
+        discovery.detect_os(probe_remote())
+
+
+def test_a_reg_expand_sz_under_wow6432node_does_not_hide_a_valid_hkcu(monkeypatch):
+    monkeypatch.setenv("FAKE_WIN_SHELL", "cmd")
+    monkeypatch.setenv("FAKE_GIT_WOW", r"%ProgramFiles(x86)%\Git")
+    monkeypatch.setenv("FAKE_GIT_WOW_TYPE", "REG_EXPAND_SZ")
+    monkeypatch.setenv("FAKE_GIT_HKCU", USER_GIT)
+    discovery, _ = mods()
+    assert discovery.detect_os(probe_remote()).bash == USER_BASH
+
+
+def test_the_found_path_is_checked_on_the_windows_host_before_it_is_taken(monkeypatch, files):
+    monkeypatch.setenv("FAKE_WIN_SHELL", "cmd")
+    monkeypatch.setenv("FAKE_GIT_HKLM", GIT)
+    discovery, _ = mods()
+    assert discovery.detect_os(probe_remote()).bash == BASH
+    assert files.asked == [BASH]
+    assert [r.os for r in files.remotes] == ["windows"]
+
+
+def test_a_key_whose_file_is_missing_is_skipped_for_a_later_key_that_exists(monkeypatch, files):
+    monkeypatch.setenv("FAKE_WIN_SHELL", "cmd")
+    monkeypatch.setenv("FAKE_GIT_HKLM", GIT)
+    monkeypatch.setenv("FAKE_GIT_WOW", WOW_GIT)
+    monkeypatch.setenv("FAKE_GIT_HKCU", USER_GIT)
+    files.present = {USER_BASH}
+    discovery, _ = mods()
+    assert discovery.detect_os(probe_remote()).bash == USER_BASH
+    assert files.asked == [BASH, WOW_BASH, USER_BASH]
+
+
+def test_the_first_key_whose_file_exists_wins_and_later_ones_are_not_checked(monkeypatch, files):
+    monkeypatch.setenv("FAKE_WIN_SHELL", "cmd")
+    monkeypatch.setenv("FAKE_GIT_HKLM", GIT)
+    monkeypatch.setenv("FAKE_GIT_WOW", WOW_GIT)
+    monkeypatch.setenv("FAKE_GIT_HKCU", USER_GIT)
+    files.present = {WOW_BASH, USER_BASH}
+    discovery, _ = mods()
+    assert discovery.detect_os(probe_remote()).bash == WOW_BASH
+    assert files.asked == [BASH, WOW_BASH]
+
+
+def test_keys_found_but_no_file_names_every_checked_path(monkeypatch, files):
+    monkeypatch.setenv("FAKE_WIN_SHELL", "powershell")
+    monkeypatch.setenv("FAKE_GIT_HKLM", GIT)
+    monkeypatch.setenv("FAKE_GIT_HKCU", USER_GIT)
+    files.present = set()
+    discovery, _ = mods()
+    with pytest.raises(discovery.GitForWindowsMissing) as caught:
+        discovery.detect_os(probe_remote())
+    text = str(caught.value)
+    assert BASH in text and USER_BASH in text
+    assert "bash.exe" in text and "win1" in text
+    assert files.asked == [BASH, USER_BASH]
+
+
+def test_a_single_key_without_its_file_names_that_path(monkeypatch, files):
+    monkeypatch.setenv("FAKE_WIN_SHELL", "cmd")
+    monkeypatch.setenv("FAKE_GIT_WOW", WOW_GIT)
+    files.present = set()
+    discovery, _ = mods()
+    with pytest.raises(discovery.GitForWindowsMissing, match=re.escape(WOW_BASH)):
+        discovery.detect_os(probe_remote())
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_no_key_at_all_says_where_was_looked_what_is_not_searched_and_the_way_out(monkeypatch, shell):
+    monkeypatch.setenv("FAKE_WIN_SHELL", shell)
+    discovery, _ = mods()
+    with pytest.raises(discovery.GitForWindowsMissing) as caught:
+        discovery.detect_os(probe_remote())
+    text = str(caught.value)
+    low = text.lower()
+    assert "Git for Windows" in text
+    assert "WOW6432Node" in text                    # among the places looked
+    assert "scoop" in low and "portabl" in low      # named as not searched (portable / portables)
+    assert "Installer" in text                      # the way out: Git for Windows with its installer
+    for setting in ("config", "konfig", "ssh_command", "bash_path"):
+        assert setting not in low, "the message must offer no setting: %r" % setting

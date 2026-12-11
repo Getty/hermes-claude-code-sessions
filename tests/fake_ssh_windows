@@ -12,10 +12,10 @@ Windows side by what the command is:
   trailer "\\n<marker> rc=<n>\\n" and exit like the bootstrap does. The bootstrap prints no
   start marker of its own: the program (bash -lc script) does, as on a posix host. A `reg`
   program answers `reg query <HKLM|HKCU>\\SOFTWARE\\GitForWindows /v InstallPath` from
-  FAKE_GIT_HKLM / FAKE_GIT_HKCU (value unset: key not found, rc 1), in reg.exe's output format
-  (value type REG_SZ, or the one in FAKE_GIT_HKLM_TYPE / FAKE_GIT_HKCU_TYPE).
+  FAKE_GIT_HKLM / FAKE_GIT_WOW (HKLM\\SOFTWARE\\WOW6432Node\\GitForWindows) / FAKE_GIT_HKCU (value unset: key not found, rc 1), in reg.exe's output format
+  (value type REG_SZ, or the one in FAKE_GIT_<key>_TYPE).
 * any other command (the OS probe): answered by the DefaultShell in FAKE_WIN_SHELL:
-  "linux" (default; really run with `sh -c`), "gitbash" (prints the MINGW uname),
+  "linux" (default; really run with `sh -c`), "gitbash" (prints the MINGW uname), "busybox" (prints `Windows_NT`, rc 0),
   "cmd" and "powershell" (the command is not a program there: their "not recognized" error, rc 1).
 
 Switches (environment):
@@ -98,14 +98,16 @@ def reg_query(argv):
         return None
     for key in argv:
         k = key.replace("/", "\\").upper()
-        for short, long_, var in (("HKLM", "HKEY_LOCAL_MACHINE", "FAKE_GIT_HKLM"),
-                                  ("HKCU", "HKEY_CURRENT_USER", "FAKE_GIT_HKCU")):
-            if k in (short + "\\SOFTWARE\\GITFORWINDOWS", long_ + "\\SOFTWARE\\GITFORWINDOWS"):
+        for short, long_, sub, var in (("HKLM", "HKEY_LOCAL_MACHINE", "SOFTWARE\\GitForWindows", "FAKE_GIT_HKLM"),
+                                       ("HKLM", "HKEY_LOCAL_MACHINE", "SOFTWARE\\WOW6432Node\\GitForWindows",
+                                        "FAKE_GIT_WOW"),
+                                       ("HKCU", "HKEY_CURRENT_USER", "SOFTWARE\\GitForWindows", "FAKE_GIT_HKCU")):
+            if k in (short + "\\" + sub.upper(), long_ + "\\" + sub.upper()):
                 value = os.environ.get(var)
                 if value is None:
                     return 1, b"", b"ERROR: The system was unable to find the specified registry key or value.\r\n"
-                text = "\r\n%s\\SOFTWARE\\GitForWindows\r\n    InstallPath    %s    %s\r\n\r\n" % (
-                    long_, os.environ.get(var + "_TYPE", "REG_SZ"), value)
+                text = "\r\n%s\\%s\r\n    InstallPath    %s    %s\r\n\r\n" % (
+                    long_, sub, os.environ.get(var + "_TYPE", "REG_SZ"), value)
                 return 0, text.encode("utf-8"), b""
     return None
 
@@ -176,6 +178,9 @@ def probe():
     word = command.split(" ")[0]
     if shell == "gitbash":
         out("MINGW64_NT-10.0-20348\n")
+        finish(0)
+    if shell == "busybox":  # busybox-w32, uutils: a Windows-native uname
+        out("Windows_NT\n")
         finish(0)
     if shell == "cmd":
         sys.stderr.write("'%s' is not recognized as an internal or external command,\r\n"

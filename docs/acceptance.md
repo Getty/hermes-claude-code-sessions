@@ -362,3 +362,16 @@ fragt" als Wort des Nutzers. Erwartet: `interpreted` mit diesen Worten als `user
 ## Nicht geprüft
 
 Alles in diesem Abschnitt bis zum ersten Lauf; auch Windows.
+
+# Windows-Erkennung: Randfälle und PowerShell 5.1 als `DefaultShell` (k80)
+
+Noch nicht gefahren. Offen ist die Live-Prüfung auf dem Windows-Testrechner mit **Windows PowerShell 5.1**
+als `DefaultShell` des OpenSSH-Servers (pwsh 7 bleibt „nicht vorgesehen“, architecture §7.2).
+1. `claude_hosts add` für den Rechner, danach `scan`, `start` mit Falle, `send`, `result`, `stop`, `remove`;
+   dazu der lange Prompt, die `.mcp.json`-Bestätigung und die Berechtigungsabfrage (in k79 nicht gefahren).
+2. **Erwartet:** `add` erkennt Windows (`uname` ist dort kein Programm), findet Git for Windows über die
+   Schlüssel in der Reihenfolge HKLM, HKLM\WOW6432Node, HKCU und nimmt den ersten Pfad, dessen `bash.exe`
+   es gibt; alle Schritte laufen wie unter Git-Bash. Danach ist keine Sitzung übrig und die `DefaultShell`
+   wieder wie vorher.
+Nicht gefahren: `uname -s` mit `Windows_NT` (busybox-w32, uutils) und ein Rechner mit nur dem
+WOW6432Node-Schlüssel; beides ist nur durch Fake-ssh-Tests belegt. Status: nicht gefahren.

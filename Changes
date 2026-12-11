@@ -75,14 +75,18 @@ Revision history for hermes-claude-code-sessions
     answers reach the remote machine with LF line ends, so bash runs them.
   - On Windows the ssh calls start without a console window, so Hermes
     Desktop opens none per call.
-  - claude_hosts add detects a Windows host (probe `uname -s`) and records
-    its os and the Git for Windows bash found in the registry (REG_SZ
-    values only, read as UTF-8); without Git for Windows it reports a
-    clear error. Every call to such a host goes through one constant
-    PowerShell command, passes the script to Git-Bash on stdin and takes
-    the exit code from a trailer line. This works with the host's
-    DefaultShell set to Git-Bash or left at cmd.exe. Not exercised on
-    Windows beyond one test machine.
+  - claude_hosts add detects a Windows host (probe `uname -s`, Windows_NT
+    from busybox-w32 counts too) and records its os and the Git for
+    Windows bash found in the registry (REG_SZ values only, read as
+    UTF-8): HKLM, then HKLM\WOW6432Node for the 32-bit installer, then
+    HKCU, the first whose bash.exe exists. A registered Git whose bash.exe
+    is missing is reported with the path; without any key the error names
+    scoop and portable Git (not searched, no setting for a bash path) and
+    the way out, Git for Windows from its installer. Every call to such a
+    host goes through one constant PowerShell command, passes the script to
+    Git-Bash on stdin and takes the exit code from a trailer line. This
+    works with the host's DefaultShell set to Git-Bash or left at cmd.exe.
+    Not exercised on Windows beyond one test machine.
   - Folders on Windows hosts are written C:/... (C:\... and /c/... are
     accepted and normalised; UNC and relative paths are rejected). Sessions
     match their entry regardless of case, the scan finds project folders on

@@ -101,7 +101,11 @@ profile (`%USERPROFILE%`) and saves the host. What it can report, and the fix:
   name wrong (step 1), or the host key not yet accepted (the `accept-new` line in step 2).
   With `cannot start ssh`: the ssh program is not found, set `ssh_command` (step 5).
 - `ssh to <host> failed: timeout`: no answer; check the network, sshd and the firewall rule.
-- Windows machine without Git for Windows: install Git for Windows (step 4), then `add` again.
+- Windows machine without Git for Windows: install Git for Windows with its installer (step 4),
+  then `add` again. The plugin finds Git only through the installer's registry entry (64- and
+  32-bit); a Git from scoop or a portable Git is not found.
+- Git for Windows registered, but its `bash.exe` missing (the error names the path): repair or
+  reinstall Git for Windows with its installer, then `add` again.
 - Claude Code missing on the host (`claude` not found): install it with the native installer
   (step 4); check with `ssh user@host claude --version`.
 - `warning` that the messenger command does not answer: its test call (`claude -p --model haiku`)

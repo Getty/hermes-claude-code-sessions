@@ -50,10 +50,12 @@ _SCAN_WINDOWS = _SCAN.replace("case $root in /*)", "case $root in /*|[A-Za-z]:/*
 
 # The OS probe, sent as the plain ssh command: a posix shell and Git-Bash run it (Git-Bash says
 # MINGW64_NT-...); cmd.exe and PowerShell find no such program and fail. No character any of them
-# reads specially.
+# reads specially. busybox-w32 and uutils as DefaultShell say Windows_NT (k80).
 PROBE_COMMAND = "uname -s"
-_WINDOWS_UNAME = re.compile(r"^(MINGW|MSYS|CYGWIN)", re.MULTILINE)
-_GIT_KEYS = (r"HKLM\SOFTWARE\GitForWindows", r"HKCU\SOFTWARE\GitForWindows")
+_WINDOWS_UNAME = re.compile(r"^(MINGW|MSYS|CYGWIN|Windows_NT)", re.MULTILINE)
+# In this order (k80): the 64-bit installer, the 32-bit one (same form), a per-user install.
+_GIT_KEYS = (r"HKLM\SOFTWARE\GitForWindows", r"HKLM\SOFTWARE\WOW6432Node\GitForWindows",
+             r"HKCU\SOFTWARE\GitForWindows")
 # REG_SZ only, as the Git for Windows installer writes it: reg.exe shows a REG_EXPAND_SZ unexpanded
 # (%ProgramFiles%\Git), and expanding it would need the host's environment; such a value counts
 # as none. [ \t], not \s: an empty value must not reach into the next line.
@@ -97,21 +99,31 @@ class HostOs:
 
 def detect_os(remote: Remote) -> HostOs:
     """posix or Windows, and on Windows the Git-Bash to run every script with (docs/architecture.md
-    7.2 point 1). Git for Windows: InstallPath under HKLM, then HKCU; not usr\\bin\\bash.exe and
-    not a bare `bash`, which may be WSL's."""
+    7.2 point 1). Git for Windows: InstallPath under the keys of _GIT_KEYS in their order, the first
+    whose bin\\bash.exe exists (k80); not usr\\bin\\bash.exe and not a bare `bash`, which may be
+    WSL's. scoop and a portable Git write no key and are not searched."""
     probe = run_raw(remote, PROBE_COMMAND)
     if probe.rc == 0 and not _WINDOWS_UNAME.search(probe.out):
         return HostOs("posix")
     windows = dataclasses.replace(remote, os="windows", bash=None)
+    checked = []
     for key in _GIT_KEYS:
         bash = git_bash_at(windows, key)
         if bash:
-            return HostOs("windows", bash)
+            checked.append(bash)
+            if bash_exists(windows, bash):
+                return HostOs("windows", bash)
+    if checked:
+        raise GitForWindowsMissing(
+            "%s: Git for Windows ist in der Registry eingetragen, aber seine Git-Bash fehlt (nicht "
+            "gefunden: %s). Git for Windows mit seinem Installer neu einrichten oder reparieren."
+            % (remote.host, ", ".join(checked)))
     raise GitForWindowsMissing(
         "%s ist ein Windows-Rechner ohne Git for Windows (kein InstallPath vom Typ REG_SZ unter "
-        "HKLM oder HKCU SOFTWARE\\GitForWindows); dieses Werkzeug braucht es dort, weil Hook, "
-        "Projektsuche und Bote in Git-Bash laufen. Die Installation ist nicht Teil dieses "
-        "Werkzeugs." % remote.host)
+        "%s); dieses Werkzeug braucht es dort, weil Hook, Projektsuche und Bote in Git-Bash laufen. "
+        "Ein Git aus scoop oder ein portables Git trägt sich dort nicht ein und wird nicht gesucht. "
+        "Ausweg: Git for Windows mit seinem Installer einrichten; die Installation ist nicht Teil "
+        "dieses Werkzeugs." % (remote.host, ", ".join(_GIT_KEYS)))
 
 
 def git_bash_at(windows: Remote, key: str) -> str | None:
@@ -120,6 +132,21 @@ def git_bash_at(windows: Remote, key: str) -> str | None:
     done = run_native(windows, ["reg", "query", key, "/v", "InstallPath"])
     found = _INSTALL_PATH.search(done.out) if done.rc == 0 else None
     return ntpath.join(found.group(1), "bin", "bash.exe") if found else None
+
+
+# The characters PowerShell ends a '...' string with: the ASCII quote and the typographic ones.
+_PS_QUOTES = re.compile("['\u2018\u2019\u201a\u201b]")
+
+
+def bash_exists(windows: Remote, path: str) -> bool:
+    """Whether the file `path` exists on a Windows host (k80), asked through the bootstrap and not
+    through the Git-Bash in question. PowerShell, the bootstrap's own: the path stands in a '...'
+    string, each quote character doubled, so no character of a Windows path is read specially, and
+    the command line carries no `"` (list2cmdline only quotes it); cmd's `if exist` would expand a
+    `%` in the path. rc 0: it exists; ssh's failures stay a RemoteError."""
+    script = "if([IO.File]::Exists('%s')){exit 0};exit 1" % _PS_QUOTES.sub(lambda m: m.group(0) * 2, path)
+    done = run_native(windows, ["powershell", "-NoProfile", "-NonInteractive", "-Command", script])
+    return done.rc == 0
 
 
 @dataclass
