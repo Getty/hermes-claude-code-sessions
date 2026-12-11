@@ -1,0 +1,32 @@
+---
+claimed_at: 2026-12-11T08:29:45Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-11T08:29:50Z
+created: 2026-12-08T11:25:02Z
+id: 46
+priority: high
+started: 2026-12-11T07:55:58Z
+status: done
+tags:
+- permissions
+- watcher
+title: Two Hermes against the same permission spool (G3)
+updated: 2026-12-11T08:29:50Z
+---
+
+Review finding (not now), gate G3. Two Hermes instances (profiles or machines) watching the same host share the hook spool: both judge and answer the same request, or one discards the other's answer. Decide ownership of a request (claim per instance) and test with two watchers on one spool.
+
+Seen live in k79 (Windows target): a Linux Hermes and a Hermes on the Windows machine itself (localhost) on the same host; the second listed and answered a doubt of a session the first started, the first saw its request as not_pending. Realistic: Linux Hermes + Hermes Desktop on one Windows machine. Priority raised to high. (Duplicate k86 archived.)
+
+2026-12-11 04:57 Entscheidung (Hub, 2026-12-11, Getty kann widersprechen): Eine Abfrage gehört dem Hermes, das die Sitzung gestartet hat (sie steht in seinem Plugin-Zustand). Der Watcher beurteilt, meldet und beantwortet nur Abfragen eigener Sitzungen; fremde lässt er unberührt und unmarkiert (kein Zweifel, kein Ereignis). Neu aufgelistet wird nur, solange ein eigener arbeitender Eintrag seine Sitzungs-UUID noch nicht kennt; jede andere unbekannte UUID gilt als fremd. claude_inbox answer lehnt die Abfrage einer fremden Sitzung klar ab. Kein Claim-Feld, nichts Neues auf dem Rechner. Grenzen, ausdrücklich: ist der Zustand des Starters verloren, sein Watcher beendet oder sein Prozess zu, antwortet niemand; der Hook gibt nach höchstens 600 s auf und die Sitzung wartet an ihrer eigenen Abfrage (§6.4 Stufe 3). Zwei Prozesse auf einem Hermes-Home trennt das nicht: Karte k92. Test: zwei Watcher mit getrenntem Zustand an einem Spool, jede Abfrage genau einmal beurteilt, vom Starter. Grund: der Zustand kennt die Eigentümerschaft schon; ein fremdes Hermes kennt weder Gesamtauftrag noch Eintrag und kann nicht dagegen urteilen; keine Einstellung, kein Schlüssel.
+
+2026-12-11 08:01 Test step done (red, no plugin code): tests/unit/test_watcher.py (foreign request untouched, AskUserQuestion untouched, two watchers on one spool, no re-list for a foreign UUID, one re-list for an own record without UUID; doubt-source tests moved to own-session doubts) and tests/unit/test_tools.py (inbox answer rejects a doubt of an untracked session; answering tests now track the session). make test: 11 failed (the new ones), 1401 passed. Worker step next.
+
+2026-12-11 08:03 Worker step started: watcher leaves foreign requests alone (no doubt), re-lists only while an own working record lacks its UUID; claude_inbox answer rejects a doubt of an untracked session and discards it.
+
+2026-12-11 08:09 Worker step done (no commit). watcher.py: _requests decides only requests of own tracked sessions (foreign ones skipped: no model call, doubt, event, answer, AskUserQuestion denial or judged mark); re-lists for an unknown UUID only while an own working record lacks its UUID (_uuid_missing); _decide no longer has the owner-None doubt branch, _short_id removed; module docstring updated. tools.py _inbox_answer: a doubt whose session is not tracked on its host is rejected (German text naming request, session, host, claude attach) and discarded from the inbox (coordinator's choice; no test asserts the discard). SKILL.md (120 lines kept) and README.md say a request belongs to the starting Hermes; README names the limit (starter closed or state lost: nobody answers, hook gives up after 600 s, session waits at its own prompt). docs/hermes-interfaces.md: no Hermes interface touched, unchanged. make test: 1412 passed, exit 0. Pin a6d60eda. Not exercised on Windows.
+
+2026-12-11 08:25 Review findings 1+2 fixed by the worker (no commit): tools.py _inbox_answer rejection now true for both cases (the session is not one this Hermes follows on the host: another Hermes started it, or the host no longer lists it), host, session and claude attach still named, discard kept. SKILL.md Statuses: rejected = refused, error says why; answer for a session this Hermes doesn't follow: tell the user (error line merged into the not_found line, 120 lines kept). make test: 1413 passed, exit 0 (includes the test-writer's new test). Pin a6d60eda; not exercised on Windows.
+
+2026-12-11 08:29 Committed 6a6f713 (local, not pushed). make test 1413 passed before the commit; Changes entry added.
