@@ -1,0 +1,14 @@
+---
+class: standard
+created: 2026-12-19T23:50:57Z
+id: 104
+priority: medium
+status: backlog
+tags:
+- windows
+- paths
+title: 'Windows: 8.3 short names, junctions and trust key case on a real Windows host'
+updated: 2026-12-19T23:50:57Z
+---
+
+Split off k84 (the (b) part, agentdev k39). Only checkable on Windows: B the k68 home/parent rejection is bypassed by 8.3 short names (C:/Users/JOEXAM~1) and the junction C:/Documents and Settings/<user>; resolving them needs the host (cygpath -l or comparing the resolved folder). C trusted_in treats a c:/ key as covering C:/ while Claude Code likely looks keys up exactly: verify on Windows what key Claude Code writes and reads, then align. Handbook step in docs/windows-acceptance.md; the finding comes back here. Check: make test, live on Windows.
