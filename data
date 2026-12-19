@@ -1,0 +1,61 @@
+---
+claimed_at: 2026-12-19T23:52:48Z
+claimed_by: agentdev-k39
+class: standard
+completed: 2026-12-19T23:41:20Z
+created: 2026-12-19T21:44:06Z
+depends_on:
+- 101
+id: 102
+priority: high
+started: 2026-12-19T22:32:07Z
+status: done
+tags:
+- watcher
+- sessions
+title: 'Follow a foreign session: claude_sessions follow / unfollow'
+updated: 2026-12-19T23:52:48Z
+---
+
+From hub card agent-developer k39 (point 2; part B of its brief). Built against Hermes v1.0.7 (k101 first).
+
+A running foreign Claude Code session on a known host (started by hand with claude --bg, or by another agent over ssh) is taken into the watcher on request. Its finish (done), failed and blocked are reported like those of own sessions: event in claude_inbox, wake of the conversation the follow came from.
+
+Fixed:
+- Permissions stay with the starter (architecture 6.4, k46). A followed session never owns spool requests: not judged, marked or answered here; claude_inbox answer refuses them. _owners()/_uuid_missing() derive ownership from watch_sessions today: a followed record there must be excluded. Red test first.
+- blocked of a followed session is reported as a hang like 6.4 stage 3 ("<session> on <host> waits for a permission; claude attach <id>"), once per hang (k30).
+- Explicit, for one session (short id or name, host). Following an own session is a non-event (already tracked).
+- unfollow: out of the watcher without stopping it.
+- Hermes restart: followed sessions resume like own ones (k37, resume).
+- claude_sessions list shows own, followed, foreign.
+- Name distinct from watcher.adopt (messenger hand-over).
+
+Design decisions are written by the main agent into docs/architecture.md as [Vorschlag, k39]. docs/acceptance.md gets a scenario "Sitzung übernehmen". Live check on Linux against the v1.0.7 pin in .dev. Not exercised on Windows. Not built: k100 overview page, a second session kind (Codex).
+
+2026-12-19 22:32 Entwurf: docs/architecture.md §6.8 [Vorschlag, k39] (Hauptagent, noch nicht committet). Schritt 1: rote Tests (hccs-test-writer).
+
+2026-12-19 22:42 Schritt 1 (hccs-test-writer): rote Tests geschrieben in tests/unit/test_watcher.py, test_tools.py, test_skill.py, test_confirm_gate.py; Aufzaehlung der Aktionen in test_tools.py und tests/contract/test_tools_contract.py um follow/unfollow erweitert. make test: 59 failed, 1744 passed (1730 alte + 14 neue, die schon gruen sind: Wachposten). Nichts in claude_code_sessions/ geaendert. SKILL.md hat 120 Zeilen = MAX_LINES in test_skill.py: der Worker muss kuerzen oder das Limit anheben lassen.
+
+2026-12-19 22:43 Schritt 1 erledigt: rote Tests (make test: 59 failed, 1744 passed; tests/unit/test_watcher.py, test_tools.py, test_skill.py, test_confirm_gate.py, tests/contract/test_tools_contract.py). Schritt 2: Bau (hccs-worker).
+
+2026-12-19 22:48 Schritt 2 (hccs-worker) begonnen: Ausgang make test 59 failed, 1744 passed gegen Hermes v1.0.7 (364f6582). Bau in watcher.py (follow/unfollow/tracking, Eigentum nur aus eigenen Datensaetzen, Meldungen verfolgter Sitzungen), tools.py (follow/unfollow, tracking in list, stop/answer ueber tracking), Skill, README.
+
+2026-12-19 23:03 Schritt 2 (hccs-worker) gebaut, nicht committet: watcher.py (follow/unfollow/tracking; _owners/_uuid_missing ohne verfolgte Datensaetze; keine claude logs fuer verfolgte; Haenger jeder blocked-Form ausser Frage, zwei Listen ohne Spool-Abfrage; Texte mit 'followed', Kopf <= 600), tools.py (follow/unfollow ueber _managed, tracking in list, stop und claude_inbox answer ueber watcher.tracking, Schema), SKILL.md (follow-Regel; 120 Zeilen durch kuerzere Absaetze: Einleitung, open-Punkt, Freigabe-Dialog, Wecken), README.md. make test: 1803 passed (vorher 59 failed, 1744 passed), Hermes v1.0.7 (364f6582). Nicht unter Windows ausgefuehrt, kein Live-Lauf. Bereit fuer Review.
+
+2026-12-19 23:03 Schritt 2 erledigt: Bau (watcher.follow/unfollow/tracking, claude_sessions follow/unfollow, list tracking, Skill, README); make test 1803 passed (Worker). Schritt 3: Abnahme-Szenario docs/acceptance.md und Live-Prüfung (hccs-test-writer).
+
+2026-12-19 23:14 Schritt 3 (hccs-test-writer) erledigt: tests/live/test_follow_live.py (2 Live-Laeufe gruen, Claude Code 2.1.353, Hermes v1.0.7), docs/acceptance.md Abschnitt Sitzung uebernehmen; make test 1803 passed. Rand: unfollow-Antwort traegt tracking followed, danach foreign. Nicht unter Windows ausgefuehrt.
+
+2026-12-19 23:20 Fix (hccs-worker): _sessions_unfollow in claude_code_sessions/tools.py meldet nach dem Loslassen tracking foreign statt followed (6.8: Beziehung nach dem Aufruf, wie list). _sessions_follow geprueft: eigene Sitzung own (beide Wege), verfolgte followed, haelt die Regel. pytest -k follow: vorher 3 failed, 25 passed; danach 28 passed. make test: 1803 passed, Hermes v1.0.7 (364f6582). Nicht unter Windows ausgefuehrt.
+
+2026-12-19 23:22 Schritt 3 nachgezogen (hccs-test-writer): Live-Lauf 2026-12-20 nach der unfollow-Korrektur gruen (1 passed, 92 s), Schritt g prueft tracking foreign; claude agents --json --all kennt keine Sitzung dieses Laufs; docs/acceptance.md aktualisiert. Nicht unter Windows ausgefuehrt.
+
+Schritt: Review. Entwurf §6.8 [Vorschlag, k39], Bau follow/unfollow/tracking, Skill, README, Tests (unit, contract, live tests/live/test_follow_live.py), docs/acceptance.md Szenario k102. Worker: make test 1803 passed; Live 1 passed (92 s), alle Sitzungen gestoppt und entfernt.
+
+2026-12-19 23:30 Review (hccs-reviewer): pass, nichts blockierend. make test 1803 passed; Live 1 passed (102.78 s), keine Sitzung übrig. Rot-zuerst nachgewiesen (HEAD-Code + neue Tests: 57 failed). Befunde: (1) Hänger-Test prüft den followed-Text nicht, (2) kein Längentest der drei neuen followed-Köpfe gegen die 600-Grenze, (3) Docstring _tracked_record veraltet. Werden vor dem Commit geschlossen, danach kurzes Re-Review.
+
+2026-12-19 23:40 Re-Review (hccs-reviewer): pass. Befunde 1-3 geschlossen (Hänger-Test prüft followed, Längentest der drei followed-Köpfe, Docstring). make test 1812 passed. Schritt: Commit (hccs-release-manager).
+
+2026-12-19 23:41 Committed as 54561ca (Let claude_sessions follow and unfollow a session Hermes did not start). Not pushed, not tagged.
+
+2026-12-19 23:52 Hub review (agent-developer k39, fleet-reviewer, read at 54561ca, no tests run): fits, with findings. No path found by which a followed session becomes owner of spool requests. B1 (low): a report can still arrive after unfollow: the watcher decides on a record read earlier, partly with ssh in between (transcript.read_result), and does not re-check before _deliver (watcher.py:447-467, 476-489, 638/661-672; tools.py:781); contradicts only unfollow's reply text. B2 (nit): _hang_reported is in memory only (watcher.py:383, 647-648): after a Hermes restart a running hang is reported a second time (own sessions alike, k38); document or keep it in the state. Open, unverified: a followed session listed without sessionId never gets a hang report (642-644).
