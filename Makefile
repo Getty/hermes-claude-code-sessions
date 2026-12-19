@@ -10,8 +10,8 @@
 # creates ~/.hermes. The package is enabled through that home's config.yaml, never with
 # `hermes plugins enable` (it re-resolves Hermes' whole environment into the home's cache).
 
-# Hermes Agent v0.23.6, the version of the maintainer's Windows Desktop.
-HERMES_REF  := a6d60eda2aa6d0bf59189a79647ca8e35600a141
+# Hermes Agent v1.0.7, the version of the maintainer's Windows Desktop.
+HERMES_REF  := 364f6582025d4c9c85690e1030924699f175b02d
 HERMES_REPO ?= https://github.com/NousResearch/hermes-agent.git
 # Hermes at the pin supports only 3.14 (its pyproject.toml, .python-version): requires-python
 # >=3.11 only lets old installs update, its core deps are marked python_version >= '3.14'.

@@ -66,7 +66,7 @@ the install command:
 hermes plugins install Getty/hermes-claude-code-sessions/claude_code_sessions
 ```
 
-Hermes scans every plugin before installing it. Hermes 0.23.6 rates this plugin safe. At
+Hermes scans every plugin before installing it. Hermes 1.0.7 rates this plugin safe. At
 medium, which leaves the verdict as it is, it notes the ssh calls through `subprocess`, an
 escape-sequence pattern (`hex_encoded_string`) and, in the Windows-host guide, the key files
 it names (`ssh_backdoor`), the `ssh-keygen` step (`ssh_keygen`) and the mention of an npm
@@ -119,7 +119,7 @@ full guide, which Hermes walks you through, is
 
 ## Status
 
-Developed and tested on Linux against Hermes v0.23.6. Windows hosts were exercised on one
+Developed and tested on Linux against Hermes v1.0.7. Windows hosts were exercised on one
 Windows test machine, over ssh from Linux and from the machine itself (`localhost`): cmd.exe
 and Git-Bash as sshd's DefaultShell through `add`, `scan`, `start`, the `.mcp.json` confirm,
 `send`, permission requests, `result`, `stop` and `remove`. Windows PowerShell 5.1 as

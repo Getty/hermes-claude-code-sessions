@@ -1,11 +1,19 @@
 # Hermes-Schnittstellen am Pin (k4)
 
-Geprüft gegen **Hermes v0.23.6 = `a6d60eda2aa6d0bf59189a79647ca8e35600a141`** (2026-12-01).
+Geprüft gegen **Hermes v1.0.7 = `364f6582025d4c9c85690e1030924699f175b02d`** (2026-12-18), nachgeprüft
+gegenüber dem vorigen Pin v0.23.6 = `a6d60eda2aa6d0bf59189a79647ca8e35600a141` (k101). Jeder Beleg wurde zeilengenau
+gegen v0.23.6 abgeglichen und auf v1.0.7 umgestellt; wo sich der belegte Code geändert hat, wurde er neu gelesen,
+und die ausgeführten Zeilen liefen erneut (s. u.). Was sich gegenüber v0.23.6 geändert hat, steht als „Abweichung
+gegen v0.23.6: …" an der Stelle; eine Zeile ohne diesen Vermerk gilt unverändert. Abweichung gegen v0.23.6: die
+Hermes-Doku liegt jetzt unter `apps/docs/content/en/` statt `website/docs/`; die Doku-Belege sind umgestellt.
 Alle Belege `pfad:zeile` relativ zum Hermes-Checkout; kurz `plugins_context.py` und
 `config_defaults.py` stehen für `hermes_cli/plugins_context.py` und `hermes_cli/config_defaults.py`. "gelesen" heißt: aus dem Code belegt;
 "ausgeführt" heißt: mit `.dev/venv/bin/python` unter einem Wegwerf-Home in `.dev/` aufgerufen
 (Python 3.14.7, `plugins.enabled: ["claude_code_sessions"]`). Ein echter Gateway-Lauf mit
-Desktop oder Telegram fand nicht statt. **Nicht unter Windows ausgeführt.**
+Desktop oder Telegram fand nicht statt. **Nicht unter Windows ausgeführt.** Am Pin v1.0.7 heißt
+"ausgeführt": die Proben von k4 (§1–§4), k25 (§8b) und k50 (§8c) liefen dort erneut, unter frischen Homes in
+`.dev/scratch/`, und `make test` lief grün (1730 bestanden, keiner übersprungen), darin die Contract-Tests unter
+`tests/contract/`.
 
 Das Muster-Dokument aus hermes-verksted wurde gegen ad2b705 geschrieben; keine Zeile daraus
 ist hier ungeprüft übernommen. Abweichungen sind unten vermerkt.
@@ -16,54 +24,60 @@ ist hier ungeprüft übernommen. Abweichungen sind unten vermerkt.
 
 | Schnittstelle | Am Pin | Form | Grenzen | Wie |
 |---|---|---|---|---|
-| `register_tool` | ja, `plugins_context.py:282-325` | `register_tool(name, toolset, schema, handler, check_fn=None, requires_env=None, is_async=False, description="", emoji="", override=False, default_platforms=())` → `PluginRegistration` oder `None` | Ein globales Werkzeug zu überdecken wird ohne `override=True` mit Warnung abgelehnt. | gelesen |
-| Handler-Aufruf | `tools/registry.py:1014-1047`, `tools/calls.py:242-249` | `handler(args, **kwargs)`; die kwargs werden per `_kwargs_accepted_by` (`tools/registry.py:1173`) auf die Signatur des Handlers gekürzt. Übergeben werden `task_id`, `session_id`, `conversation_id`, dazu `user_task` (bzw. `turn_id`/`enabled_tools` bei execute_code), im Plugin-Fork `turn_origin`. | **Kein `session_key`-kwarg.** Async-Handler (`is_async=True`) laufen über `run_async` (`tools/registry.py:1032-1033`, `tools/context.py:411-462`), also auf einer Worker-Schleife, nicht auf der Gateway-Schleife. | gelesen, ausgeführt |
-| `register_skill` | ja, `hermes_cli/plugins_content.py:32-67`, in die Klasse gebunden bei `plugins_context.py:894` | `register_skill(name, path, description="", frontmatter=None)`; qualifizierter Name `<plugin>:<name>`, über `skill_view` aufgelöst, in `skills_list` und `<available_skills>` im Systemprompt | `ValueError` bei `:` oder Zeichen außerhalb `[a-zA-Z0-9_-]+`; `FileNotFoundError` bei fehlendem Pfad. Ein `skills/`-Ordner wird nur für portable Agent-Plugins selbst registriert (`hermes_cli/plugins_loader.py:786-801`); ein natives Plugin muss `register_skill` rufen (deckt sich mit verksted). | gelesen, ausgeführt: liefert `['claude_code_sessions:probe']` |
-| `get_config` / `set_config` | ja, `plugins_context.py:75-85` / `:87` | `get_config(key, default=None)` liest `plugins.entries.<plugin_id>.settings.<key>`, Rückfall auf den alten `config`-Zweig | Schlüssel geprüft in `hermes_cli/plugins_state.py:24-39`; reservierte Wurzeln `model`, `plugins`, `security`, `settings` → `ValueError`. | gelesen, ausgeführt (reservierter Schlüssel → `ValueError`, fehlender → Default) |
-| `state` | ja, `plugins_context.py:91-94`; `PluginState` `plugins_state.py:134-195` | nur `get(key, default)` und `set(key, value)`; jedes `get` liest die Datei unter der Dateisperre neu, jedes `set` liest, ändert einen Schlüssel und schreibt die ganze Datei (`plugins_state.py:173-195`). Lesen-Ändern-Schreiben über mehrere Aufrufe ist **nicht** atomar; das Plugin sperrt dafür selbst (k13: `watcher._lock`). | **Kein Löschen.** JSON-Datei, Quote 10 MB, Dateisperre (fcntl/msvcrt), atomares Schreiben mit Modus 0o600. Pfad `<HERMES_HOME>/plugin-data/agent-plugin-<slug>-<8hex>/state.json`; `data_dir` folgt `get_hermes_home()` zur Aufrufzeit. | ausgeführt: `plugin-data/agent-plugin-claude_code_sessions-0c8b797d/state.json` |
-| `profile_name` | ja, `plugins_context.py:209-218` → `hermes_cli/profiles.py:1977-1991` | Eigenschaft; `default`, Profilname oder `custom` | – | ausgeführt: `default` |
-| Hermes-Home | `hermes_constants.py:208` `get_hermes_home()` | Kontext-Override, dann `HERMES_HOME`, dann Plattform-Default | Windows-Default `%LOCALAPPDATA%\hermes` (`hermes_constants.py:71-78`). | gelesen |
-| Entdecken/Freigabe | `hermes_cli/plugins_discovery.py:187-215`, `:116-122`, `gate_manifest` `:265` | Nutzer-Plugins in `<home>/plugins`; Opt-in über `plugins.enabled`, `plugins.disabled` gewinnt | Ladezeit-Grenze `load_timeout_seconds` 10 (`hermes_cli/config_defaults.py:1665`); `plugins.isolation` Default `in_process` (`config_defaults.py:1678`, `hermes_cli/plugin_isolation.py:34`). | gelesen |
-| `on_unload` | ja, `plugins_context.py:235-242` | `on_unload(callback)`; nicht aufrufbar → `TypeError`. Der Rückruf landet als Registrierung im Ledger (`_track` → `hermes_cli/plugins_ledger.py:70-86`). Abgebaut wird er von `PluginManager.unload(plugin)` (`plugins_ledger.py:255-287`) in umgekehrter Reihenfolge der Registrierungen (`:236-246`); eine Ausnahme wird geloggt, nicht weitergereicht. Jede Registrierung wird höchstens einmal freigegeben (`plugins_ledger.py:57-66`). Aufrufer: gezieltes Entladen beim Deaktivieren/Neuladen (`hermes_cli/plugin_host.py:261`) und erzwungenes Neuladen `discover_and_load(force=True)` → `unload()` (`hermes_cli/plugins.py:491-492`). | Nach einem überzogenen Laden (`load_timeout_seconds`) wird `on_unload` ignoriert (`hermes_cli/plugins_load_guard.py:34-44`). Beim Beenden des Gateway-Prozesses fand ich keinen Aufruf von `unload` in `gateway/` (gelesen): ein Daemon-Thread endet dann mit dem Prozess. | gelesen; ausgeführt (k13, `tests/contract/test_hermes_host.py`: `manager.unload("claude_code_sessions")` ruft den Rückruf, der Thread endet, die offene Task ist abgebrochen) |
+| `register_tool` | ja, `plugins_context.py:302-345` | `register_tool(name, toolset, schema, handler, check_fn=None, requires_env=None, is_async=False, description="", emoji="", override=False, default_platforms=())` → `PluginRegistration` oder `None` | Ein globales Werkzeug zu überdecken wird ohne `override=True` mit Warnung abgelehnt. | gelesen |
+| Handler-Aufruf | `tools/registry.py:1017-1050`, `tools/calls.py:316-323` | `handler(args, **kwargs)`; die kwargs werden per `_kwargs_accepted_by` (`tools/registry.py:1176`) auf die Signatur des Handlers gekürzt. Übergeben werden `task_id`, `session_id`, `conversation_id`, dazu `user_task` (bzw. `turn_id`/`enabled_tools` bei execute_code), im Plugin-Fork `turn_origin`. | **Kein `session_key`-kwarg.** Async-Handler (`is_async=True`) laufen über `run_async` (`tools/registry.py:1035-1036`, `tools/context.py:413-464`), also auf einer Worker-Schleife, nicht auf der Gateway-Schleife. | gelesen, ausgeführt |
+| `register_skill` | ja, `hermes_cli/plugins_content.py:32-67`, in die Klasse gebunden bei `plugins_context.py:926` | `register_skill(name, path, description="", frontmatter=None)`; qualifizierter Name `<plugin>:<name>`, über `skill_view` aufgelöst, in `skills_list` und `<available_skills>` im Systemprompt | `ValueError` bei `:` oder Zeichen außerhalb `[a-zA-Z0-9_-]+`; `FileNotFoundError` bei fehlendem Pfad. Ein `skills/`-Ordner wird nur für portable Agent-Plugins selbst registriert (`hermes_cli/plugins_loader.py:870-885`); ein natives Plugin muss `register_skill` rufen (deckt sich mit verksted). | gelesen, ausgeführt: liefert `['claude_code_sessions:probe']` |
+| `get_config` / `set_config` | ja, `plugins_context.py:80-90` / `:92` | `get_config(key, default=None)` liest `plugins.entries.<plugin_id>.settings.<key>`, Rückfall auf den alten `config`-Zweig | Schlüssel geprüft in `hermes_cli/plugins_state.py:24-39`; reservierte Wurzeln `model`, `plugins`, `security`, `settings` → `ValueError`. | gelesen, ausgeführt (reservierter Schlüssel → `ValueError`, fehlender → Default) |
+| `state` | ja, `plugins_context.py:96-99`; `PluginState` `plugins_state.py:134-195` | nur `get(key, default)` und `set(key, value)`; jedes `get` liest die Datei unter der Dateisperre neu, jedes `set` liest, ändert einen Schlüssel und schreibt die ganze Datei (`plugins_state.py:173-195`). Lesen-Ändern-Schreiben über mehrere Aufrufe ist **nicht** atomar; das Plugin sperrt dafür selbst (k13: `watcher._lock`). | **Kein Löschen.** JSON-Datei, Quote 10 MB, Dateisperre (fcntl/msvcrt), atomares Schreiben mit Modus 0o600. Pfad `<HERMES_HOME>/plugin-data/agent-plugin-<slug>-<8hex>/state.json`; `data_dir` folgt `get_hermes_home()` zur Aufrufzeit. | ausgeführt: `plugin-data/agent-plugin-claude_code_sessions-0c8b797d/state.json` |
+| `profile_name` | ja, `plugins_context.py:214-223` → `hermes_cli/profiles.py:1978-1992` | Eigenschaft; `default`, Profilname oder `custom` | – | ausgeführt: `default` |
+| Hermes-Home | `hermes_constants.py:249` `get_hermes_home()` | Kontext-Override, dann `HERMES_HOME`, dann Plattform-Default | Windows-Default `%LOCALAPPDATA%\hermes` (`hermes_constants.py:73-80`). | gelesen |
+| Entdecken/Freigabe | `hermes_cli/plugins_discovery.py:187-215`, `:116-122`, `gate_manifest` `:266` | Nutzer-Plugins in `<home>/plugins`; Opt-in über `plugins.enabled`, `plugins.disabled` gewinnt | Ladezeit-Grenze `load_timeout_seconds` 10 (`hermes_cli/config_defaults.py:1659`); `plugins.isolation` Default `in_process` (`config_defaults.py:1672`, `hermes_cli/plugin_isolation.py:36`). | gelesen |
+| `on_unload` | ja, `plugins_context.py:255-262` | `on_unload(callback)`; nicht aufrufbar → `TypeError`. Der Rückruf landet als Registrierung im Ledger (`_track` → `hermes_cli/plugins_ledger.py:73-89`). Abgebaut wird er von `PluginManager.unload(plugin)` (`plugins_ledger.py:260-292`) in umgekehrter Reihenfolge der Registrierungen (`:241-251`); eine Ausnahme wird geloggt, nicht weitergereicht. Jede Registrierung wird höchstens einmal freigegeben (`plugins_ledger.py:57-66`). Aufrufer: gezieltes Entladen beim Deaktivieren/Neuladen (`hermes_cli/plugin_host.py:268`) und erzwungenes Neuladen `discover_and_load(force=True)` → `unload()` (`hermes_cli/plugins.py:507-508`). | Nach einem überzogenen Laden (`load_timeout_seconds`) wird `on_unload` ignoriert (`hermes_cli/plugins_load_guard.py:34-43`; die Datei hat 43 Zeilen, der alte Beleg reichte schon am vorigen Pin eine Zeile darüber hinaus). Beim Beenden des Gateway-Prozesses fand ich keinen Aufruf von `unload` in `gateway/` (gelesen): ein Daemon-Thread endet dann mit dem Prozess. | gelesen; ausgeführt (k13, `tests/contract/test_hermes_host.py`: `manager.unload("claude_code_sessions")` ruft den Rückruf, der Thread endet, die offene Task ist abgebrochen) |
+
+Abweichung gegen v0.23.6: `PluginContext` hat drei neue Lese-Methoden, `cron_agent_scheduling_allowed`
+(`plugins_context.py:240`), `webhook_delivery_platforms` (`:464`) und `active_clients` (`:477`), und bindet
+zusätzlich `request_client` aus `hermes_cli/plugin_rpc.py` (`plugins_context.py:927`); das Plugin nutzt keine
+davon. Die Signaturen von `register_tool`, `register_skill`, `on_unload` und `inject_message` sind unverändert
+(ausgeführt: `inspect.signature`); `get_config`, `state` und `profile_name` liefern dasselbe wie oben (ausgeführt).
 
 ## 2. `ctx.spawn_task`
 
 | | |
 |---|---|
-| Am Pin | ja, `plugins_context.py:244-254` |
+| Am Pin | ja, `plugins_context.py:264-274` |
 | Form | `spawn_task(coro, *, name=None) -> asyncio.Task`; nimmt ein **Coroutine-Objekt**, alles andere → `TypeError("spawn_task expects a coroutine")` |
 | Lebensdauer | `asyncio.get_running_loop()` → `loop.create_task`; der Task wird verfolgt, Entladen oder erzwungenes Neuladen bricht ihn ab (`_track(... task.cancel())`). |
 | Prozess unter Desktop | Der Gateway-Prozess (siehe §6), genauer: **die Schleife, die beim Aufruf im aufrufenden Thread läuft.** |
-| Grenze | Ein Werkzeug-Handler hat keine dauerhafte laufende Schleife. Im Gateway läuft jeder sequentielle Werkzeugaufruf auf einem frischen `DaemonThreadPoolExecutor(max_workers=1)` (`agent/tool_executor.py:961-976`). |
+| Grenze | Ein Werkzeug-Handler hat keine dauerhafte laufende Schleife. Im Gateway läuft jeder sequentielle Werkzeugaufruf auf einem frischen `DaemonThreadPoolExecutor(max_workers=1)` (`agent/tool_executor.py:954-969`). |
 
 Ausgeführt (Probe im Prozess):
 
 - (a) Sync-Handler auf einem Worker-Thread: `RuntimeError: no running event loop`.
-- (b) Async-Handler über `tools.context.run_async`: der Task bekommt einen Tick und bleibt dann hängen ("Task was destroyed but it is pending!"), weil `run_until_complete` (`tools/context.py:460`) nur die Handler-Coroutine abwartet.
+- (b) Async-Handler über `tools.context.run_async`: der Task bekommt einen Tick und bleibt dann hängen ("Task was destroyed but it is pending!"), weil `run_until_complete` (`tools/context.py:462`) nur die Handler-Coroutine abwartet.
 
-Eine laufende Gateway-Schleife gibt es für Plugins nur in zwei Fällen. `async def`-Slash-Befehle werden auf der Gateway-Schleife abgewartet (`gateway/run_inbound_hooks.py:375-418`). Async-Hooks laufen über `ainvoke_hook`. Einen Gateway-Start-Hook gibt es nicht (`VALID_HOOKS`, `hermes_cli/plugins.py:114-226`).
+Eine laufende Gateway-Schleife gibt es für Plugins nur in zwei Fällen. `async def`-Slash-Befehle werden auf der Gateway-Schleife abgewartet (`gateway/run_inbound_hooks.py:375-418`). Async-Hooks laufen über `ainvoke_hook`. Einen Gateway-Start-Hook gibt es nicht (`VALID_HOOKS`, `hermes_cli/plugins.py:114-233`). Abweichung gegen v0.23.6: neu sind `on_tool_start` und `pre_background_review`; keiner davon startet mit dem Gateway.
 
-Unter `plugins.isolation: host` nutzt `spawn_task` `run_coroutine_threadsafe` auf der Host-Schleife (`hermes_cli/plugin_host_child.py:135`, `:233-236`). Das ist nicht der Default.
+Unter `plugins.isolation: host` nutzt `spawn_task` `run_coroutine_threadsafe` auf der Host-Schleife (`hermes_cli/plugin_host_child.py:144`, `:264-267`). Das ist nicht der Default.
 
 ### Alternative: async Hook auf der Gateway-Schleife
 
-Ein `async def`-Hook-Callback wird von `ainvoke_hook` auf der Schleife des Aufrufers abgewartet, im Gateway also auf der Gateway-Schleife (`hermes_cli/plugins_dispatch.py:613-622`). Ein `ctx.spawn_task` darin legt den Task dort an, und er überlebt den Hook. Zwei Gateway-Hooks kommen in Frage (`hermes_cli/plugins.py:143-146`):
+Ein `async def`-Hook-Callback wird von `ainvoke_hook` auf der Schleife des Aufrufers abgewartet, im Gateway also auf der Gateway-Schleife (`hermes_cli/plugins_dispatch.py:687-696`). Ein `ctx.spawn_task` darin legt den Task dort an, und er überlebt den Hook. Zwei Gateway-Hooks kommen in Frage (`hermes_cli/plugins.py:144-147`):
 
-- `pre_gateway_dispatch` läuft einmal pro eingehender Nachricht, über `ainvoke_hook` (`gateway/run_inbound_hooks.py:127-146`, aufgerufen in `gateway/run_inbound.py:223`).
-- `post_gateway_admission` läuft einmal pro zugelassener Nachricht (`gateway/run_inbound_consumer.py:34-58`, über `gateway/run_inbound_hooks.py:98-110` und `gateway/run_inbound.py:1337`, `:1438`). Er ist durch `plugins.hook_callback_timeout` begrenzt (`hermes_cli/plugins_dispatch.py:42-47`). Ein Callback, der nur `spawn_task` ruft und zurückkehrt, bleibt darunter.
+- `pre_gateway_dispatch` läuft einmal pro eingehender Nachricht, über `ainvoke_hook` (`gateway/run_inbound_hooks.py:127-146`, aufgerufen in `gateway/run_inbound.py:225`).
+- `post_gateway_admission` läuft einmal pro zugelassener Nachricht (`gateway/run_inbound_consumer.py:34-58`, über `gateway/run_inbound_hooks.py:98-110` und `gateway/run_inbound.py:1340`, `:1452`). Er ist durch `plugins.hook_callback_timeout` begrenzt (`hermes_cli/plugins_dispatch.py:43-48`). Ein Callback, der nur `spawn_task` ruft und zurückkehrt, bleibt darunter.
 
 **Feuern sie für lokale Desktop-Sitzungen? Nein, nach dem Code (gelesen, nicht ausgeführt).**
 
 - Beide Hooks kehren sofort zurück, solange eine zugelassene Zeile ausgeführt wird (`executing_admission`, `gateway/run_inbound_hooks.py:106-108` und `:139-141`).
-- Für `pre_gateway_dispatch` sagt der Docstring es ausdrücklich: ein lokaler CLI/TUI/Desktop-Zug "never fired it" (`gateway/run_inbound_hooks.py:136-138`). Die Doku nennt ihn einen Ingress-Hook, der vor der Zulassung läuft (`website/docs/user-guide/features/plugins.md:1249`).
-- Lokale Eingaben werden über `SessionAuthority.submit` als Zeile festgeschrieben (`gateway/session_authority.py:737-758`). Ausgeführt werden sie in der Drain mit `executing_admission=True` (`gateway/session_ingress.py:361`, `:377`).
+- Für `pre_gateway_dispatch` sagt der Docstring es ausdrücklich: ein lokaler CLI/TUI/Desktop-Zug "never fired it" (`gateway/run_inbound_hooks.py:136-138`). Die Doku nennt ihn einen Ingress-Hook, der vor der Zulassung läuft (`apps/docs/content/en/user-guide/features/plugins.md:1264`).
+- Lokale Eingaben werden über `SessionAuthority.submit` als Zeile festgeschrieben (`gateway/session_authority.py:1010-1038`). Ausgeführt werden sie in der Drain mit `executing_admission=True` (`gateway/session_ingress.py:389`, `:406`).
 - Den Weg vom Desktop-Client bis `submit` habe ich nicht vollständig verfolgt. Deshalb ist "feuert nie für Desktop" aus dem Code abgeleitet, nicht ausgeführt.
 
 **Abwägung:**
 
 - Der Hook-Weg startet den Task erst mit der ersten eingehenden Messaging-Nachricht nach dem Laden, etwa auf Telegram. In einem reinen Desktop-Betrieb startet er nie.
 - Ein Werkzeug-Handler kann dem Task nicht direkt Arbeit geben. Er bräuchte eine thread-sichere Übergabe an die Gateway-Schleife, und die gibt es für Plugins nicht als API (§1, §2).
-- Der eigene Thread mit `ctx.on_unload` (`plugins_context.py:235-242`) hängt von keinem Ereignis ab. Er läuft aber außerhalb der Gateway-Schleife. `inject_message` ist dafür gebaut (§3, `gateway/run_plugin_injection.py:215`).
+- Der eigene Thread mit `ctx.on_unload` (`plugins_context.py:255-262`) hängt von keinem Ereignis ab. Er läuft aber außerhalb der Gateway-Schleife. `inject_message` ist dafür gebaut (§3, `gateway/run_plugin_injection.py:215`).
 
 **Befund:** vorhanden, aber aus einem Werkzeug-Handler am Pin nicht nutzbar. Es gibt zwei Ersatzwege:
 
@@ -76,12 +90,12 @@ Beide sind Entwurfsänderungen gegenüber `docs/architecture.md` und Sache des M
 
 | | |
 |---|---|
-| Am Pin | ja, `plugins_context.py:413-420` |
+| Am Pin | ja, `plugins_context.py:433-440` |
 | Form | `inject_message(content, role="user", *, session_key=None, origin=None) -> bool`; `True` heißt nur **eingeplant**, siehe "Was `True` und `False` heißen" unten |
 | Routing | `hermes_cli/plugins_injection.py:12-70`: zuerst die CLI-REPL. Die Gateway-Erlaubnis wird in Zeile 36 geprüft, noch vor dem TUI-Injektor. Dann kommt der TUI/Desktop-Injektor (`tui_gateway/plugin_inject.py:24-66`), dann der Gateway-Injektor. |
-| Erlaubnis | `plugins.entries.<plugin_id>.allow_gateway_injection: true` in der Konfiguration des **eigenen** Profils des Plugins (`plugins_context.py:485-493`). Ausgeführt: ohne den Eintrag liefert der Aufruf `False` und loggt eine Warnung. |
+| Erlaubnis | `plugins.entries.<plugin_id>.allow_gateway_injection: true` in der Konfiguration des **eigenen** Profils des Plugins (`plugins_context.py:518-526`). Ausgeführt: ohne den Eintrag liefert der Aufruf `False` und loggt eine Warnung. |
 | Thread-Sicherheit | `_schedule_plugin_message_injection` plant mit `safe_schedule_threadsafe` auf die Gateway-Schleife (`gateway/run_plugin_injection.py:154-232`, `:215`). Ein Aufruf aus einem fremden Thread ist vorgesehen. |
-| Injektor installiert | Gateway beim Start (`gateway/run_startup.py:1739`); TUI-Injektor in `hermes_cli/web_server_app.py:80` und `tui_gateway/entry.py:337` |
+| Injektor installiert | Gateway beim Start (`gateway/run_startup.py:1760`); TUI-Injektor in `hermes_cli/web_server_app.py:80` und `tui_gateway/entry.py:337` |
 
 Über `session_key` (`gateway/run_plugin_injection.py:311-358`) gibt es zwei Wege:
 
@@ -90,9 +104,9 @@ Beide sind Entwurfsänderungen gegenüber `docs/architecture.md` und Sache des M
 
 Über `origin` (`:430-460`) wird abgelehnt, solange der Chat noch keine menschliche Nachricht zugelassen hat (`:443`).
 
-**Desktop-Ruhestand:** `gateway/session_retirement.py:1-61` nimmt eine geschlossene lokale Unterhaltung, die niemand ansieht, aus `authority.sessions` heraus (`_RETIRABLE = {LOCAL, API_SERVER}`, `:15`). `_plugin_local_session` stellt sie nicht wieder her. Eine geschlossene, nicht angesehene Desktop-Unterhaltung lässt sich also **nicht wecken**; die Injektion wird abgelehnt. Das ist gelesen, nicht ausgeführt. Telegram-Sitzungen gehen nicht in den Ruhestand.
+**Desktop-Ruhestand:** `gateway/session_retirement.py:1-61` nimmt eine geschlossene lokale Unterhaltung, die niemand ansieht, aus `authority.sessions` heraus (`_RETIRABLE = {LOCAL, API_SERVER}`, `:15`). `_plugin_local_session` stellt sie nicht wieder her. Eine geschlossene, nicht angesehene Desktop-Unterhaltung lässt sich also **nicht wecken**; die Injektion wird abgelehnt. Das ist gelesen, nicht ausgeführt. Telegram-Sitzungen gehen nicht in den Ruhestand. Abweichung gegen v0.23.6: `_pinned` (`:30`) hält eine Unterhaltung jetzt auch, solange `live.shown` Einträge hat (eine Antwort, die eine volle Platte ungespeichert beendete, `gateway/session_authority.py:95-98`); für das Wecken ändert das nichts.
 
-Die Doku bestätigt das: `website/docs/user-guide/features/plugins.md:1156-1244` (Injecting Messages). Desktop braucht den dauerhaften Schlüssel; dort stehen auch die Regeln für `False` und das YAML der Erlaubnis.
+Die Doku bestätigt das: `apps/docs/content/en/user-guide/features/plugins.md:1171-1259` (Injecting Messages). Desktop braucht den dauerhaften Schlüssel; dort stehen auch die Regeln für `False` und das YAML der Erlaubnis.
 
 ### Was `True` und `False` heißen
 
@@ -109,7 +123,7 @@ Gelesen, nicht ausgeführt:
 `inject_message(text)` ohne `session_key` und ohne `origin` geht über den Gateway-Injektor. Den TUI-Injektor fragt `inject_plugin_message` nur, wenn ein Schlüssel gegeben ist (`hermes_cli/plugins_injection.py:27-32`, `:45`, `:58-61`). Der Gateway liest dabei `bound_session_key()` im Kontext des Aufrufers und wählt das Ziel (`gateway/plugin_keyless_inject.py:1-16`, `gateway/run_plugin_injection.py:168-175`):
 
 1. Ist im aufrufenden Kontext eine lokale Sitzung gebunden (Slash-Befehl, Hook oder Werkzeug in ihrem Zug), geht die Nachricht dorthin.
-2. Ohne gebundene Sitzung, also aus einem eigenen Thread des Plugins oder einem Timer, geht sie nur an die eine klassische CLI-Sitzung (`hermes chat`) des Profils mit angehängtem Betrachter. TUI-, Desktop- und Messaging-Sitzungen werden so nie gewählt (`website/docs/user-guide/features/plugins.md:1197`).
+2. Ohne gebundene Sitzung, also aus einem eigenen Thread des Plugins oder einem Timer, geht sie nur an die eine klassische CLI-Sitzung (`hermes chat`) des Profils mit angehängtem Betrachter. TUI-, Desktop- und Messaging-Sitzungen werden so nie gewählt (`apps/docs/content/en/user-guide/features/plugins.md:1212`).
 3. Sonst wird abgelehnt mit `False`. Aus dem Kontext eines Messaging-Chats (Telegram) ist der schlüssellose Aufruf immer abgelehnt (`gateway/plugin_keyless_inject.py:88-90`).
 
 Für das Wecken aus einem Hintergrund-Thread taugt der schlüssellose Aufruf deshalb nicht. Der Schlüssel muss im Handler gelesen und mitgegeben werden.
@@ -118,12 +132,12 @@ Für das Wecken aus einem Hintergrund-Thread taugt der schlüssellose Aufruf des
 
 Nicht als kwarg (§1), sondern nur über die Kontextvariable:
 
-- `gateway.session_context.bound_session_key()` (`gateway/session_context.py:145-149`). Es gibt keinen `os.environ`-Rückfall; `""` heißt ungebunden.
-- oder `get_session_env("HERMES_SESSION_KEY")` (`gateway/session_context.py:244-249`, Rumpf ab `:245`). Diese Funktion fällt auf `os.environ` zurück (`:249`).
+- `gateway.session_context.bound_session_key()` (`gateway/session_context.py:163-167`). Es gibt keinen `os.environ`-Rückfall; `""` heißt ungebunden.
+- oder `get_session_env("HERMES_SESSION_KEY")` (`gateway/session_context.py:269-274`, Rumpf ab `:270`). Diese Funktion fällt auf `os.environ` zurück (`:274`).
 
-Gebunden wird pro Zug von `GatewayRunner._set_session_env` (`gateway/run.py:3737-3769`). Das ruft `gateway/run_turn_prepare.py:798` für lokale und Messaging-Züge gleichermaßen.
+Gebunden wird pro Zug von `GatewayRunner._set_session_env` (`gateway/run.py:3681-3713`). Das ruft `gateway/run_turn_prepare.py:896` für lokale und Messaging-Züge gleichermaßen.
 
-Der Aufbau des Schlüssels steht in `gateway/session.py:723-765` (`<ns>:<platform>:<chat_type>:…`; Doku-Beispiel `agent:main:telegram:dm:<id>`). Lokale Schlüssel erzeugt `session_store._generate_session_key(source)` (`gateway/session_local.py:404`).
+Der Aufbau des Schlüssels steht in `gateway/session.py:752-794` (`<ns>:<platform>:<chat_type>:…`; Doku-Beispiel `agent:main:telegram:dm:<id>`). Lokale Schlüssel erzeugt `session_store._generate_session_key(source)` (`gateway/session_local.py:427`).
 
 Ausgeführt mit simulierter Bindung:
 
@@ -136,38 +150,38 @@ Ein eigener Thread des Plugins muss mit `contextvars.copy_context()` gestartet w
 
 | | |
 |---|---|
-| Am Pin | ja, `plugins_context.py:185-193`; `agent/plugin_llm.py:467-620` |
+| Am Pin | ja, `plugins_context.py:190-198`; `agent/plugin_llm.py:467-620` |
 | Synchron | `complete(messages, *, provider, model, temperature, max_tokens, timeout, agent_id, profile, purpose, task)` und `complete_structured(*, instructions, input, json_schema, json_mode, schema_name, system_prompt, …)` |
 | Async | `acomplete`, `acomplete_structured`. Ausgeführt: `complete` ist keine Coroutine-Funktion, `acomplete` schon. |
 | Ergebnis | `PluginLlmCompleteResult` / `PluginLlmStructuredResult`; der Antworttext ist `.text` (`agent/plugin_llm.py:61-69`: `text`, `provider`, `model`, `agent_id`, `usage`, `audit`). `complete` steht in `:486-498`. |
-| Modellwahl | Default ist das aktive Hauptmodell des Nutzers über `agent.auxiliary_client.call_llm`. Ein eigener Schlüssel geht ohne Freigabe-Flag: `task=<key>`, registriert mit `ctx.register_auxiliary_task(key, *, display_name, description, defaults=None, inherit_from=None)` (`plugins_context.py:717-739`). Der Schlüssel darf nur Buchstaben, Ziffern und `_` enthalten, kein eingebauter Task sein und keinem anderen Plugin gehören; dasselbe Plugin darf ihn neu registrieren (`hermes_cli/plugins_aux_tasks.py:16-39`). `task=` lässt `_check_task` nur für einen vom Plugin selbst registrierten Schlüssel durch, sonst `PluginLlmTrustError` (`agent/plugin_llm.py:184-236`; Eigentum über `get_plugin_auxiliary_tasks`, `:194-196`). Defaults sind Provider `auto`, Modell `""`, Timeout 60 (`hermes_cli/plugins_aux_tasks.py`); der Nutzer stellt `auxiliary.<key>` ein. |
+| Modellwahl | Default ist das aktive Hauptmodell des Nutzers über `agent.auxiliary_client.call_llm`. Ein eigener Schlüssel geht ohne Freigabe-Flag: `task=<key>`, registriert mit `ctx.register_auxiliary_task(key, *, display_name, description, defaults=None, inherit_from=None)` (`plugins_context.py:749-771`). Der Schlüssel darf nur Buchstaben, Ziffern und `_` enthalten, kein eingebauter Task sein und keinem anderen Plugin gehören; dasselbe Plugin darf ihn neu registrieren (`hermes_cli/plugins_aux_tasks.py:16-39`). `task=` lässt `_check_task` nur für einen vom Plugin selbst registrierten Schlüssel durch, sonst `PluginLlmTrustError` (`agent/plugin_llm.py:184-236`; Eigentum über `get_plugin_auxiliary_tasks`, `:194-196`). Defaults sind Provider `auto`, Modell `""`, Timeout 60 (`hermes_cli/plugins_aux_tasks.py`); der Nutzer stellt `auxiliary.<key>` ein. |
 | Grenzen | Eigene `provider`/`model` brauchen `plugins.entries.<id>.llm.allow_provider_override` / `allow_model_override`, optional die Listen `allowed_models` / `allowed_providers` (`agent/plugin_llm.py:121-180`). |
 
 ## 5. Telegram: Rückfrage und Hinweise
 
-- **`clarify` zeigt Knöpfe.** Der Adapter schickt nummerierte InlineKeyboard-Knöpfe und "Other" (`plugins/platforms/telegram/adapter.py:3881-3901`). Der Callback `cl:<id>:<idx>` wird in `:4443-4466` behandelt; wer antworten darf, regelt `gateway/approval_actor.py:180-216`. Das ist gelesen; auf Telegram wurde es nicht ausgeführt.
+- **`clarify` zeigt Knöpfe.** Der Adapter schickt nummerierte InlineKeyboard-Knöpfe und "Other" (`plugins/platforms/telegram/adapter.py:3900-3920`). Der Callback `cl:<id>:<idx>` wird in `:4477-4501` behandelt; wer antworten darf, regelt `gateway/approval_actor.py:180-217`. Das ist gelesen; auf Telegram wurde es nicht ausgeführt.
 - **So kommt die Wahl zurück:** als Ergebnis des `clarify`-Werkzeugs in den laufenden Zug. Das Modell muss danach selbst das Plugin-Werkzeug aufrufen; einen direkten Rückweg zum Plugin gibt es nicht.
-- **Timeout:** `agent.clarify_timeout` steht per Default auf **90 s** (`hermes_cli/config_defaults.py:219`, im `agent`-Block ab `:64`). Das weicht vom verksted-Dokument ab (dort 3600 s).
-- **Hinweis ohne Zug:** `ctx.post_message(text)` (`plugins_context.py:468-477` → `hermes_cli/plugin_messages.py:177`) postet an die per `bound_session_key()` gebundene Sitzung. Ein mit `copy_context` gestarteter Thread behält die Bindung. Auf Telegram geht das über den normalen Versand des Adapters und wird an Ort und Stelle editiert; auf Desktop erscheint ein Toast. Unter Isolation `host` steht es nicht zur Verfügung. Doku: `website/docs/user-guide/features/plugins.md:1019-1071` (Posting a live message).
+- **Timeout:** `agent.clarify_timeout` steht per Default auf **90 s** (`hermes_cli/config_defaults.py:214`, im `agent`-Block ab `:59`). Das weicht vom verksted-Dokument ab (dort 3600 s).
+- **Hinweis ohne Zug:** `ctx.post_message(text)` (`plugins_context.py:501-510` → `hermes_cli/plugin_messages.py:177`) postet an die per `bound_session_key()` gebundene Sitzung. Ein mit `copy_context` gestarteter Thread behält die Bindung. Auf Telegram geht das über den normalen Versand des Adapters und wird an Ort und Stelle editiert; auf Desktop erscheint ein Toast. Unter Isolation `host` steht es nicht zur Verfügung. Doku: `apps/docs/content/en/user-guide/features/plugins.md:1034-1086` (Posting a live message).
 - `ctx.post_card` (`hermes_cli/plugins_capability_ctx.py:122`) ist experimentell und braucht die Fähigkeit `conversation.cards`. Auf Messaging-Plattformen zeigt der Core nichts an.
-- Einen nativen Telegram-Weg gäbe es über `register_telegram_handler` / `register_platform_handler` (`plugins_context.py:695-715`). Der Entwurf schließt einen eigenen Sendeweg zu Telegram aus.
+- Einen nativen Telegram-Weg gäbe es über `register_telegram_handler` / `register_platform_handler` (`plugins_context.py:727-747`). Der Entwurf schließt einen eigenen Sendeweg zu Telegram aus.
 
 ## 6. Prozessaufbau
 
-- Desktop ruft `hermes gateway ensure` (`apps/desktop/electron/local-gateway.ts:1-26`, `:220`). Das startet `python -m hermes_cli.main gateway run --quiet` (`hermes_cli/gateway_runtime_start.py:71-145`). `--quiet` unterdrückt nur stderr (`hermes_cli/subcommands/gateway.py:81`). Desktop startet ohne `idle_exit`; der Prozess ist abgelöst und überlebt die App.
-- "Genau ein Gateway pro Host bedient jedes Profil" (`gateway/host_attach.py:304`; `gateway/run_bootstrap.py:75-80`). `multiplex_profiles: True` ist Default (`config_defaults.py:2120`, Block `gateway`), `turn_isolation: False` ebenso (`config_defaults.py:987`).
-- Die Doku sagt dazu: Hooks, Werkzeuge und injizierte Züge aller Chats und aller lokalen Sitzungen (CLI, TUI, Desktop) laufen im einen Gateway-Prozess (`website/docs/user-guide/features/plugins.md:1247`).
+- Desktop ruft `hermes gateway ensure` (`apps/desktop/electron/local-gateway.ts:1-26`, `:238`). Das startet `python -m hermes_cli.main gateway run --quiet` (`hermes_cli/gateway_runtime_start.py:139-205`). `--quiet` unterdrückt nur stderr (`hermes_cli/subcommands/gateway.py:74`). Desktop startet ohne `idle_exit`; der Prozess ist abgelöst und überlebt die App.
+- "Genau ein Gateway pro Host bedient jedes Profil" (`gateway/host_attach.py:304`; `gateway/run_bootstrap.py:80-85`). `multiplex_profiles: True` ist Default (`config_defaults.py:2115`, Block `gateway`), `turn_isolation: False` ebenso (`config_defaults.py:982`).
+- Die Doku sagt dazu: Hooks, Werkzeuge und injizierte Züge aller Chats und aller lokalen Sitzungen (CLI, TUI, Desktop) laufen im einen Gateway-Prozess (`apps/docs/content/en/user-guide/features/plugins.md:1262`).
 - **Daraus folgt:** Desktop-Werkzeuge, Telegram-Züge und `inject_message` teilen sich einen Prozess, **wenn** Telegram auf demselben Host im selben Hermes-Home bzw. Profilsatz konfiguriert ist. Ob das beim Maintainer so ist, lässt sich aus Code nicht entscheiden.
-- Desktop kann außerdem in WSL laufen (WSLg; `apps/desktop/electron/bootstrap-platform.ts`, `apps/desktop/electron/entry.ts:53-66`) oder sich mit ssh-/Remote-Backends verbinden (`apps/desktop/electron/connection-registry.ts`).
-- Werkzeug-Deadline: `_DEFAULT_CONCURRENT_TOOL_TIMEOUT_S = 420.0` (`agent/tool_executor.py:148`); sequentiell über `_resolve_sequential_tool_timeout` (`:868`).
-- Weitere Schnittstellen sind vorhanden, aber nicht weiter geprüft: `side_question`, `fork_session`, `register_idle_task` (Takt in Stunden) und `register_approval_transport` (`plugins_context.py:256`).
+- Desktop kann außerdem in WSL laufen (WSLg; `apps/desktop/electron/bootstrap-platform.ts`, `apps/desktop/electron/entry.ts:59-72`) oder sich mit ssh-/Remote-Backends verbinden (`apps/desktop/electron/connection-registry.ts`).
+- Werkzeug-Deadline: `_DEFAULT_CONCURRENT_TOOL_TIMEOUT_S = 420.0` (`agent/tool_executor.py:144`); sequentiell über `_resolve_sequential_tool_timeout` (`:857`).
+- Weitere Schnittstellen sind vorhanden, aber nicht weiter geprüft: `side_question`, `fork_session`, `register_idle_task` (Takt in Stunden) und `register_approval_transport` (`plugins_context.py:276`).
 
 ## 7. Windows
 
-- **ssh aus dem PATH:** Hermes' eigenes SSH-Backend sucht `shutil.which("ssh")` und ruft `["ssh", …]` aus dem `PATH` (`terminal_backends/ssh.py:26-37`, `:173`). Unter Windows ist das das mitgelieferte OpenSSH, falls es installiert ist.
+- **ssh aus dem PATH:** Hermes' eigenes SSH-Backend sucht `shutil.which("ssh")` und ruft `["ssh", …]` aus dem `PATH` (`terminal_backends/ssh.py:29-40`, `:213`). Unter Windows ist das das mitgelieferte OpenSSH, falls es installiert ist.
 - **Kein ControlMaster unter Windows** (`_SSH_MULTIPLEX = os.name != "nt"`, #73927). Jeder Aufruf öffnet eine neue Verbindung.
-- **Konsolenfenster:** Das Gateway besitzt unter Windows eine versteckte Konsole, die seine Kinder erben (`hermes_cli/gateway_windows.py:822-835`). Hermes übergibt trotzdem vielerorts `CREATE_NO_WINDOW`, zum Beispiel in `tools/code_execution_env.py:222`. Für `ssh` empfohlen.
-- **Umgebung:** Die Gateway-Umgebung erbt `os.environ` des startenden Clients (`hermes_cli/gateway_runtime_start.py:108`). `PATH` und `SSH_AUTH_SOCK` hängen also davon ab, wer das Gateway zuerst gestartet hat.
+- **Konsolenfenster:** Das Gateway besitzt unter Windows eine versteckte Konsole, die seine Kinder erben (`hermes_cli/gateway_windows.py:802-815`). Hermes übergibt trotzdem vielerorts `CREATE_NO_WINDOW`, zum Beispiel in `tools/code_execution_env.py:249`. Für `ssh` empfohlen.
+- **Umgebung:** Die Gateway-Umgebung erbt `os.environ` des startenden Clients (`hermes_cli/gateway_runtime_start.py:168`). `PATH` und `SSH_AUTH_SOCK` hängen also davon ab, wer das Gateway zuerst gestartet hat.
 - **Offen:** Läuft das Backend des Maintainers nativ unter Windows oder in WSL? Davon hängen der `ssh`-Binärpfad, das Hermes-Home (`%LOCALAPPDATA%\hermes` gegen `~/.hermes` in WSL) und der Agent-Socket ab. Aus Code nicht entscheidbar; den Maintainer fragen.
 
 Nichts davon wurde unter Windows ausgeführt.
@@ -188,10 +202,10 @@ Nichts davon wurde unter Windows ausgeführt.
   (`tests/contract/test_hermes_host.py`); ohne laufendes Gateway, mit einem Rekorder anstelle von
   `inject_plugin_message` und einem festen `sync_caller` für `ctx.llm`.
 - **k13, Profil-Kontext des Schleifen-Threads (W1):** `register` läuft unter
-  `_plugin_home_scope(self.owner_home)` (`hermes_cli/plugins_loader.py:603-606`), das den Home-Pfad als
+  `_plugin_home_scope(self.owner_home)` (`hermes_cli/plugins_loader.py:687-690`), das den Home-Pfad als
   ContextVar bindet (`set_hermes_home_override`, `plugins_loader.py:191-197`), in einem Lade-Thread, der mit
   `contextvars.copy_context().run` startet (`plugins_loader.py:140-142`). `get_hermes_home()` liest diese
-  Bindung zuerst (`hermes_constants.py:208-215`), `ctx.state` legt `state.json` darunter ab
+  Bindung zuerst (`hermes_constants.py:249-256`), `ctx.state` legt `state.json` darunter ab
   (`hermes_cli/plugins_state.py:140-143`). Der eigene Schleifen-Thread erbt den Kontext nicht: `HermesHost`
   hält beim Bau nur das Home (`str(get_hermes_home())`) und plant jede Coroutine in einem frischen
   `contextvars.Context()` ein, in dem nur `set_hermes_home_override(home)` gesetzt ist
@@ -200,19 +214,21 @@ Nichts davon wurde unter Windows ausgeführt.
 - **k14, kein Lade-Kontext in der Hintergrundarbeit (T12):** Der Lade-Thread setzt außer dem Home auch
   `_IN_PLUGIN_LOAD` (`hermes_cli/plugins_loader.py:53-55`, gesetzt `:131-138`); `in_plugin_load_worker()`
   (`:62-64`) ist dort wahr. Eine Kopie des ganzen Bau-Kontexts trüge das in jede Hintergrundarbeit. Deshalb
-  der frische Kontext oben. `set_hermes_home_override(path)` (`hermes_constants.py:30-47`) ruft ohne
-  gebundenen Scope nur `hermes_scope.push_state(home=…)` (`hermes_scope.py:284-291`); in einem frischen
-  Kontext ist kein Scope gebunden (`current_scope()` → `None`, `hermes_scope.py:232-239`), also ändert der
+  der frische Kontext oben. `set_hermes_home_override(path)` (`hermes_constants.py:32-49`) ruft ohne
+  gebundenen Scope nur `hermes_scope.push_state(home=…)` (`hermes_scope.py:291-298`); in einem frischen
+  Kontext ist kein Scope gebunden (`current_scope()` → `None`, `hermes_scope.py:239-246`), also ändert der
   Aufruf nur das Home. Ausgeführt am Pin: `tests/contract/test_hermes_host.py` (Bau in Hermes'
   `run_with_load_deadline`, Schleife und `to_thread` melden `in_plugin_load_worker()` falsch, Pfade im
   Profil des Baus). Unter einem gebundenen Hermes-Scope (Desktop gehostet) nicht ausgeführt.
 - **k13, Prozessende trotz blockierendem Aufruf (G1):** Die Arbeiter des Standard-`ThreadPoolExecutor`
   werden beim Beenden des Interpreters gejoint; ein hängender `asyncio.to_thread`-Aufruf hielte den
-  Prozess offen. Hermes hat dafür `DaemonThreadPoolExecutor` (`agent/daemon_pool.py:1-9`, `:23`), der aber
-  CPython-Interna nachbildet (`:38-39`, `concurrent.futures.thread._worker`). `HermesHost` setzt deshalb als
+  Prozess offen. Hermes hat dafür `DaemonThreadPoolExecutor` (`agent/daemon_pool.py:1-10`, `:25`), der aber
+  CPython-Interna nachbildet (`:36-37`, `concurrent.futures.thread._worker`). `HermesHost` setzt deshalb als
   Standard-Executor seiner Schleife eine eigene Unterklasse, die je Aufruf einen Daemon-Thread startet
   (`set_default_executor` verlangt einen `ThreadPoolExecutor`). Ausgeführt unter Python 3.14 der
-  Pin-venv (`tests/unit/test_hermes_host_unit.py`, Prozessende unter 4 s).
+  Pin-venv (`tests/unit/test_hermes_host_unit.py`, Prozessende unter 4 s). Abweichung gegen v0.23.6:
+  `DaemonThreadPoolExecutor.submit` trägt jetzt den Profil-Scope des Aufrufers mit (`hermes_scope.carry`,
+  `agent/daemon_pool.py:28-34`); `HermesHost` nutzt die Klasse nicht, für ihn ändert sich nichts.
 
 ## 8a. Werkzeuge (k14)
 
@@ -222,16 +238,27 @@ Nichts davon wurde unter Windows ausgeführt.
 
 | Schnittstelle | Beleg | Befund | Wie |
 |---|---|---|---|
-| Rückgabe eines Handlers | `tools/registry.py:997-1012` (`_normalize_handler_result`) | Nur `str` (oder die Multimodal-Hülle `{"_multimodal": True, "content": [...]}`) geht durch; alles andere wird zu `tool_error("Tool handler returned unsupported result type: …")`. Die Werkzeuge geben JSON-Text zurück. | gelesen; ausgeführt (Contract: `list` kommt als `str` mit gültigem JSON an) |
-| Ausnahme im Handler | `tools/registry.py:1037-1047` | wird gefangen, geloggt und als `{"error": "Tool execution failed: …"}` zurückgegeben; die Werkzeuge werfen trotzdem nie, sie melden `status: error` | gelesen |
-| Pflicht- und fremde Argumente | `tools/arg_validation.py:26-35` (`_closed_parameters`: nur eingebaute Werkzeuge), `:67-98` (`_closed_schema_refusal`: nur mit `additionalProperties: false`), `:100-122`; Aufruf `tools/registry.py:1024-1026` | Für ein Plugin-Schema ohne `additionalProperties: false` prüft Hermes beim direkten Aufruf **weder `required` noch fremde Namen**; der Handler meldet eine fehlende `action` selbst. | gelesen; ausgeführt (Contract) nur der Gutfall |
-| Typ-Reparatur | `tools/calls.py:312` → `tools/arg_coercion.py:21-87`, `:228-237` | schema-geführt: `"true"`/`"false"` → bool bei `type: boolean`, Zahlen-Text → int, JSON-Text → Liste/Objekt. `confirm` (als `boolean` deklariert) kommt auch als `"true"` als `True` an. | gelesen, nicht ausgeführt |
-| Kontext-kwargs | `tools/calls.py:242-255`, `tools/registry.py:1173-1183` | Der Handler `handle(args, **_context)` nimmt alles an und reicht nur `args` weiter (§1) | gelesen |
-| Home während `register` | `hermes_cli/plugins_loader.py:190-197` (`_plugin_home_scope`), `:603-606`; ein Manager pro Home `hermes_cli/plugins.py:814-822`, `:911-930`; `get_hermes_home` `hermes_constants.py:208-215` | `register(ctx)` läuft mit dem Home des Plugin-Managers gebunden. `HermesHost` liest es beim Bau; die Verzeichnisdatei ist `<home>/claude-code-sessions.yaml` (`HermesHost.registry_path`). | gelesen; ausgeführt (Contract: Datei in `HERMES_HOME` gefunden) |
-| Schlüssel der Unterhaltung | `gateway/session_context.py:145-149` (`bound_session_key`), `:135` (`scoped_session_key`); Handler-Worker mit `propagate_context_to_thread` `agent/tool_executor.py:59`, `:976` | `HermesHost.current_session_key()` liest `bound_session_key()` im Handler, `""` ungebunden; Import im Aufruf | ausgeführt (Contract: ungebunden `""`, unter `scoped_session_key(KEY)` der Schlüssel) |
-| Tool Search | `hermes_cli/config_defaults.py:1941` (`tools.tool_search.enabled: "auto"`), `tools/schemas.py:362-376`, `tools/deferral.py:453-467` | „auto" = „on": sobald ein aufschiebbares Werkzeug existiert, stehen Plugin- und MCP-Werkzeuge im Modell-Array nur hinter `tool_search`/`tool_describe`/`tool_call`. Plugin-Werkzeuge sind aufschiebbar. | gelesen; ausgeführt vom Test-Writer (Probe `definitions_served`) |
-| `tool_call` prüft Argumente | `tools/deferral.py:136-207`, Aufruf `tools/calls.py:162` | Bei aufgeschobenen Werkzeugen prüft Hermes `required` und das ganze Schema per jsonschema (nach der Typ-Reparatur); ein Verstoß ruft den Handler nicht auf. Das Schema muss also stimmen (`enum` für `permission_mode`, `decision`; `entries.items.required`). | gelesen |
-| Werkzeug-Deadline | `agent/tool_executor.py:148`, `:868-875` | 420 s; sequentiell `timeouts.tools.sequential_call` mit Rückfall auf 420 (§6). `send` wartet höchstens 300 s. | gelesen |
+| Rückgabe eines Handlers | `tools/registry.py:1000-1015` (`_normalize_handler_result`) | Nur `str` (oder die Multimodal-Hülle `{"_multimodal": True, "content": [...]}`) geht durch; alles andere wird zu `tool_error("Tool handler returned unsupported result type: …")`. Die Werkzeuge geben JSON-Text zurück. | gelesen; ausgeführt (Contract: `list` kommt als `str` mit gültigem JSON an) |
+| Ausnahme im Handler | `tools/registry.py:1040-1050` | wird gefangen, geloggt und als `{"error": "Tool execution failed: …"}` zurückgegeben; die Werkzeuge werfen trotzdem nie, sie melden `status: error` | gelesen |
+| Pflicht- und fremde Argumente | `tools/arg_validation.py:26-35` (`_closed_parameters`: nur eingebaute Werkzeuge), `:70-103` (`_closed_schema_refusal`: nur mit `additionalProperties: false`), `:105-129`; Aufruf `tools/registry.py:1027-1029` | Für ein Plugin-Schema ohne `additionalProperties: false` prüft Hermes beim direkten Aufruf **weder `required` noch fremde Namen**; der Handler meldet eine fehlende `action` selbst. | gelesen; ausgeführt (Contract) nur der Gutfall |
+| Typ-Reparatur | `tools/calls.py:405` → `tools/arg_coercion.py:22-88`, `:283-292` | schema-geführt: `"true"`/`"false"` → bool bei `type: boolean`, Zahlen-Text → int, JSON-Text → Liste/Objekt. `confirm` (als `boolean` deklariert) kommt auch als `"true"` als `True` an. | gelesen, nicht ausgeführt |
+| Kontext-kwargs | `tools/calls.py:316-329`, `tools/registry.py:1176-1186` | Der Handler `handle(args, **_context)` nimmt alles an und reicht nur `args` weiter (§1) | gelesen |
+| Home während `register` | `hermes_cli/plugins_loader.py:190-197` (`_plugin_home_scope`), `:687-690`; ein Manager pro Home `hermes_cli/plugins.py:849-857`, `:946-965`; `get_hermes_home` `hermes_constants.py:249-256` | `register(ctx)` läuft mit dem Home des Plugin-Managers gebunden. `HermesHost` liest es beim Bau; die Verzeichnisdatei ist `<home>/claude-code-sessions.yaml` (`HermesHost.registry_path`). | gelesen; ausgeführt (Contract: Datei in `HERMES_HOME` gefunden) |
+| Schlüssel der Unterhaltung | `gateway/session_context.py:163-167` (`bound_session_key`), `:153` (`scoped_session_key`); Handler-Worker mit `propagate_context_to_thread` `agent/tool_executor.py:55`, `:969` | `HermesHost.current_session_key()` liest `bound_session_key()` im Handler, `""` ungebunden; Import im Aufruf | ausgeführt (Contract: ungebunden `""`, unter `scoped_session_key(KEY)` der Schlüssel) |
+| Tool Search | `hermes_cli/config_defaults.py:1936` (`tools.tool_search.enabled: "auto"`), `tools/schemas.py:362-376`, `tools/deferral.py:449-463` | „auto" = „on": sobald ein aufschiebbares Werkzeug existiert, stehen Plugin- und MCP-Werkzeuge im Modell-Array nur hinter `tool_search`/`tool_describe`/`tool_call`. Plugin-Werkzeuge sind aufschiebbar. | gelesen; ausgeführt vom Test-Writer (Probe `definitions_served`) |
+| `tool_call` prüft Argumente | `tools/deferral.py:137-208`, Aufruf `tools/calls.py:233` | Bei aufgeschobenen Werkzeugen prüft Hermes `required` und das ganze Schema per jsonschema (nach der Typ-Reparatur); ein Verstoß ruft den Handler nicht auf. Das Schema muss also stimmen (`enum` für `permission_mode`, `decision`; `entries.items.required`). | gelesen |
+| Werkzeug-Deadline | `agent/tool_executor.py:144`, `:857-864` | 420 s; sequentiell `timeouts.tools.sequential_call` mit Rückfall auf 420 (§6). `send` wartet höchstens 300 s. | gelesen |
+
+Abweichung gegen v0.23.6 (gelesen):
+
+- Die Typ-Reparatur behandelt jetzt auch eine Eigenschaft ohne `type` mit `anyOf`/`oneOf` wie eine Typ-Liste
+  (`_union_branch_types`, `tools/arg_coercion.py:91-114`), und Zahlen-Text wird zuerst mit `int` gelesen, große
+  Ganzzahlen behalten ihre Genauigkeit (`_coerce_number`, `:244-271`). Die Schemas des Plugins haben keine solchen
+  Unionen; für `confirm`, `entries` und die übrigen Felder ändert sich nichts.
+- Nach `pre_tool_call` und den Wächtern feuert der neue Beobachter-Hook `on_tool_start` (`tools/calls.py:477-480`).
+- Der Handler wird jetzt über `device_dispatch` gerufen (`tools/calls.py:352-354`,
+  `tools/user_device/dispatch.py:187-202`). Ein Argument `device` lenkt nur eingebaute Werkzeuge um; ein
+  Plugin-Werkzeug bekommt seine Argumente unverändert, `device` eingeschlossen.
 
 ## 8b. Einstellungen aus `config_schema` (k25)
 
@@ -246,9 +273,9 @@ der Pin-venv gegen den echten `plugin.yaml` unter einem Wegwerf-Home in `.dev/sc
 | Schnittstelle | Beleg | Befund | Wie |
 |---|---|---|---|
 | Typ `list` im Manifest | `hermes_cli/plugins_manifest.py:44-47` (`_CONFIG_SCHEMA_TYPES`), `:143-160` | `list`/`array` sind bekannte Typen (erwartet `list`); ein unbekannter Typ würde nur gewarnt. | gelesen |
-| Prüfung beim Laden | `hermes_cli/plugins_loader.py:582-600`, Aufruf `hermes_cli/plugins.py:624`; `plugins_manifest.py:207-233` | Ein Wert, der kein `list` ist, gibt eine Warnung im Hermes-Log, blockiert das Laden aber nicht. Der Wert kommt also trotzdem bei `get_config` an; das Plugin prüft selbst und fällt auf `("ssh",)` zurück. | gelesen; ausgeführt (`"ssh"` → `… should be list (got str)`) |
-| Anzeige im Plugins-Hub und in `hermes plugins config` | `hermes_cli/plugins_settings/fields.py:25-31` (`list` → Feldtyp `json`), `:90-126`; Liste der Plugins `tui_gateway/methods_tools.py:1705`; Desktop-Formular `apps/desktop/src/app/settings/plugin-settings-form.tsx:116`, `:132-140`, `:226`; CLI `hermes_cli/plugins_settings/cli.py:145-164` | Gezeigt und bearbeitet als JSON-Feld (Desktop: JSON-Text, CLI: JSON oder YAML), nicht als Liste von Zeilen. Wert ohne Eintrag in `config.yaml`: der Default `["ssh"]`. | ausgeführt (`plugin_settings_fields` → `('ssh_command', 'json', ['ssh'])`); Desktop-Formular gelesen |
-| Speichern | `hermes_cli/plugins_settings/fields.py:33-35`, `:129-153`; Desktop-RPC `tui_gateway/methods_tools.py:1875-1903` | Ein Text wird abgelehnt, **eine Abbildung (`{a: b}`) aber angenommen**, weil `json` Liste und Abbildung zulässt; das fängt erst `HermesHost.ssh_command()`. Ein nicht deklarierter Schlüssel (`registry_path`) wird abgelehnt. Speichern lädt das Plugin **nicht neu** (nur das Ereignis `settings.changed`); deshalb liest das Plugin die Einstellung je `Remote` und nicht einmal in `register`. | ausgeführt (Text abgelehnt, Abbildung gespeichert, `registry_path` abgelehnt); RPC gelesen |
+| Prüfung beim Laden | `hermes_cli/plugins_loader.py:666-684`, Aufruf `hermes_cli/plugins.py:649`; `plugins_manifest.py:207-233` | Ein Wert, der kein `list` ist, gibt eine Warnung im Hermes-Log, blockiert das Laden aber nicht. Der Wert kommt also trotzdem bei `get_config` an; das Plugin prüft selbst und fällt auf `("ssh",)` zurück. | gelesen; ausgeführt (`"ssh"` → `… should be list (got str)`) |
+| Anzeige im Plugins-Hub und in `hermes plugins config` | `hermes_cli/plugins_settings/fields.py:25-31` (`list` → Feldtyp `json`), `:90-126`; Liste der Plugins `tui_gateway/methods_tools.py:1677`; Desktop-Formular `apps/desktop/src/app/settings/plugin-settings-form.tsx:117`, `:133-141`, `:227`; CLI `hermes_cli/plugins_settings/cli.py:145-164` | Gezeigt und bearbeitet als JSON-Feld (Desktop: JSON-Text, CLI: JSON oder YAML), nicht als Liste von Zeilen. Wert ohne Eintrag in `config.yaml`: der Default `["ssh"]`. | ausgeführt (`plugin_settings_fields` → `('ssh_command', 'json', ['ssh'])`); Desktop-Formular gelesen |
+| Speichern | `hermes_cli/plugins_settings/fields.py:33-35`, `:129-153`; Desktop-RPC `tui_gateway/methods_tools.py:1846-1875` | Ein Text wird abgelehnt, **eine Abbildung (`{a: b}`) aber angenommen**, weil `json` Liste und Abbildung zulässt; das fängt erst `HermesHost.ssh_command()`. Ein nicht deklarierter Schlüssel (`registry_path`) wird abgelehnt. Speichern lädt das Plugin **nicht neu** (nur das Ereignis `settings.changed`); deshalb liest das Plugin die Einstellung je `Remote` und nicht einmal in `register`. | ausgeführt (Text abgelehnt, Abbildung gespeichert, `registry_path` abgelehnt); RPC gelesen |
 
 ## 8c. Bestätigung über Hermes' Freigabe: `pre_tool_call` → `request_tool_approval` (k50)
 
@@ -258,40 +285,42 @@ einer bestätigungspflichtigen Aktion (Entwurf §11) `action: approve` zurück; 
 einem Probe-Plugin (ein Werkzeug, ein Hook, der `approve` mit `rule_key = "k50_probe:" + tool_call_id`
 zurückgibt), aufgerufen über `tools.calls.handle_function_call`; die CLI-Rückfrage über `input()` mit
 `HERMES_INTERACTIVE=1` und einer Antwort auf stdin, `approvals.timeout: 5`, `plugins.hook_callback_timeout: 1`.
-Kein Modell, kein Gateway, kein Desktop, kein Telegram. **Nicht unter Windows ausgeführt.**
+Kein Modell, kein Gateway, kein Desktop, kein Telegram. **Nicht unter Windows ausgeführt.** Am Pin v1.0.7 lief
+dieselbe Probe erneut unter `.dev/scratch/k101-probe/` (alle Fälle der Spalte "Wie"; Texte wie unten), dazu
+`tests/contract/test_confirm_gate_contract.py` und `tests/contract/test_confirm_gate_serve.py` in `make test`.
 
 ### Hook: Registrierung, Aufruf, Rückgabe
 
 | Schnittstelle | Beleg | Befund | Wie |
 |---|---|---|---|
-| Registrieren | `plugins_context.py:808-810` → `hermes_cli/plugins_dispatch.py:567-577`; Name in `hermes_cli/plugins.py:114-115` (`VALID_HOOKS`) | `ctx.register_hook("pre_tool_call", callback)` → `PluginRegistration` (mit `on_unload` abgebaut wie alles im Ledger, §1). | gelesen, ausgeführt |
-| kwargs | `hermes_cli/plugins.py:1276-1296`; `telemetry_schema_version` `plugins_dispatch.py:291-292`; Kürzung auf die Signatur `plugins_dispatch.py:250-263` | `tool_name`, `args` (immer ein dict), `task_id`, `session_id`, `tool_call_id`, `turn_id`, `api_request_id`, `conversation_id`, `middleware_trace`, `telemetry_schema_version`. Ein Rückruf mit `**kwargs` bekommt alles. | ausgeführt (genau diese Namen) |
-| Rückgaben | `hermes_cli/plugins.py:1256-1261` (`_PreToolCallDirective`: `action`, `message`, `rule_key`, `modified_args`), `:1297-1328` | `{"action": "block", "message": str}` (ohne Text ignoriert); `{"action": "approve", "message"?, "rule_key"?}`; `{"action": "modify", "args": dict}` (flach über die Argumente gemischt, mehrere sammeln sich an). Alles andere wird ignoriert. | gelesen |
-| Mehrere Hooks | `hermes_cli/plugins.py:1281-1287`, `:1316-1327` | `block` vor `approve` vor nichts, unabhängig von der Reihenfolge; unter mehreren `approve` gewinnt das erste gültige (Text und `rule_key` des ersten). Ein `block` eines fremden Plugins sticht unser `approve`. | gelesen |
-| sync/async | `plugins_dispatch.py:264-273` (`_invoke_hook_callback`, Awaitables über `resolve_plugin_command_result` `:214-247`), `:600-650` (`ainvoke_hook`) | Beides geht; ein `async def`-Rückruf läuft auf dem Synchron-Pfad in einem Hilfs-Thread mit eigener Schleife. Der Hook bleibt sync. | gelesen |
-| Thread, Prozess | `plugins_dispatch.py:350-430` (`_run_hook_callback_bounded`: `contextvars.copy_context()` `:388`, Daemon-Thread `hermes-hook-<name>` `:412`); `isolation: host`: `hermes_cli/plugin_host_child.py:1-7` | Jeder `pre_tool_call` läuft je Aufruf auf einem eigenen Daemon-Thread mit kopiertem Kontext, im selben Prozess wie der Werkzeug-Handler. Im Modus `host` laufen Hook und Handler beide im Plugin-Host-Prozess. Ein gemeinsamer Speicher von Hook und Handler braucht also eine Sperre, kein Dateiformat. | ausgeführt (Hook-Thread `hermes-hook-_hook`, gleiche PID wie der Handler) |
-| Frist des Hooks | `plugins_dispatch.py:183-184` (30 s, höchstens 600), `hermes_cli/plugins.py:245-270` (`plugins.hook_callback_timeout`), `plugins_dispatch.py:60`, `:296-323` | Läuft der Rückruf über die Frist oder noch vom letzten Mal, wird der Aufruf **blockiert** (`pre_tool_call plugin callback timed out or is still running`); danach 60 s Sperre für den Rückruf. Der Hook darf also nie ssh rufen. | ausgeführt (Rückruf schläft 3 s bei Frist 1 s → blockiert, Handler nicht gerufen) |
-| Ausnahme im Hook | `plugins_dispatch.py:89-94`, `:318-323` | Wird zu `block` mit Text `pre_tool_call plugin callback <name> raised <Typ>: …`. | ausgeführt (`RuntimeError` → blockiert, Handler nicht gerufen) |
-| Ausnahme im Verteiler | `tools/calls.py:191-202`; `agent/tool_executor.py:672-686`; `agent/agent_runtime_helpers.py:1975-1987` | Wirft `_dispatch_pre_tool_call_hooks` selbst (nicht ein Rückruf), schlucken alle drei Aufrufer die Ausnahme und **führen das Werkzeug aus** (offen). | gelesen |
-| Welche Argumente der Hook sieht (Agentenschleife) | `agent/tool_executor.py:185-196` (`_parse_tool_arguments`: „without repairing or coercing"), `:400-443`, `:463-467` (Brücke `tool_call` vor dem Hook ausgepackt), `:773-857` (Anfrage- und Ausführungs-Middleware, dann `_dispatch_authorized_once` `:689-728` mit dem Hook), `:1750-1766` (`handle_function_call(..., skip_pre_tool_call_hook=True)`), Typ-Reparatur erst `tools/calls.py:312` | Der Hook sieht den echten Werkzeugnamen und die Argumente nach jeder Middleware, **vor der Typ-Reparatur**: `confirm` kann als `"true"` ankommen, das der Handler danach als `True` bekommt (`tools/arg_coercion.py:228-230`, auch `" TRUE "`); `entries` kann als JSON-Text ankommen. Sonst bekommt der Handler dieselben Argumente wie der Hook (oder die per `modify` geänderten). | gelesen |
-| … (direkter Pfad) | `tools/calls.py:300-391`: Typ-Reparatur `:312`, Brücke `:330-354`, Anfrage-Middleware `:365-366`, Hook `:372`, Ausführungs-Middleware `:255-266` | Über `handle_function_call` ohne `skip` (execute_code-RPC, Brücken) sieht der Hook reparierte Argumente; eine Ausführungs-Middleware läuft hier **nach** dem Hook und könnte die Argumente noch ändern. | gelesen; ausgeführt (`"true"` kam im Hook als `true` an) |
-| Kein Hook | `hermes_cli/plugins_context.py:541-550` (`ctx.dispatch_tool` → `registry.dispatch`) | Ein anderes Plugin, das unser Werkzeug über `ctx.dispatch_tool` ruft, umgeht `pre_tool_call` ganz. | gelesen |
+| Registrieren | `plugins_context.py:840-842` → `hermes_cli/plugins_dispatch.py:634-651`; Name in `hermes_cli/plugins.py:114-116` (`VALID_HOOKS`) | `ctx.register_hook("pre_tool_call", callback)` → `PluginRegistration` (mit `on_unload` abgebaut wie alles im Ledger, §1). | gelesen, ausgeführt |
+| kwargs | `hermes_cli/plugins.py:1311-1331`; `telemetry_schema_version` `plugins_dispatch.py:322-323`; Kürzung auf die Signatur `plugins_dispatch.py:281-294` | `tool_name`, `args` (immer ein dict), `task_id`, `session_id`, `tool_call_id`, `turn_id`, `api_request_id`, `conversation_id`, `middleware_trace`, `telemetry_schema_version`. Ein Rückruf mit `**kwargs` bekommt alles. | ausgeführt (genau diese Namen) |
+| Rückgaben | `hermes_cli/plugins.py:1291-1296` (`_PreToolCallDirective`: `action`, `message`, `rule_key`, `modified_args`), `:1332-1363` | `{"action": "block", "message": str}` (ohne Text ignoriert); `{"action": "approve", "message"?, "rule_key"?}`; `{"action": "modify", "args": dict}` (flach über die Argumente gemischt, mehrere sammeln sich an). Alles andere wird ignoriert. | gelesen |
+| Mehrere Hooks | `hermes_cli/plugins.py:1316-1322`, `:1351-1362` | `block` vor `approve` vor nichts, unabhängig von der Reihenfolge; unter mehreren `approve` gewinnt das erste gültige (Text und `rule_key` des ersten). Ein `block` eines fremden Plugins sticht unser `approve`. | gelesen |
+| sync/async | `plugins_dispatch.py:295-304` (`_invoke_hook_callback`, Awaitables über `resolve_plugin_command_result` `:243-276`), `:674-730` (`ainvoke_hook`) | Beides geht; ein `async def`-Rückruf läuft auf dem Synchron-Pfad in einem Hilfs-Thread mit eigener Schleife. Der Hook bleibt sync. | gelesen |
+| Thread, Prozess | `plugins_dispatch.py:415-496` (`_run_hook_callback_bounded`: `contextvars.copy_context()` `:454`, Daemon-Thread `hermes-hook-<name>` `:478`); `isolation: host`: `hermes_cli/plugin_host_child.py:1-7` | Jeder `pre_tool_call` läuft je Aufruf auf einem eigenen Daemon-Thread mit kopiertem Kontext, im selben Prozess wie der Werkzeug-Handler. Im Modus `host` laufen Hook und Handler beide im Plugin-Host-Prozess. Ein gemeinsamer Speicher von Hook und Handler braucht also eine Sperre, kein Dateiformat. | ausgeführt (Hook-Thread `hermes-hook-_hook`, gleiche PID wie der Handler) |
+| Frist des Hooks | `plugins_dispatch.py:212-213` (30 s, höchstens 600), `hermes_cli/plugins.py:257-282` (`plugins.hook_callback_timeout`), `plugins_dispatch.py:62`, `:353-382` | Läuft der Rückruf über die Frist oder noch vom letzten Mal, wird der Aufruf **blockiert** (`pre_tool_call plugin '<plugin>' timed out or is still running (disable or fix plugin '<plugin>' if tools remain blocked)`, `plugins_dispatch.py:342-350`; das Plugin kommt aus `track_hook` `:634-647`); danach 60 s Sperre für den Rückruf. Der Hook darf also nie ssh rufen. Abweichung gegen v0.23.6: der Text nennt jetzt das Plugin; vorher `pre_tool_call plugin callback timed out or is still running` (bleibt der Rückfall ohne bekanntes Plugin). | ausgeführt (Rückruf schläft 3 s bei Frist 1 s → blockiert mit `… plugin 'k50probe' timed out …`, Handler nicht gerufen) |
+| Ausnahme im Hook | `plugins_dispatch.py:110-125`, `:378-382` | Wird zu `block` mit Text `pre_tool_call plugin callback <name> (plugin '<plugin>') raised <Typ>: …` (Fehlertext auf 200 Zeichen gekürzt). Abweichung gegen v0.23.6: `(plugin '<plugin>')` ist neu. | ausgeführt (`RuntimeError` → blockiert mit `… _hook (plugin 'k50probe') raised RuntimeError: probe hook failure`, Handler nicht gerufen) |
+| Ausnahme im Verteiler | `tools/calls.py:262-273`; `agent/tool_executor.py:667-681`; `agent/agent_runtime_helpers.py:1968-1980` | Wirft `_dispatch_pre_tool_call_hooks` selbst (nicht ein Rückruf), schlucken alle drei Aufrufer die Ausnahme und **führen das Werkzeug aus** (offen). | gelesen |
+| Welche Argumente der Hook sieht (Agentenschleife) | `agent/tool_executor.py:181-192` (`_parse_tool_arguments`: „without repairing or coercing"), `:396-438`, `:458-462` (Brücke `tool_call` vor dem Hook ausgepackt), `:764-846` (Anfrage- und Ausführungs-Middleware, dann `_dispatch_authorized_once` `:684-717` mit dem Hook), `:1744-1760` (`handle_function_call(..., skip_pre_tool_call_hook=True)`), Typ-Reparatur erst `tools/calls.py:405` | Der Hook sieht den echten Werkzeugnamen und die Argumente nach jeder Middleware, **vor der Typ-Reparatur**: `confirm` kann als `"true"` ankommen, das der Handler danach als `True` bekommt (`tools/arg_coercion.py:283-285`, auch `" TRUE "`); `entries` kann als JSON-Text ankommen. Sonst bekommt der Handler dieselben Argumente wie der Hook (oder die per `modify` geänderten). | gelesen |
+| … (direkter Pfad) | `tools/calls.py:393-498`: Typ-Reparatur `:405`, Brücke `:423-455`, Anfrage-Middleware `:466-467`, Hook `:473`, Ausführungs-Middleware `:356-361` | Über `handle_function_call` ohne `skip` (execute_code-RPC, Brücken) sieht der Hook reparierte Argumente; eine Ausführungs-Middleware läuft hier **nach** dem Hook und könnte die Argumente noch ändern. | gelesen; ausgeführt (`"true"` kam im Hook als `true` an) |
+| Kein Hook | `hermes_cli/plugins_context.py:575-583` (`ctx.dispatch_tool` → `registry.dispatch`) | Ein anderes Plugin, das unser Werkzeug über `ctx.dispatch_tool` ruft, umgeht `pre_tool_call` ganz. Abweichung gegen v0.23.6: `dispatch_tool` gibt jetzt `Any` zurück statt `str`; der Weg ohne Hook bleibt. | gelesen |
 
 ### `approve` → `request_tool_approval`
 
 | Schnittstelle | Beleg | Befund | Wie |
 |---|---|---|---|
-| Übergang | `hermes_cli/plugins.py:1356-1385`, Aufrufer `:1388-1396` | `request_tool_approval(tool_name, message or "", rule_key=rule_key or tool_name)`, mit `turn_id`/`tool_call_id`/`session_id` im Beobachtungskontext. Läuft auf dem Aufrufer-Thread **nach** `invoke_hook`, also außerhalb der Hook-Frist. Wirft das Gate → `BLOCKED: plugin approval gate failed for <tool>`; nicht freigegeben → der Text des Gates wird das Werkzeugergebnis. | gelesen; ausgeführt |
-| `rule_key` fehlt | `hermes_cli/plugins.py:1374` gegen `approval/gate.py:1405-1406` | Ohne `rule_key` setzt der Verteiler den **Werkzeugnamen** ein, nicht den Hash aus `message`, den `request_tool_approval` selbst nähme. Ein "immer" gälte dann jedem späteren Aufruf des Werkzeugs. Die Doku nennt `rule_key` optional (`website/docs/user-guide/features/hooks.md:582`). | gelesen |
-| Was gezeigt wird | `approval/gate.py:1393-1431`; CLI `approval/prompt.py:110-180`; Desktop/TUI `tui_gateway/server.py:639-651`, `:692-716`, `apps/desktop/src/app/session/hooks/use-message-stream/gateway-event/approval-request.ts:22-50` | `description` = unser `message`; `command` = `<tool_name> (plugin approval rule)`; Schlüssel `pattern_key = "plugin_rule:" + rule_key`. CLI: `⚠️  DANGEROUS COMMAND: <message>` / `<claude_sessions> (plugin approval rule)` / `[o]nce | [s]ession | [a]lways | [d]eny`. Desktop: Karte mit `description` und `command`, Auswahl `once`, `session`, `always`, `deny`; Gateway und TUI schwärzen geheimnisartige Stellen (`redact_approval_display`). | ausgeführt (CLI-Text wörtlich); Desktop gelesen |
-| Wege zum Menschen | CLI `approval/gate.py:1165-1190` (Rückruf je Thread oder `input()`); Gateway/Desktop `:1110-1163` über den registrierten Benachrichtiger: Desktop `tui_gateway/session_registry.py:126`, Messaging `gateway/run_turn_runner.py:1098` → Telegram `plugins/platforms/telegram/adapter.py:3844` | Gateway wartet blockierend auf `/approve`/Knopf (`approval/gateway_wait.py:169-200`), gleiche Aufrufe mit gleichem `command` und `pattern_key` werden zusammengelegt (`:177-182`). Kein Benachrichtiger und keine CLI → blockiert (`gate.py:698-727`). Kann der angehängte Desktop-Client nicht antworten, wird die Anfrage zurückgezogen → blockiert (`tui_gateway/server.py:706-716`). | gelesen (Gateway, Desktop, Telegram nicht ausgeführt) |
-| Frist der Rückfrage | `approval/context.py:327-346`, Default `hermes_cli/config_defaults.py:1621` (`approvals.timeout: 300`) | Ohne Antwort in der Frist: blockiert („Silence is not consent"). Die Wartezeit zählt nicht gegen die Werkzeug-Deadline (`agent/tool_executor.py:490-559`, `:896-905`; `approval/prompt.py:47-53`). | ausgeführt (Frist 5 s, keine Antwort → blockiert) |
-| Abgelehnt | `approval/gate.py:1186-1189`, `:972-984` (`_ACTION_GATE`) | `BLOCKED: User denied this potentially dangerous action (matched '<message>'). Do NOT retry …` als Werkzeugergebnis, Handler nicht gerufen. | ausgeführt |
-| Ohne Mensch | `approval/gate.py:1258-1294` | Kein `HERMES_INTERACTIVE`, kein Gateway → blockiert (`fail_closed_when_no_human`). `-q`: `approvals.single_query_mode` (Default `deny` → blockiert, `approve` → **freigegeben ohne Frage**). Cron: `approvals.cron_mode`, Webhook/API-Server: `approvals.unattended_mode` (beide Default `deny`, `approve` → freigegeben). Defaults `hermes_cli/config_defaults.py:1623-1625`; Erkennung `approval/context.py:180-233`. | ausgeführt (kein Mensch → blockiert; `-q` deny → blockiert, approve → freigegeben); Cron, Webhook gelesen |
-| Überspringen | `approval/gate.py:1249-1253`, `:398-404`, `:48` | Ohne Frage freigegeben: YOLO (`--yolo`/`HERMES_YOLO_MODE`, beim Import eingefroren), `/yolo` der Sitzung, `hermes -z` (`gateway/session_finite.py:27-30`, `hermes_cli/main.py:2775`), `approvals.mode: off` (schreibt der Desktop-Schalter „Approvals: off", Kommentar `gate.py:1249`). `approvals.mode: smart` fragt bei Plugin-Regeln **trotzdem** den Menschen: `_human_decision` wird ohne `smart` gerufen (`gate.py:1296-1300`, `:1034-1037`). Abgezweigte Hintergrund-Forks: immer abgelehnt (`gate.py:1020-1031`). | ausgeführt (YOLO, `off` → ohne Frage; `smart` → gefragt); `-z`, `/yolo` gelesen |
-| Erlaubnisliste | `approval/gate.py:1255` (`is_approved` vor jeder Frage), `:456-477`, `:504-519` (`_persist_choice`), `:573` | Geprüft wird nur `plugin_rule:<rule_key>` (Sitzung oder dauerhaft); keine Liste nach Werkzeugnamen. "session" merkt den Schlüssel für die Sitzung, "always" schreibt ihn nach `command_allowlist` in `config.yaml` des Profils; ein späterer Aufruf mit **demselben** `rule_key` geht ohne Frage durch, auch in einem neuen Prozess. | ausgeführt (`always` → `command_allowlist: [plugin_rule:k50_probe:call_B1]`; derselbe `tool_call_id` in neuem Prozess → ohne Frage; neuer `tool_call_id` → gefragt) |
-| Ist `tool_call_id` einmalig? | `session_rules/turns.py:1141-1149`; `agent/message_sanitization.py:568-571`, `:574-585`; `agent/acp_openai_bridge.py:136-138` | **Nein.** Er kann leer sein. Fehlt die Kennung des Anbieters, setzt Hermes eine deterministische aus Name, Argumenten und Index (`call_<sha>`) oder `acp_call_<n>`; manche Anbieter nennen jeden Aufruf `call_0`. Doppelte werden nur innerhalb der Sitzung umbenannt (`<id>_d<n>`, ebenfalls deterministisch). Ein "always" auf `…:call_0` gibt also in einer späteren Sitzung einen anderen Aufruf frei; leer fiele der Schlüssel auf Werkzeug und Aktion zurück. | gelesen |
-| Kennt der Handler `tool_call_id`? | `tools/calls.py:238-249`; `approval/context.py:26`, `:128-133`, gebunden in `tools/calls.py:220-236` | Nicht über kwargs: der Handler bekommt `task_id`, `session_id`, `conversation_id`, `user_task`. Lesbar nur über die private ContextVar `approval.context._approval_tool_call_id`: keine Schnittstelle, darauf nicht bauen. Gebraucht wird er nicht, wenn die Vorschau nach Sitzung, Werkzeug und Argumenten gesucht wird. | ausgeführt (Handler-kwargs `session_id`, `task_id`, `user_task`; `session_id` gleich dem des Hooks) |
+| Übergang | `hermes_cli/plugins.py:1391-1420`, Aufrufer `:1423-1431` | `request_tool_approval(tool_name, message or "", rule_key=rule_key or tool_name)`, mit `turn_id`/`tool_call_id`/`session_id` im Beobachtungskontext. Läuft auf dem Aufrufer-Thread **nach** `invoke_hook`, also außerhalb der Hook-Frist. Wirft das Gate → `BLOCKED: plugin approval gate failed for <tool>`; nicht freigegeben → der Text des Gates wird das Werkzeugergebnis. | gelesen; ausgeführt |
+| `rule_key` fehlt | `hermes_cli/plugins.py:1409` gegen `approval/gate.py:1448-1449` | Ohne `rule_key` setzt der Verteiler den **Werkzeugnamen** ein, nicht den Hash aus `message`, den `request_tool_approval` selbst nähme. Ein "immer" gälte dann jedem späteren Aufruf des Werkzeugs. Die Doku nennt `rule_key` optional (`apps/docs/content/en/user-guide/features/hooks.md:584`). | gelesen |
+| Was gezeigt wird | `approval/gate.py:1436-1474`; CLI `approval/prompt.py:110-180`; Desktop/TUI `tui_gateway/server.py:644-656`, `:697-721`, `apps/desktop/src/app/session/hooks/use-message-stream/gateway-event/approval-request.ts:22-50` | `description` = unser `message`; `command` = `<tool_name> (plugin approval rule)`; Schlüssel `pattern_key = "plugin_rule:" + rule_key`. CLI: `⚠️  DANGEROUS COMMAND: <message>` / `<claude_sessions> (plugin approval rule)` / `[o]nce | [s]ession | [a]lways | [d]eny`. Desktop: Karte mit `description` und `command`, Auswahl `once`, `session`, `always`, `deny`; Gateway und TUI schwärzen geheimnisartige Stellen (`redact_approval_display`). | ausgeführt (CLI-Text wörtlich); Desktop gelesen |
+| Wege zum Menschen | CLI `approval/gate.py:1230-1255` (Rückruf je Thread oder `input()`); Gateway/Desktop `:1175-1228` über den registrierten Benachrichtiger: Desktop `tui_gateway/session_registry.py:127`, Messaging `gateway/run_turn_runner.py:1190` → Telegram `plugins/platforms/telegram/adapter.py:3861` | Gateway wartet blockierend auf `/approve`/Knopf (`approval/gateway_wait.py:172-203`), gleiche Aufrufe mit gleichem `command` und `pattern_key` werden zusammengelegt (`:180-185`). Kein Benachrichtiger und keine CLI → blockiert (`gate.py:722-751`). Kann der angehängte Desktop-Client nicht antworten, wird die Anfrage zurückgezogen → blockiert (`tui_gateway/server.py:711-721`). | gelesen (Gateway, Desktop, Telegram nicht ausgeführt) |
+| Frist der Rückfrage | `approval/context.py:430-449`, Default `hermes_cli/config_defaults.py:1616` (`approvals.timeout: 300`) | Ohne Antwort in der Frist: blockiert („Silence is not consent"). Die Wartezeit zählt nicht gegen die Werkzeug-Deadline (`agent/tool_executor.py:485-554`, `:885-894`; `approval/prompt.py:47-53`). | ausgeführt (Frist 5 s, keine Antwort → blockiert) |
+| Abgelehnt | `approval/gate.py:1251-1254`, `:1037-1049` (`_ACTION_GATE`) | `BLOCKED: User denied this potentially dangerous action (matched '<message>'). Do NOT retry …` als Werkzeugergebnis, Handler nicht gerufen. | ausgeführt |
+| Ohne Mensch | `approval/gate.py:1326-1362` | Kein `HERMES_INTERACTIVE`, kein Gateway → blockiert (`fail_closed_when_no_human`). `-q`: `approvals.single_query_mode` (Default `deny` → blockiert, `approve` → **freigegeben ohne Frage**). Cron: `approvals.cron_mode`, Webhook/API-Server: `approvals.unattended_mode` (beide Default `deny`, `approve` → freigegeben). Defaults `hermes_cli/config_defaults.py:1618-1620`; Erkennung `approval/context.py:220-304`. Abweichung gegen v0.23.6: (1) ein Gateway-Zug, den Hermes selbst startete (`kanban_wake`, `process_notification`, `delegation_result`; `_UNATTENDED_TURN_STARTERS`, `approval/context.py:251-269`), entscheidet jetzt ebenfalls nach `approvals.unattended_mode`, also per Default blockiert (`approval/gate.py:1276-1277`). Ein Zug aus `inject_message` gehört nicht dazu: er setzt keinen `turn_origin` (`gateway/platforms/event.py:53`; seine Kennung hat vier Teile, `gateway/run_plugin_injection.py:504`, `gateway/session_automation.py:600-602` liest nur drei), der Mensch der geweckten Unterhaltung wird also gefragt (gelesen). (2) Ein nicht streamender API-Server-Zug ohne Antwortenden zählt als ohne Mensch (`is_api_turn_without_approver`, `approval/context.py:131-153`, `gate.py:1278-1281`). (3) Gelten mehrere dieser Lagen, blockiert jedes `deny`, auch nach einem `approve` (`_unattended_scan`, `gate.py:831`, `:1328-1345`). (4) Ein `-q`-Lauf, den ein Hermes-Zug startete, bekommt einen eigenen Ablehnungstext (`_is_hermes_launched_single_query`, `approval/context.py:290-297`). | ausgeführt (kein Mensch → blockiert; `-q` deny → blockiert, approve → freigegeben); Cron, Webhook gelesen |
+| Überspringen | `approval/gate.py:1317-1321`, `:420-426`, `:50` | Ohne Frage freigegeben: YOLO (`--yolo`/`HERMES_YOLO_MODE`, beim Import eingefroren), `/yolo` der Sitzung, `hermes -z` (`gateway/session_finite.py:54-57`, `hermes_cli/main.py:2673`), `approvals.mode: off` (schreibt der Desktop-Schalter „Approvals: off", Kommentar `gate.py:1317`). `approvals.mode: smart` fragt bei Plugin-Regeln **trotzdem** den Menschen: `_human_decision` wird ohne `smart` gerufen (`gate.py:1364-1368`, `:1099-1102`). Abgezweigte Hintergrund-Forks: immer abgelehnt (`gate.py:1085-1096`). | ausgeführt (YOLO, `off` → ohne Frage; `smart` → gefragt); `-z`, `/yolo` gelesen |
+| Erlaubnisliste | `approval/gate.py:1323` (`is_approved` vor jeder Frage), `:478-499`, `:526-541` (`_persist_choice`), `:595` | Geprüft wird nur `plugin_rule:<rule_key>` (Sitzung oder dauerhaft); keine Liste nach Werkzeugnamen. "session" merkt den Schlüssel für die Sitzung, "always" schreibt ihn nach `command_allowlist` in `config.yaml` des Profils; ein späterer Aufruf mit **demselben** `rule_key` geht ohne Frage durch, auch in einem neuen Prozess. | ausgeführt (`always` → `command_allowlist: [plugin_rule:k50_probe:call_B1]`; derselbe `tool_call_id` in neuem Prozess → ohne Frage; neuer `tool_call_id` → gefragt) |
+| Ist `tool_call_id` einmalig? | `session_rules/turns.py:1236-1244`; `agent/message_sanitization.py:569-572`, `:575-586`; `agent/acp_openai_bridge.py:136-138` | **Nein.** Er kann leer sein. Fehlt die Kennung des Anbieters, setzt Hermes eine deterministische aus Name, Argumenten und Index (`call_<sha>`) oder `acp_call_<n>`; manche Anbieter nennen jeden Aufruf `call_0`. Doppelte werden nur innerhalb der Sitzung umbenannt (`<id>_d<n>`, ebenfalls deterministisch). Ein "always" auf `…:call_0` gibt also in einer späteren Sitzung einen anderen Aufruf frei; leer fiele der Schlüssel auf Werkzeug und Aktion zurück. | gelesen |
+| Kennt der Handler `tool_call_id`? | `tools/calls.py:310-323`; `approval/context.py:34`, `:168-173`, gebunden in `tools/calls.py:292-308` | Nicht über kwargs: der Handler bekommt `task_id`, `session_id`, `conversation_id`, `user_task`. Lesbar nur über die private ContextVar `approval.context._approval_tool_call_id`: keine Schnittstelle, darauf nicht bauen. Gebraucht wird er nicht, wenn die Vorschau nach Sitzung, Werkzeug und Argumenten gesucht wird. | ausgeführt (Handler-kwargs `session_id`, `task_id`, `user_task`; `session_id` gleich dem des Hooks) |
 
 ### Vorschlag für den Hook (Schritt 2)
 
@@ -320,13 +349,13 @@ Kein Modell, kein Gateway, kein Desktop, kein Telegram. **Nicht unter Windows au
 
 **Schlüssel der Vorschau** = `(session_id, tool_name, kanonische Argumente)`. Kanonisch: erst
 `tools.arg_coercion.coerce_tool_args(tool_name, deepcopy(args))` (dieselbe Reparatur wie vor dem Handler,
-`tools/arg_coercion.py:21`; fehlt der Import → `block`), dann `confirm` und `mcp_servers` weglassen (der
+`tools/arg_coercion.py:22`; fehlt der Import → `block`), dann `confirm` und `mcp_servers` weglassen (der
 bestätigende `start` gibt `mcp_servers` zurück, die Vorschau hatte keine; der Handler prüft sie gegen die wartenden
 Server), Schlüssel mit `None` oder `""` weglassen, dann `json.dumps(..., sort_keys=True, ensure_ascii=False,
 separators=(",", ":"))`. `action` und `mcp` gehören zum Schlüssel; die Reihenfolge von `entries` auch.
 Abgelehnt oder ohne Antwort: die Vorschau ist verbraucht, ein neues `confirm: true` wird blockiert, das Modell muss
 neu fragen. Zweites `confirm: true` (Wiederholung, parallel im selben Zug): findet keine Vorschau → blockiert. Eine
-neue `session_id` (z. B. nach einer Verdichtung, `tui_gateway/session_compression.py:324-350`) findet die alte
+neue `session_id` (z. B. nach einer Verdichtung, `tui_gateway/session_compression.py:313-339`) findet die alte
 Vorschau nicht → blockiert, nicht freigegeben.
 
 ### Gegen die Entscheidung auf k50
@@ -338,6 +367,8 @@ Vorschau nicht → blockiert, nicht freigegeben.
 2. **Mehr Wege ohne Dialog als „Freigaben aus, YOLO, `-z`":** auch `/yolo` der Sitzung, `-q` mit
    `approvals.single_query_mode: approve`, Cron mit `approvals.cron_mode: approve`, Webhook/API-Server mit
    `approvals.unattended_mode: approve`. Alle sind Wahl des Nutzers; Skill und README müssen sie nennen.
+   Abweichung gegen v0.23.6: `approvals.unattended_mode: approve` gibt jetzt auch in Zügen frei, die Hermes selbst
+   startete (Kanban-Wecken, Prozess-Benachrichtigung, Ergebnis einer Delegation; s. o., „Ohne Mensch").
 3. **Der Hook allein ist nicht das ganze Tor:** `ctx.dispatch_tool` umgeht ihn, und eine Ausnahme im Verteiler (nicht
    im Rückruf) führt das Werkzeug aus. Darum die Freigabe-Marke im Handler (oben).
 4. **Der Hook sieht `confirm` ungeprüft** (`"true"` statt `True`); prüfte er `is True`, liefe `"true"` am Dialog
@@ -352,9 +383,9 @@ Vorschau nicht → blockiert, nicht freigegeben.
 die Vorschau ab, `__init__._handler` reicht das `session_id`-kwarg weiter. Was der Bau zusätzlich gezeigt hat:
 
 - **`provides_hooks: [pre_tool_call]` in `plugin.yaml`.** Ohne die Angabe meldet `hermes plugins doctor`
-  „registration adds hook 'pre_tool_call' not listed in provides_hooks" (`hermes_cli/plugin_dev.py:485-491`), und
-  die Fähigkeitsprobe von `plugin_validate.py:485-501` wertet einen nicht angegebenen Hook als Fehler. Die Angabe
-  zeigt Hermes auch in der Katalogansicht (`plugin_catalog.py:694`, gelesen). Ausgeführt: `make doctor`
+  „registration adds hook 'pre_tool_call' not listed in provides_hooks" (`hermes_cli/plugin_dev.py:507-513`), und
+  die Fähigkeitsprobe von `plugin_validate.py:537-554` wertet einen nicht angegebenen Hook als Fehler. Die Angabe
+  zeigt Hermes auch in der Katalogansicht (`plugin_catalog.py:815`, gelesen). Ausgeführt: `make doctor`
   vorher mit WARN, nachher ohne.
 - **Die Marke entsteht vor der Antwort des Nutzers.** Der Hook kann nicht erfahren, ob der Nutzer zustimmt;
   `request_tool_approval` läuft nach ihm. Die Marke trägt den Dialogtext und bleibt nach „deny" oder Fristablauf
@@ -407,12 +438,62 @@ ohne Vorschau → keine Anfrage, `block`; `approvals.mode: off` → keine Anfrag
 (`tests/e2e/core/terminal/_pty.py`) und `hermes chat -q` (→ blockiert) gehen ebenso. Der Desktop-Renderer und
 Telegram bleiben ungeprüft; die Probe dieses Schritts lag unter `.dev/scratch/k50-probe/`.
 
+## 8d. Installation und Installations-Scan (k61)
+
+"ausgeführt" heißt hier: `tests/contract/scan_probe.py` mit der Pin-venv unter einem Wegwerf-Home in
+`.dev/test-homes/`, also `scan_plugin` auf den Paketordner, wie `hermes plugins install` ihn ruft; zum Vergleich
+dieselbe Probe gegen v0.23.6 (Arbeitskopie des Hermes-Klons außerhalb des Baums, die alte venv). Eine echte
+Installation von GitHub fand nicht statt.
+
+| Schnittstelle | Beleg | Befund | Wie |
+|---|---|---|---|
+| Quelle mit Unterordner | `hermes_cli/plugins_cmd.py:320-356` (`_resolve_git_url`) | `owner/repo/pfad` wird zu `https://github.com/owner/repo.git` und Unterordner `pfad`; so steht es im README (`…/claude_code_sessions`). | gelesen |
+| Scan beim Installieren | `hermes_cli/plugins_cmd.py:201-203` (`plugins.scan_on_install`, Default an), `:206-227` (`_scan_plugin_tree`); `hermes_cli/plugins_install_scan.py:523-553` (`scan_plugin`), `:556-568` (`should_allow_plugin_install`); Urteil `tools/skills_guard.py:1236-1239` | `critical` → `dangerous` (immer blockiert, auch mit `--force`), `high` → `caution` (fragt, `--force` überspringt), nur `medium`/`low` → `safe`. Jede Fremdquelle gilt als `community`. | gelesen; ausgeführt |
+| Urteil für dieses Plugin | `hermes_cli/plugins_install_scan.py:42` (`PLUGIN_SCANNER_VERSION`) | `safe`, „Allowed (clean scan)", 30 Funde, keiner `high`/`critical`: `python_subprocess` 2, `ssh_backdoor` 5, `ssh_keygen` 1, `unpinned_npm_install` 1, `unicode_escape_chain` 1 und ein `hex_encoded_string` als `medium`; `agent_config_ref` 8, `other_agent_config_ref` 8, `hex_encoded_string` 2, `string_reversal` 1 als `low`. Abweichung gegen v0.23.6: Scanner `plugin-guard-v17` statt `plugin-guard-v15`; die Funde sind nach Muster und Schwere gleich. | ausgeführt (beide Pins; `tests/contract/test_install_scan.py` grün) |
+| Rückfrage und Freigabe | `hermes_cli/plugins_cmd_install.py:426` (`… anyway? Only continue if you trust the source. [y/N]`), `:825-826` (`Enable '<name>' now? [y/N]`); `hermes_cli/subcommands/plugins.py:25` (`--force`), `:43` (`--enable`) | Texte und Schalter wie im README. | gelesen |
+| Geprüfte Katalog-Funde | `hermes_cli/plugins_install_scan.py:523-530`, `hermes_cli/plugins_cmd.py:225-230`, `hermes_cli/plugin_validate.py:779-782` | Abweichung gegen v0.23.6: `scan_plugin(plugin_dir, source, reviewed=())` nimmt die `reviewed_scan_findings` eines Katalogeintrags; passende Funde zählen nicht mehr fürs Urteil, und ein `caution` einer geprüften Katalog-Pin wird angenommen. Gilt nur für Katalog-Plugins; dieses Plugin ist keins. | gelesen |
+| Automatische Updates | `hermes_cli/config_defaults.py:1660-1666`; `hermes_cli/plugins_auto_update.py:1`; Doku `apps/docs/content/en/user-guide/features/plugins.md:485-497` | Abweichung gegen v0.23.6: `plugins.auto_apply` steht jetzt per Default auf `True` (vorher `False`). Der Gateway wendet gefundene Updates von Katalog- und verfolgten Git-Plugins selbst an, durch denselben Scan; neue Werkzeuge, Hooks, Fähigkeiten oder ein `caution` bei einem Git-Update warten auf den Nutzer. Für dieses Plugin greift das nicht: Die Prüfung (`hermes_cli/plugins_auto_update.py:182-186` → `run_checks`, `hermes_cli/plugins_updates.py:461-464` → `check_local_provenance` `:190`) bietet kein Update an für eine Installation mit `--ref <sha>` (als `pinned` vermerkt, `hermes_cli/plugins_cmd_install.py:616`; übersprungen `plugins_updates.py:117-120`; ein erzwungenes Update wird abgelehnt, `hermes_cli/plugins_cmd_update.py:36-37`), für eine Unterordner-Installation (Installationseintrag, aber kein `.git` → Drift, `hermes_cli/plugins_provenance.py:120-131`; ohne Angebot `plugins_updates.py:105-110`) und für einen entpackten Ordner ohne Eintrag (manuell, `plugins_updates.py:102-104`). Die Installation aus dem README (`owner/repo/claude_code_sessions`) ist eine Unterordner-Installation (nur der Unterordner, kein `.git`, `hermes_cli/plugins_cmd_install.py:1105-1106`), wird also nicht automatisch aktualisiert. | gelesen |
+
+## 8e. Push nach Hermes Mobile (k101)
+
+Gelesen, nicht ausgeführt: kein Telefon, kein Relay, kein Gateway-Lauf. Der Connector ist kein Teil von Hermes; Hermes
+bringt nur den Katalogeintrag `plugin-catalog/hermes-mobile-app-connector.yaml` mit (`sha` `:3`, `default: true`
+`:9`, Version 2.0.3 `:10`, Hooks `:34-47`; auf Standard-Installationen automatisch installiert,
+`apps/docs/content/en/user-guide/mobile.md:24`). Seinen Code habe ich am Katalog-`sha` `b9edfe2e` aus
+`NousResearch/hermes-official-plugins` nur gelesen; Belege dort mit `adapter.py` =
+`hermes-mobile-app-connector/push/adapter.py`.
+
+- **Woher ein Push kommt:** Der Connector hört auf Hermes' Zug-Hooks (`adapter.py:1794-1819`). Hermes feuert
+  `post_llm_call` mit der Antwort (`agent/turn_finalizer.py:527-539`) und danach `on_session_end` mit `completed`
+  (`:961-973`); der Connector merkt sich die Antwort (`_on_turn_reply`, `adapter.py:938`) und schickt sie beim
+  abgeschlossenen Zug als Push der Art „reply" (`_on_session_end`, `adapter.py:953-1059`). Freigaben und Rückfragen
+  pushen über `on_human_input_request` (`approval/human_input_hooks.py:68`) und `on_session_prompt`
+  (`gateway/session_prompt_hooks.py:29`), im Connector `adapter.py:1491-1527`, `:1543-1597`.
+- **Was der Nutzer einstellt:** gepaartes Telefon, „Notify Me About: Agent Replies" bzw. „Approvals & Questions",
+  „Desktop Messages: Always / Only when I'm away / Never" (`apps/docs/content/en/user-guide/mobile.md:138-150`).
+  Kein Push für Züge, deren Plattform selbst benachrichtigt (Telegram u. a., `NATIVELY_NOTIFYING`,
+  `adapter.py:191-195`), für Kanban- und `-q`/`-z`-Läufe und, bei „nur wenn abwesend", solange der Desktop aktiv ist
+  (`adapter.py:1009-1051`).
+- **Das bestehende Wecken reicht:** `inject_message` in eine lebende Desktop-Unterhaltung wird als Automations-Zug
+  in deren FIFO zugelassen (`gateway/run_plugin_injection.py:359-371` → `_admit_plugin_injection` `:489-518` →
+  `authority.admit_automation`) und läuft als gewöhnlicher Zug, mit denselben Hooks. Seine Antwort wird also
+  gepusht, wie jede andere; eine Freigabe-Rückfrage in diesem Zug ebenso.
+- **Was keinen Push macht:** ein Ereignis, das nur in `claude_inbox` liegt (es läuft kein Zug); ein abgelehntes Wecken
+  (geschlossene, ruhende Desktop-Unterhaltung, §3); ein Telegram-Zug (dort benachrichtigt Telegram selbst). Ein
+  `origin` auf die Plattform `push` wird abgelehnt, weil dort nie eine menschliche Nachricht zugelassen ist
+  (`gateway/run_plugin_injection.py:430-446`).
+- **Andere Wege** wären `deliver: push` (Cron, Webhook) oder `send_message` an die Plattform `push`
+  (`adapter.py:1757`); beide sind eigene Sendewege und nach Entwurf §6.5 ausgeschlossen.
+
+**Befund:** Es braucht keinen weiteren Host-Weg. Ein Push entsteht, wenn das Plugin eine lebende Desktop-Unterhaltung
+weckt und deren Zug endet; ohne geweckten Zug gibt es keinen.
+
 ## 9. Gate
 
 | Bedingung (Entwurf §9) | Befund | Hält? |
 |---|---|---|
-| `spawn_task` vorhanden | Vorhanden (`plugins_context.py:244`), aber aus einem Werkzeug-Handler nicht nutzbar: keine laufende Schleife bzw. verwaister Task (ausgeführt). Zwei Ersatzwege (§2): ein eigener Thread mit `on_unload`, oder ein async Hook (`pre_gateway_dispatch` / `post_gateway_admission`), der `spawn_task` auf der Gateway-Schleife ruft. Der Hook feuert nach dem Code nur bei Messaging-Eingang, nicht für lokale Desktop-Züge (gelesen, nicht ausgeführt). Beide sind Entwurfsänderungen. | hält an |
-| `inject_message` vorhanden | Vorhanden (`plugins_context.py:413`), braucht `allow_gateway_injection`. `True` heißt nur eingeplant; eine Ablehnung beim Dispatch steht nur im Log (§3). Telegram-Sitzungen lassen sich wecken (gelesen). Desktop nur, solange die Unterhaltung lebt bzw. angesehen wird; eine geschlossene wird nach Ruhestand abgelehnt (gelesen, nicht ausgeführt). | bedingt |
+| `spawn_task` vorhanden | Vorhanden (`plugins_context.py:264`), aber aus einem Werkzeug-Handler nicht nutzbar: keine laufende Schleife bzw. verwaister Task (ausgeführt). Zwei Ersatzwege (§2): ein eigener Thread mit `on_unload`, oder ein async Hook (`pre_gateway_dispatch` / `post_gateway_admission`), der `spawn_task` auf der Gateway-Schleife ruft. Der Hook feuert nach dem Code nur bei Messaging-Eingang, nicht für lokale Desktop-Züge (gelesen, nicht ausgeführt). Beide sind Entwurfsänderungen. | hält an |
+| `inject_message` vorhanden | Vorhanden (`plugins_context.py:433`), braucht `allow_gateway_injection`. `True` heißt nur eingeplant; eine Ablehnung beim Dispatch steht nur im Log (§3). Telegram-Sitzungen lassen sich wecken (gelesen). Desktop nur, solange die Unterhaltung lebt bzw. angesehen wird; eine geschlossene wird nach Ruhestand abgelehnt (gelesen, nicht ausgeführt). | bedingt |
 | Telegram im selben Prozess wie die Werkzeuge | Ein Gateway pro Host bedient alle Profile, Desktop und Messaging (gelesen). Ob Telegram beim Maintainer auf diesem Host läuft und ob das Backend nativ unter Windows oder in WSL läuft, ist aus Code nicht entscheidbar. | nicht entscheidbar |
 
 **Gate: hält an.** `spawn_task` ist vorhanden, aber nicht so nutzbar, wie der Entwurf es annimmt. Desktop-Wecken ist eingeschränkt. Die Prozessfrage braucht die Antwort des Maintainers. Aufgaben 3–10 hängen nicht davon ab.

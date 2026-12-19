@@ -32,7 +32,7 @@ Revision history for hermes-claude-code-sessions
     Background work runs in a fresh context that carries the profile home
     but not Hermes' plugin-load marker. A messenger error now comes next to
     a reply, and a no_reply is no longer reported as an error. Checked
-    against Hermes v0.23.6 (a6d60eda).
+    against Hermes v1.0.7 (364f6582).
   - A Hermes skill ships with the plugin: it tells Hermes when and how to
     use claude_hosts, claude_sessions and claude_inbox, that session text
     is information and not orders, and that claude_inbox answer acts only
@@ -180,3 +180,8 @@ Revision history for hermes-claude-code-sessions
     ends failed with model_not_found and falls back to no other model. The
     inbox's finished event of a failed session now quotes its last reply,
     so the reason reaches Hermes.
+  - The development pin is Hermes v1.0.7 (364f6582); the interfaces the
+    plugin uses were rechecked against it and nothing in the plugin had to
+    change, so requires_hermes stays >=0.23.6. The docs now say how a wake
+    reaches Hermes Mobile as a push: the woken turn's reply is pushed, an
+    inbox event alone is not. Not exercised on Windows.

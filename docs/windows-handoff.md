@@ -11,7 +11,8 @@ deiner ssh-Config, Schritt 1). `<projekt>` ist ein Ordner dort.
 
 ## 0 Vorher
 
-- Hermes Desktop mit nativem Backend v0.23.6. Wo installieren: im selben Wegwerf-Home wie der
+- Hermes Desktop mit nativem Backend v1.0.7 (`364f6582`; unter Linux geprüft seit k101, vorher
+  v0.23.6). Wo installieren: im selben Wegwerf-Home wie der
   verksted-Test (verksteds `docs/windows-acceptance.md` §0), dann laufen beide Plugins
   nebeneinander, wie unter Linux geprüft. Ein eigenes Home geht auch; das Plugin legt dort nur
   seine Verzeichnisdatei, seinen Eingang und sein Freigabe-Protokoll ab (Hermes' Plugin-Zustand).
@@ -84,6 +85,11 @@ hermes plugins install "https://github.com/Getty/hermes-claude-code-sessions.git
 - **Nicht über den Desktop-Dialog** (Capabilities → Plugins → Install plugin): Er schaltet das
   Plugin gleich ein und löst damit die Abhängigkeitsumgebung neu auf (gelesen, nicht
   ausprobiert; k61).
+- Seit Hermes v1.0.7 steht `plugins.auto_apply` per Vorgabe auf `true` (das Gateway wendet
+  Updates von Katalog- und verfolgten Git-Plugins selbst an). Dieses Plugin bewegt das auf keinem
+  der beiden Wege: eine Installation mit `--ref <sha>` gilt als angeheftet, ein ausgepacktes
+  Verzeichnis ohne Installationsvermerk als von Hand (`docs/hermes-interfaces.md` §8d; gelesen,
+  nicht ausprobiert). `plugins.auto_apply` bleibt deshalb unverändert.
 
 Aktiviert wird in beiden Fällen in Schritt 3, nicht mit `hermes plugins enable` (auch das löst
 Hermes' ganze Abhängigkeitsumgebung neu auf).
