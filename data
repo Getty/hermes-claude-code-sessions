@@ -1,0 +1,42 @@
+---
+claimed_at: 2026-12-19T22:31:42Z
+claimed_by: hccs-k39-run1
+class: standard
+completed: 2026-12-19T22:31:36Z
+created: 2026-12-19T21:43:53Z
+id: 101
+priority: high
+started: 2026-12-19T22:31:36Z
+status: done
+tags:
+- hermes
+- pin
+title: Pin Hermes v1.0.7 and recheck the interfaces against it
+updated: 2026-12-19T22:31:42Z
+---
+
+From hub card agent-developer k39 (part A of its brief).
+
+The maintainer's Hermes Desktop on the Windows test machine is v1.0.7 (tag v1.0.7 = 364f6582025d4c9c85690e1030924699f175b02d). The repo pins v0.23.6 (a6d60eda).
+
+Done when:
+- Makefile pin, .dev, contract tests on v1.0.7; `make dev-env` and `make test` green. Every break is a finding: cause in Hermes (path:line), adjustment in the plugin, with a test.
+- docs/hermes-interfaces.md rechecked line by line against v1.0.7 (read/run as before), deviations from v0.23.6 marked: register_tool, handler kwargs, state, on_unload, inject_message/waking live Desktop conversations, approval dialog (k50), ctx.llm, plugin install and security scan (k61).
+- Read, not built: how a plugin message reaches Hermes Mobile as a push (hermes-mobile-app-connector). Does the existing wake or an event in claude_inbox suffice, or is another host path needed? No own send path (architecture 6.5). Finding in hermes-interfaces.md.
+- requires_hermes stays >=0.23.6 if the plugin still runs there, else raised with a reason.
+- k73: only check whether gateway/run_plugin_injection.py and busy_input_mode still read as cited at v1.0.7; note on k73, card stays blocked.
+- Not exercised on Windows.
+
+2026-12-19 21:48 Worker started. Baseline at v0.23.6 (a6d60eda): make test 1730 passed. Bumping pin to v1.0.7 (364f6582).
+
+2026-12-19 21:54 Makefile HERMES_REF -> 364f6582 (v1.0.7). PY_VERSION 3.14 and dev-env recipe unchanged: v1.0.7 .python-version 3.14, requires-python >=3.11,<3.15, browser-harness 0.1.13 still pins pillow 12.3 against the Pillow 13 override. Fresh .dev/venv + .dev/home (old ones moved to *.pre-v1.0.7), _config_version 59. make test at v1.0.7: 1730 passed, 0 failed/skipped. Next: recheck docs/hermes-interfaces.md.
+
+2026-12-19 22:19 docs/hermes-interfaces.md rechecked at v1.0.7: header on the new pin, all 350 citations mapped and range-checked, changed code reread, k4/k25/k50 probes rerun. Deviations marked 'Abweichung gegen v0.23.6': hook block texts now name the plugin; VALID_HOOKS adds on_tool_start, pre_background_review; Hermes-started turns (kanban_wake, process_notification, delegation_result) and API turns without approver resolve from approvals.unattended_mode, any deny blocks; plugin wake turns are not among them (read); plugins.auto_apply default now True; scanner plugin-guard-v17, same findings, still safe; dispatch_tool returns Any; new ctx accessors; arg coercion of type-less unions; retirement also pins live.shown; docs moved to apps/docs/content/en/. New sections 8d (install and scan) and 8e (Mobile push: the existing wake suffices, the woken turn's reply is pushed by the connector; claude_inbox alone pushes nothing). README tested version -> 1.0.7. requires_hermes stays >=0.23.6. k73 citations all unchanged in content, line moves in the report. make test after edits: 1730 passed. Not exercised on Windows.
+
+Schritt: Review. Pin v1.0.7 in Makefile, hermes-interfaces.md nachgezogen (Abweichungen markiert, §8d Installation/Scan, §8e Mobile-Push), README-Version, windows-handoff.md (Version, plugins.auto_apply). Nichts brach: make test 1730 passed (Worker). Kein Plugin-Code geändert, requires_hermes bleibt >=0.23.6. k73-Befund auf k73 notiert.
+
+2026-12-19 22:28 Review (hccs-reviewer): PASS. Checked: Makefile, README.md, docs/hermes-interfaces.md, docs/windows-handoff.md (uncommitted tree). make test at .dev/hermes-agent 364f6582 (v1.0.7): 1730 passed in 254.58s, exit 0, nothing skipped. Spot-checked at v1.0.7: register_tool, handler kwargs (registry.py, calls.py), inject_message routing, local wake path (run_plugin_injection.py:359-371, :489-518, 4-part identity :504 vs session_automation.py:600-602), retirement live.shown, ctx.llm, 8c hook texts and the unattended_mode change, 8d scan (plugin-guard-v15 -> v17, auto_apply False -> True), 8e (post_llm_call/on_session_end in turn_finalizer.py; the connector at b9edfe2e pushes a completed local turn; claude_inbox alone runs no turn, so no push). Deviations are real per git diff a6d60eda 364f6582. No plugin code changed, so requires_hermes >=0.23.6 stays right. No personal data in the diff. Nit, not blocking: the open question in hermes-interfaces.md:455 and windows-handoff.md:89-93 can be answered from the code. An install with --ref is pinned:true (plugins_cmd_install.py:616), and the update check skips it (plugins_updates.py:117-120). A subdir install without .git counts as DRIFT (plugins_provenance.py:121-128) and gets no update (plugins_updates.py:105-110). The unpacked zip counts as MANUAL and is not auto-updatable. So auto_apply never moves this plugin on either route. plugins.auto_apply: false is the right key (plugins_cadence.py:122-130) and does no harm, but it is not needed, and in the shared verksted home it also freezes the other plugins. Changing that prose needs a short re-review. Read only, not run on a real install. Not exercised on Windows.
+
+2026-12-19 22:30 Re-review (hccs-reviewer): PASS. The only change since the first review is the 8d auto-update row (docs/hermes-interfaces.md:455) and the auto_apply bullet in docs/windows-handoff.md:88-92 (git diff HEAD compared with the reviewed diff; Makefile and README unchanged). Checked at 364f6582: plugins_updates.py:461-464, :190, :102-110, :117-120, plugins_provenance.py:120-131, plugins_cmd_install.py:616 and :1105-1106, and plugins_cmd_update.py:36-37 hold. The statement is right: neither --ref nor a subfolder install nor an unpacked folder gets an automatic update, and the handoff text now says the same. Nit, does not block: plugins_auto_update.py:182-186 is update_all_unattended, the one-click 'update all', not the gateway tick that auto_apply drives. That tick is plugins_cadence.py:405-455 (maybe_run_gateway_check -> run_checks), and :384-389 states 'Pinned/manual/drift/pip are never auto-applied'. Both go through run_checks, so the conclusion is unchanged. make test not rerun, since only doc text changed; the earlier run was 1730 passed. Read only. Not exercised on Windows.
+
+2026-12-19 22:31 Committed as d6256a4 (Pin Hermes v1.0.7 and recheck the interfaces against it). Not pushed, not tagged. Not exercised on Windows.
