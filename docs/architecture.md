@@ -358,7 +358,8 @@ Vorgaben „merkt es innerhalb von Sekunden" und „kostet nichts, wenn nichts l
 
 Jede Entscheidung, die Hermes allein trifft, wird mit Sitzung, Werkzeug, Eingabe und Begründung
 protokolliert und ist abrufbar **[Vorschlag]**. Sitzungen, die der Maintainer selbst gestartet
-hat, haben den Hook nicht; ihre Freigaben bleiben bei ihnen.
+hat, haben den Hook nicht; ihre Freigaben bleiben bei ihnen. Das gilt auch, wenn
+dieses Hermes sie verfolgt (§6.8).
 
 Wem eine Abfrage gehört **[Entscheidung, k46]**: Der Spool auf dem Rechner gehört dem Nutzer, nicht
 einem Hermes; zwei Hermes (Profile oder Rechner, etwa ein Linux-Hermes und Hermes Desktop am selben
@@ -440,6 +441,95 @@ Was eine Sitzung zuletzt gesagt hat, liest das Plugin aus ihrem Transkript auf d
 aus `sessionId` und `cwd`, wie Claude Code ihn anlegt) und gibt die letzten Antworten des
 Assistenten zurück **[Vorschlag]**. `claude logs` ist Terminalausgabe mit Steuerzeichen und
 taugt dafür nicht.
+
+### 6.8 Eine fremde Sitzung verfolgen [Vorschlag, k39]
+
+Auftrag: Hub-Karte agent-developer k39 Punkt 2, gebaut auf k102 gegen Hermes v1.0.7 (k101). Eine
+laufende Sitzung, die dieses Hermes nicht gestartet hat (von Hand mit `claude --bg`, von einem
+anderen Agenten per ssh, von einem anderen Hermes), kommt auf ausdrücklichen Wunsch in den Watcher.
+Ihr Ende und ihre Hänger meldet das Plugin wie bei eigenen Sitzungen: Wecken der Unterhaltung, aus
+der der Wunsch kam, sonst ein Ereignis in `claude_inbox`. Ein Wecken einer lebenden
+Desktop-Unterhaltung ist ein normaler Zug und erreicht damit auch Hermes Mobile als Push, wenn ein
+Telefon gekoppelt ist; ein Ereignis, das nur im Eingang liegt, nicht (`docs/hermes-interfaces.md`
+§8e, gelesen).
+
+Alle Festlegungen dieses Abschnitts sind **[Vorschlag, k39]**: Der Maintainer hat den Bau ohne
+weitere Rückfrage freigegeben („mach doch direkt die plugin erweiterung"); die Einzelheiten hat der
+Lauf entschieden, der Maintainer kann sie umstoßen.
+
+**Name.** `claude_sessions follow` und `unfollow` („verfolgen", „loslassen"). Nicht „adopt":
+`watcher.adopt` übergibt einen Boten an den Watcher. Im Plugin-Zustand bleibt die Sitzung ein
+Datensatz in `watch_sessions`, mit `followed: true`.
+
+**Auslösen.** Nur ausdrücklich, für eine Sitzung: `host` + `session` (Kurz-ID, Name oder
+Sitzungs-UUID) oder ein Ort wie bei `send` (`entry` bzw. `host` + `path`, dazu `session` bei
+mehreren). Der Rechner muss aufgenommen sein und die Sitzung listen. Der Ordner muss zu keinem
+Eintrag gehören; dann gilt ein Behelfseintrag aus dem Ordner wie bei `host` + `path` (§6.6), der
+nicht gespeichert wird. Die Unterhaltung des Aufrufs wird die Ursprungsunterhaltung.
+
+- Eine eigene Sitzung (von diesem Hermes gestartet): kein Fehler, nichts ändert sich; die Antwort
+  sagt, dass sie schon verfolgt wird.
+- Eine schon verfolgte Sitzung: die Meldungen gehen ab jetzt in die Unterhaltung dieses Aufrufs.
+- Eine Sitzung, die schon fertig ist (`done`, `failed`, untätige interaktive): abgelehnt mit ihrem
+  Zustand und dem Hinweis auf `result`. Grund: Der Watcher eines Rechners läuft nur, solange dort
+  eine verfolgte Sitzung arbeitet; eine fertige würde sonst still verfolgt, ohne dass ein Ende je
+  gemeldet wird.
+
+**Kein Bestätigungs-Gate (k50).** `follow` und `unfollow` ändern an der Sitzung nichts: kein
+Befehl auf dem Rechner außer `claude agents --json`. Sie lenken Meldungen in die Unterhaltung, in
+der der Nutzer danach gefragt hat; das ist die Wirkung, die er wollte. Abwägung: Das Modell könnte
+von sich aus verfolgen und so Meldungen in eine Unterhaltung holen; die Skill verbietet das, und der
+Schaden wäre eine unerwünschte Meldung, kein Eingriff.
+
+**Freigaben bleiben beim Starter [fest, k46].** Eine verfolgte Sitzung wird nie Eigentümerin von
+Abfragen im Spool: Der Watcher beurteilt, markiert und beantwortet ihre Abfragen nicht, auch wenn
+sie ein anderes Hermes mit Hook gestartet hat; `claude_inbox answer` lehnt sie ab wie die einer
+fremden Sitzung. Eigentum leitet der Watcher nur aus eigenen Datensätzen ab (`followed` zählt dort
+nicht), und eine verfolgte Sitzung ohne bekannte UUID löst kein Neu-Auflisten aus. Ebenso bleibt
+`stop` für eine verfolgte Sitzung bestätigungspflichtig (§11: „nicht von Hermes gestartet").
+`send` an eine verfolgte Sitzung geht wie an jede fremde.
+
+**Was gemeldet wird.** Wie bei eigenen Sitzungen, im Text als verfolgt (nicht gestartet)
+gekennzeichnet:
+
+- Ende (`done`, `failed`, mit der letzten Antwort bei `failed`, k72), einmal je Ende. Arbeitet sie
+  danach wieder, solange der Watcher läuft, wird auch das nächste Ende gemeldet.
+- Frage im Klartext (`blocked` + `idle` ohne `waitingFor`, k56): einmal je Frage, mit der Frage.
+  Der Text sagt, dass die Sitzung Hermes' Nachrichtenkopf nicht kennt (sie hat die System-Notiz von
+  §6.3a nicht), und dass Hermes nur auf das Wort des Nutzers antwortet.
+- Jedes andere `blocked` (Freigabe-Abfrage, ein Dialog) ist ein Hänger wie §6.4 Stufe 3: „<Sitzung>
+  auf <Rechner> wartet (<waitingFor>); Freigaben bleiben bei dem, der sie gestartet hat; `claude
+  attach <id>`". Gemeldet, wenn zwei aufeinanderfolgende Listen die Sitzung so zeigen und der Spool
+  dabei keine Abfrage ihrer UUID hält; hält er eine, entscheidet gerade der Hook ihres Starters, und
+  erst wenn er aufgegeben hat, ist es ein Hänger. Einmal je Hängen (k30): wieder erst, nachdem sie
+  den Zustand verlassen hat. Die Prüfung der `claude logs` auf den MCP-Dialog (§6.1) bleibt eigenen
+  Sitzungen vorbehalten; der Dialog einer verfolgten Sitzung ist ein Hänger wie jeder andere.
+
+**Loslassen.** `unfollow` nimmt den Datensatz heraus, ohne die Sitzung anzuhalten; offene
+Ereignisse bleiben. Eine nicht verfolgte Sitzung loszulassen ist ein Nicht-Ereignis. Eine eigene
+Sitzung lässt sich nicht loslassen (abgelehnt): ihre Abfragen gehören diesem Hermes, und ohne
+Datensatz bliebe sie unbeantwortet. Listet der Rechner die Sitzung nicht mehr, fällt der Datensatz
+wie bei eigenen heraus.
+
+**Neustart.** Verfolgte Sitzungen zählen als arbeitend wie eigene; `resume` nimmt sie mit wieder auf
+(k37).
+
+**Eigen, verfolgt, fremd.** `claude_sessions list` nennt je Sitzung `tracking`: `own`, `followed`
+oder `foreign`; die Antworten von `follow` und `unfollow` nennen dasselbe Feld, mit dem Stand nach
+dem Aufruf. Die Zuordnung kommt aus einer Stelle im Watcher (`watcher.tracking`), die eine
+spätere Übersicht (k100) mit der Liste des Rechners (Zustand) und dem Datensatz (Ursprungsunterhaltung)
+verbindet, statt sie neu herzuleiten.
+
+**Nicht gebaut.** „Alle fremden Sitzungen eines Rechners verfolgen": Jede verfolgte Sitzung weckt
+ihre Unterhaltung; die Massenform holte jede Hand- und Agenten-Sitzung eines Rechners in eine
+Unterhaltung, und den Gesamtüberblick, den der Maintainer will, gibt die Übersicht von k100 ohne
+Wecken. Später als eigene Option von `follow` nachrüstbar, die Daten dafür sind da. Ebenso nichts
+für eine zweite Sitzungsart (Codex).
+
+**Skill.** Verfolgen, wenn der Nutzer über eine Sitzung, die Hermes nicht gestartet hat, auf dem
+Laufenden gehalten werden will („sag mir, wenn X auf Y fertig ist", „behalte X im Auge"); nie von
+sich aus. Freigaben der Sitzung bleiben bei ihrem Starter: Hermes beantwortet sie nicht, ein Hänger
+geht als `claude attach <id>` an den Nutzer. Loslassen auf „nicht mehr melden".
 
 ## 7 Rechner aufnehmen
 
@@ -618,6 +708,10 @@ read-only gegen diese Revision und schreibt das Ergebnis nach `docs/hermes-inter
 Fehlt eine Schnittstelle, wird das gemeldet und ein unterstützter Ersatz gewählt, nie eine
 erfunden.
 
+Stand des Pins: Hermes v1.0.7 = `364f6582025d4c9c85690e1030924699f175b02d`, die Version auf der
+Windows-Test-Maschine (k101; vorher v0.23.6 = `a6d60eda`). Abweichungen sind in
+`docs/hermes-interfaces.md` markiert.
+
 ## 10 Was belegt ist und was nicht
 
 Ausprobiert unter Linux, Claude Code 2.1.339, Haiku, Wegwerf-Spikes (alle Sitzungen danach
@@ -644,10 +738,10 @@ Windows; alle Hermes-Schnittstellen.
 
 Nur nach ausdrücklicher Bestätigung: Sitzung entfernen (`rm` löscht auch ihren Worktree), Start im
 Modus `bypassPermissions`, Rechner aufnehmen (legt Hook-Dateien dort ab), Einträge übernehmen,
-eine Sitzung stoppen, die Hermes nicht gestartet hat (k39), einen Ordner vertrauen und seine
+eine Sitzung stoppen, die Hermes nicht gestartet hat (k39; auch eine verfolgte, §6.8), einen Ordner vertrauen und seine
 Projekt-MCP-Server festlegen (k68, §6.1). Die Rückfrage zu `stop` und `remove` nennt Kennung,
 Namen und Ordner der Sitzung.
-Frei: auflisten, schreiben, Ergebnis lesen, eine von Hermes gestartete Sitzung stoppen, normal
+Frei: auflisten, schreiben, Ergebnis lesen, eine Sitzung verfolgen und loslassen (§6.8), eine von Hermes gestartete Sitzung stoppen, normal
 starten, wenn ein Auftrag es verlangt.
 
 Wie bestätigt wird **[Entscheidung, k50]**: Im Live-Lauf setzte das Modell `confirm: true` im

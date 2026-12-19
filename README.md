@@ -10,7 +10,9 @@ It adds three tools and a skill that tells Hermes how to use them:
   for folders with a `CLAUDE.md` and kept in `<HERMES_HOME>/claude-code-sessions.yaml`. A scan
   suggests at most 25 folders, alphabetically; `project` (part of a folder name) narrows them.
 - `claude_sessions`: list, start (`claude --bg`; a `model` you name applies to that start only),
-  send a message to, read the result of, stop and remove sessions.
+  send a message to, read the result of, stop and remove sessions; follow a running session Hermes
+  did not start, when you ask for it, and let it go again (`follow`, `unfollow`). The list says per
+  session whether Hermes started it, follows it or neither (`tracking`).
 - `claude_inbox`: what came back while nobody asked: late replies, finished sessions (a failed
   one with its last reply, say an unknown model), stuck sessions and permission requests.
 
@@ -23,6 +25,12 @@ A request belongs to the Hermes that started its session: a second Hermes on the
 `claude_inbox` `answer` rejects it. If the starting Hermes is closed or has lost its state, nobody
 answers: the hook gives up after 600 s at most, and the session waits at its own permission prompt
 (`claude attach` on that host).
+
+A followed session (one Hermes did not start) is watched the same way for its finish, a question it
+asks in plain text and a hang, reported to the conversation you asked in. Its permission requests stay
+with whoever started it: Hermes never judges or answers them, and a session that waits at a prompt
+is reported once with `claude attach <id>`. Stopping it needs your yes, as for any session Hermes
+did not start; `unfollow` only ends the reports.
 
 ## Confirmation
 

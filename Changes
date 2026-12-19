@@ -185,3 +185,10 @@ Revision history for hermes-claude-code-sessions
     change, so requires_hermes stays >=0.23.6. The docs now say how a wake
     reaches Hermes Mobile as a push: the woken turn's reply is pushed, an
     inbox event alone is not. Not exercised on Windows.
+  - claude_sessions follow takes a running session Hermes did not start
+    into the watcher, on request and for that one session: its finish, a
+    question and a hang reach the conversation it came from, or
+    claude_inbox. Its permission requests stay with whoever started it;
+    they are never judged or answered here. unfollow lets it go without
+    stopping it, and list shows own, followed and foreign sessions. Not
+    exercised on Windows.

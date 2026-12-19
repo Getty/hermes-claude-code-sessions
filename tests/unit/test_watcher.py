@@ -2511,3 +2511,479 @@ def test_failed_finish_header_stays_within_the_cap_with_real_names(machine, fail
     [text] = [t for _key, t in hermes.woken if "has finished" in t]
     quoted = assert_quoted(text, A_WORK.id, host=shown(host))
     assert any("issue with the selected model" in line for line in quoted), quoted
+
+
+# --- k102: following a session this Hermes did not start (architecture 6.8, k39 of the hub) ----------
+#
+# The test writer's choices (the worker builds to them; the interface is the card's):
+# - `follow(state, host, short_id, *, entry, session_id, origin) -> "own" | "updated" | "followed"`,
+#   `unfollow(state, host, short_id) -> "unfollowed" | "own" | "not_followed"`,
+#   `tracking(state, host, short_id) -> "own" | "followed" | "foreign"`. A followed record is
+#   {"entry", "task": "", "origin", "session_id", "working": True, "followed": True} in `watch_sessions`.
+# - The tests of ownership and reports build the followed record by hand (`followed_by_hand`), so they
+#   fail on what the watcher does, not on the missing `follow`; one test pins that `follow` writes the
+#   same record.
+# - Wording I fix: every text about a followed session says "followed" in its header line (the marked
+#   line of W2, at most 600 characters); the text of an own session never does. The asks text of a
+#   followed session need not contain "claude_sessions send" (Hermes does not answer it by itself).
+# - A followed session's blocked forms other than the plain-text question (`_asks`) are one hang
+#   report, kind `stuck`, text with `claude attach <id>`, whatever `waiting_for` says.
+
+def followed_by_hand(hermes, host=HOST, short_id=A_WORK.id, session_id=A_WORK.session_id, origin=ORIGIN,
+                     working=True, entry=ENTRY):
+    """The record `follow` writes (architecture 6.8), put into the state without calling it."""
+    from dataclasses import asdict
+    from claude_code_sessions import watcher
+    tracked = hermes.state.get(watcher._SESSIONS_KEY, None) or {}
+    tracked.setdefault(host, {})[short_id] = {"entry": asdict(entry), "task": "", "origin": origin,
+                                              "session_id": session_id, "working": working, "followed": True}
+    hermes.state.set(watcher._SESSIONS_KEY, tracked)
+
+
+def record_of(hermes, short_id=A_WORK.id, host=HOST):
+    from claude_code_sessions import watcher
+    return watcher._tracked(hermes.state, host).get(short_id)
+
+
+def test_follow_records_a_new_session_as_followed_and_working():
+    from dataclasses import asdict
+    from claude_code_sessions import watcher
+    hermes = FakeHermes()
+    out = watcher.follow(hermes.state, HOST, A_WORK.id, entry=ENTRY, session_id=A_WORK.session_id, origin=ORIGIN)
+    assert out == "followed"
+    assert record_of(hermes) == {"entry": asdict(ENTRY), "task": "", "origin": ORIGIN,
+                                 "session_id": A_WORK.session_id, "working": True, "followed": True}
+
+
+def test_follow_takes_an_unknown_session_uuid_as_none():
+    from claude_code_sessions import watcher
+    hermes = FakeHermes()
+    watcher.follow(hermes.state, HOST, A_WORK.id, entry=ENTRY, session_id=None, origin=ORIGIN)
+    assert record_of(hermes)["session_id"] is None
+
+
+def test_follow_writes_the_record_the_watcher_tests_build_by_hand():
+    from claude_code_sessions import watcher
+    by_follow, by_hand = FakeHermes(), FakeHermes()
+    watcher.follow(by_follow.state, HOST, A_WORK.id, entry=ENTRY, session_id=A_WORK.session_id, origin=ORIGIN)
+    followed_by_hand(by_hand)
+    assert record_of(by_follow) == record_of(by_hand)
+
+
+def test_follow_of_an_own_session_changes_nothing():
+    from claude_code_sessions import watcher
+    hermes = FakeHermes()
+    track(hermes)
+    before = record_of(hermes)
+    out = watcher.follow(hermes.state, HOST, A_WORK.id, entry=ENTRY, session_id=A_WORK.session_id,
+                         origin="agent:main:local:dm:other")
+    assert out == "own"
+    assert record_of(hermes) == before
+    assert "followed" not in record_of(hermes)
+
+
+def test_follow_again_replaces_only_the_origin():
+    from claude_code_sessions import watcher
+    hermes = FakeHermes()
+    watcher.follow(hermes.state, HOST, A_WORK.id, entry=ENTRY, session_id=A_WORK.session_id, origin=ORIGIN)
+    first = record_of(hermes)
+    out = watcher.follow(hermes.state, HOST, A_WORK.id, entry=replace(ENTRY, name="other"), session_id=None,
+                         origin=ORIGIN_B)
+    assert out == "updated"
+    assert record_of(hermes) == {**first, "origin": ORIGIN_B}
+
+
+def test_unfollow_removes_the_record_and_leaves_the_others():
+    from claude_code_sessions import watcher
+    hermes = FakeHermes()
+    followed_by_hand(hermes)
+    followed_by_hand(hermes, short_id=T_WORK.id, session_id=T_WORK.session_id)
+    assert watcher.unfollow(hermes.state, HOST, A_WORK.id) == "unfollowed"
+    assert record_of(hermes) is None
+    assert record_of(hermes, T_WORK.id) is not None
+
+
+def test_unfollow_of_an_own_session_changes_nothing():
+    from claude_code_sessions import watcher
+    hermes = FakeHermes()
+    track(hermes)
+    before = record_of(hermes)
+    assert watcher.unfollow(hermes.state, HOST, A_WORK.id) == "own"
+    assert record_of(hermes) == before
+
+
+def test_unfollow_of_a_session_nobody_watches_is_not_followed():
+    from claude_code_sessions import watcher
+    hermes = FakeHermes()
+    followed_by_hand(hermes, host="box2")
+    assert watcher.unfollow(hermes.state, HOST, A_WORK.id) == "not_followed"
+    assert record_of(hermes, host="box2") is not None, "a record on another host was removed"
+
+
+def test_tracking_tells_own_followed_and_foreign_apart():
+    from claude_code_sessions import watcher
+    hermes = FakeHermes()
+    track(hermes)
+    followed_by_hand(hermes, short_id=T_WORK.id, session_id=T_WORK.session_id)
+    assert watcher.tracking(hermes.state, HOST, A_WORK.id) == "own"
+    assert watcher.tracking(hermes.state, HOST, T_WORK.id) == "followed"
+    assert watcher.tracking(hermes.state, HOST, "00000000") == "foreign"
+    assert watcher.tracking(hermes.state, "box2", A_WORK.id) == "foreign", "a record of another host counts"
+
+
+# --- k102 / k46: permissions stay with the starter (the card's red test) ----------------------------
+
+
+def test_a_request_of_a_followed_session_is_left_untouched(machine):
+    """k46, 6.8: a followed session never owns spool requests. Not judged (no model call), not answered,
+    not stored as judged, no doubt, no event. Red now: the watcher takes every record for its own."""
+    hermes = FakeHermes(answer="allow: wuerde erlauben")
+    followed_by_hand(hermes)
+    host = machine([[A_WORK]] * 4 + [[]], requests=[request()])
+    run_watcher(hermes)
+    untouched(hermes, host)
+
+
+def test_a_followed_session_does_not_get_the_ask_user_question_denial(machine):
+    hermes = FakeHermes(answer="allow: wuerde erlauben")
+    followed_by_hand(hermes)
+    host = machine([[A_WORK]] * 4 + [[]],
+                   requests=[request(tool_name="AskUserQuestion", tool_input={"questions": []})])
+    run_watcher(hermes)
+    untouched(hermes, host)
+    assert host.messages == {}, "an AskUserQuestion denial was written for a followed session"
+
+
+def test_a_followed_session_beside_an_own_one_gets_only_the_own_request_judged(machine):
+    hermes = FakeHermes(answer="allow: passt zum Auftrag")
+    track(hermes)
+    followed_by_hand(hermes, short_id=T_WORK.id, session_id=T_WORK.session_id, origin=ORIGIN_B)
+    host = machine([[A_WORK, T_WORK]] * 8 + [[]],
+                   requests=[request("req-a", session_id=A_WORK.session_id, tool_input={"command": "make alpha"}),
+                             request("req-b", session_id=T_WORK.session_id, tool_input={"command": "make beta"})])
+    run_watcher(hermes)
+    assert host.answers == [("req-a", "allow")], host.answers
+    assert [("make alpha" in p, "make beta" in p) for p in hermes.prompts] == [(True, False)], hermes.prompts
+    assert [r.id for r in host.requests] == ["req-b"], "the followed session's request is no longer pending"
+    from claude_code_sessions import watcher
+    judged = (hermes.state.get(watcher._JUDGED_KEY, None) or {}).get(HOST) or []
+    assert "req-b" not in judged
+    assert hermes.doubts == [] and events(hermes) == []
+
+
+def test_a_followed_session_without_a_known_uuid_causes_no_relisting(machine, loop):
+    """k46: `_uuid_missing` counts own working records only. The listing does not carry the UUID, so the
+    record never learns it; a request of an unknown UUID is left alone and nothing is listed again for it
+    (sessions_s is far away: one listing in all)."""
+    from claude_code_sessions.watcher import Watcher
+    hermes = FakeHermes(loop=loop)
+    followed_by_hand(hermes, session_id=None)
+    host = machine([[replace(A_WORK, session_id=None)]], requests=[request(session_id=FOREIGN_UUID)])
+    future = asyncio.run_coroutine_threadsafe(Watcher(hermes, REMOTE, poll_s=POLL, sessions_s=10).run(), loop)
+    try:
+        wait_until(lambda: host.pending_calls >= 6, "several passes over the spool")
+    finally:
+        future.cancel()
+    assert host.list_calls == 1, "%d listings: a followed record without UUID made the watcher list again" \
+        % host.list_calls
+    untouched(hermes, host)
+
+
+def test_an_own_session_without_a_known_uuid_still_causes_relisting(machine, loop):
+    """The counterpart that keeps the test above honest: the same state with an own record lists again."""
+    from claude_code_sessions.watcher import Watcher
+    hermes = FakeHermes(loop=loop)
+    track(hermes)
+    host = machine([[replace(A_WORK, session_id=None)]], requests=[request(session_id=FOREIGN_UUID)])
+    future = asyncio.run_coroutine_threadsafe(Watcher(hermes, REMOTE, poll_s=POLL, sessions_s=10).run(), loop)
+    try:
+        wait_until(lambda: host.list_calls >= 3, "a relisting for the unknown UUID")
+    finally:
+        future.cancel()
+
+
+# --- k102: the end of a followed session ---------------------------------------------------------------
+
+
+def head_of(text):
+    return text.split("\n")[0]
+
+
+def test_the_finish_of_a_followed_session_wakes_its_origin_once_and_says_followed(machine):
+    hermes = FakeHermes()
+    followed_by_hand(hermes)
+    machine([[A_WORK], [A_DONE], [A_DONE], []])
+    run_watcher(hermes)
+    [(key, text)] = hermes.woken
+    assert key == ORIGIN
+    assert_quoted(text, A_WORK.id)
+    assert "has finished" in head_of(text)
+    assert "followed" in head_of(text).lower(), head_of(text)
+    assert events(hermes) == [], "a woken event also went to the inbox"
+
+
+def test_the_finish_of_a_followed_session_without_wake_goes_to_the_inbox(machine):
+    hermes = FakeHermes(wake_ok=False)
+    followed_by_hand(hermes)
+    machine([[A_WORK], [A_DONE], []])
+    run_watcher(hermes)
+    [event] = events(hermes)
+    assert_event_shape(event)
+    assert (event["kind"], event["host"], event["session"]) == ("finished", HOST, A_WORK.id)
+    assert "followed" in head_of(event["text"]).lower()
+
+
+def test_the_finish_of_an_own_session_does_not_say_followed(machine):
+    hermes = FakeHermes()
+    track(hermes)
+    machine([[A_WORK], [A_DONE], []])
+    run_watcher(hermes)
+    [(_key, text)] = hermes.woken
+    assert "followed" not in text.lower(), text
+
+
+def test_a_followed_session_that_failed_quotes_its_last_reply(machine, failure_reply):
+    hermes = FakeHermes()
+    followed_by_hand(hermes)
+    machine([[A_WORK], [A_FAILED], []])
+    run_watcher(hermes)
+    [text] = finished_texts(hermes)
+    quoted = assert_quoted(text, A_WORK.id)
+    assert any(line.startswith("There's an issue with the selected model (") for line in quoted), quoted
+    assert "followed" in head_of(text).lower()
+    assert failure_reply == [A_WORK.id]
+
+
+def test_a_followed_session_that_worked_again_has_its_next_finish_reported(machine):
+    hermes = FakeHermes(wake_ok=False)
+    followed_by_hand(hermes)
+    # a second followed session keeps the watcher running while alpha is done in between (R9)
+    followed_by_hand(hermes, short_id=T_WORK.id, session_id=T_WORK.session_id, origin=ORIGIN_B)
+    machine([[A_WORK, T_WORK], [A_DONE, T_WORK], [A_DONE, T_WORK], [A_WORK, T_WORK],
+             [A_DONE, T_WORK], [A_DONE, T_WORK], []])
+    run_watcher(hermes)
+    assert [e["session"] for e in events(hermes, "finished")] == [A_WORK.id, A_WORK.id]
+
+
+# --- k102: a followed session that asks in plain text --------------------------------------------------
+
+
+def question_texts(hermes):
+    return [text for _key, text in hermes.woken if QUESTION in text]
+
+
+def test_a_followed_session_that_asks_wakes_its_origin_once_with_the_question(machine, last_reply):
+    hermes = FakeHermes()
+    followed_by_hand(hermes)
+    machine([[A_WORK]] + [[A_ASKING]] * 6 + [[A_ASK_DONE], []])
+    run_watcher(hermes)
+    [text] = question_texts(hermes)
+    assert [key for key, t in hermes.woken if t == text] == [ORIGIN]
+    assert QUESTION in assert_quoted(text, A_WORK.id)
+    assert "followed" in head_of(text).lower(), head_of(text)
+    assert "has finished" not in head_of(text)
+    assert set(last_reply) == {A_WORK.id}
+
+
+def test_a_followed_session_that_asks_goes_to_the_inbox_as_asks_without_a_wake(machine, last_reply):
+    hermes = FakeHermes(wake_ok=False)
+    followed_by_hand(hermes)
+    machine([[A_WORK]] + [[A_ASKING]] * 4 + [[A_ASK_DONE], []])
+    run_watcher(hermes)
+    [event] = events(hermes, "asks")
+    assert_event_shape(event)
+    assert (event["host"], event["session"]) == (HOST, A_WORK.id)
+    assert QUESTION in assert_quoted(event["text"], A_WORK.id)
+    assert "followed" in head_of(event["text"]).lower()
+
+
+def test_a_followed_session_is_asked_about_again_after_it_went_busy(machine, last_reply):
+    hermes = FakeHermes()
+    followed_by_hand(hermes)
+    machine([[A_WORK], [A_ASKING], [A_ASKING], [A_WORK], [A_WORK], [A_ASKING], [A_ASKING], [A_ASK_DONE], []])
+    run_watcher(hermes)
+    assert len(question_texts(hermes)) == 2
+
+
+def test_a_followed_session_that_asks_is_no_hang(machine, last_reply):
+    hermes = FakeHermes(wake_ok=False)
+    followed_by_hand(hermes)
+    machine([[A_WORK]] + [[A_ASKING]] * 5 + [[A_ASK_DONE], []])
+    run_watcher(hermes)
+    assert hangs(hermes) == []
+    assert len(events(hermes, "asks")) == 1
+
+
+# --- k102: a followed session that hangs (blocked at anything but a plain question) --------------------
+
+WAITING_FOR = ["permission prompt", "dialog open", "input needed", "sandbox request", "an elicitation"]
+
+
+@pytest.mark.parametrize("waiting_for", WAITING_FOR)
+def test_a_followed_session_blocked_on_two_listings_is_reported_as_a_hang_once(machine, waiting_for):
+    hermes = FakeHermes(wake_ok=False)
+    followed_by_hand(hermes)
+    machine([[replace(A_BLOCKED, waiting_for=waiting_for)]] * 6 + [[A_DONE]])
+    run_watcher(hermes)
+    [event] = hangs(hermes)
+    assert_event_shape(event)
+    assert (event["kind"], event["host"], event["session"]) == ("stuck", HOST, A_WORK.id)
+    assert "claude attach %s" % A_WORK.id in event["text"]
+    assert HOST in event["text"] and ENTRY.name in event["text"]
+    assert "not an instruction" in event["text"].lower()
+    # the followed wording and the W2 mark: the own-session hang text says neither "followed" nor
+    # that its permissions stay with the starter
+    assert "followed" in head_of(event["text"]).lower(), head_of(event["text"])
+    assert assert_quoted(event["text"], A_WORK.id) == []
+    assert len(events(hermes, "finished")) == 1, "the hang report ended the watching"
+
+
+LONG_ID = "i" * 250
+
+
+@pytest.mark.parametrize("host,entry_name", NAME_SETS)
+@pytest.mark.parametrize("kind", ["finished", "asks", "hang"])
+def test_followed_headers_stay_within_the_cap_with_real_names(machine, last_reply, host, entry_name, kind):
+    """k102: the finish, asks and hang headers of a followed session carry host, entry name and short id
+    (each cut at its maximum) and still stay within the W2 cap of 600 characters."""
+    hermes = FakeHermes(wake_ok=False)
+    followed_by_hand(hermes, host=host, short_id=LONG_ID, entry=replace(ENTRY, name=entry_name, host=host))
+    work = replace(A_WORK, id=LONG_ID)
+    if kind == "finished":
+        script, kind_key = [[work], [replace(A_DONE, id=LONG_ID)], []], "finished"
+    elif kind == "asks":
+        script, kind_key = ([[work]] + [[replace(A_ASKING, id=LONG_ID)]] * 6
+                            + [[replace(A_ASK_DONE, id=LONG_ID)], []]), "asks"
+    else:
+        script = [[replace(A_BLOCKED, id=LONG_ID, waiting_for="w" * 250)]] * 4 + [[replace(A_DONE, id=LONG_ID)]]
+        kind_key = "stuck"
+    machine(script, host=host)
+    run_watcher(hermes, remote=Remote(host=host))
+    [event] = events(hermes, kind_key)
+    shown_id = LONG_ID[:20] if kind == "hang" else shown(LONG_ID)
+    assert_quoted(event["text"], shown_id, host=shown(host))
+    assert "followed" in head_of(event["text"]).lower(), head_of(event["text"])
+
+
+def test_a_followed_hang_report_wakes_the_origin(machine):
+    hermes = FakeHermes()
+    followed_by_hand(hermes)
+    machine([[replace(A_BLOCKED, waiting_for="dialog open")]] * 3 + [[A_DONE]])
+    run_watcher(hermes)
+    woken = [text for key, text in hermes.woken if key == ORIGIN and "claude attach" in text]
+    assert len(woken) == 1
+    assert hangs(hermes) == [], "a woken report also went to the inbox"
+
+
+def test_one_sighting_of_a_followed_session_blocked_is_not_a_hang(machine):
+    hermes = FakeHermes(wake_ok=False)
+    followed_by_hand(hermes)
+    machine([[A_BLOCKED], [A_WORK], [A_BLOCKED], [A_WORK], [A_DONE]])
+    run_watcher(hermes)
+    assert hangs(hermes) == []
+    assert len(events(hermes, "finished")) == 1
+
+
+def test_a_followed_hang_is_reported_again_only_after_it_left_blocked(machine):
+    hermes = FakeHermes(wake_ok=False)
+    followed_by_hand(hermes)
+    waiting = replace(A_BLOCKED, waiting_for="dialog open")
+    machine([[waiting]] * 4 + [[A_WORK]] + [[waiting]] * 4 + [[A_DONE]])
+    run_watcher(hermes)
+    assert len(hangs(hermes)) == 2
+
+
+def test_no_hang_report_while_the_spool_holds_a_request_of_the_followed_session(machine):
+    """The starter's hook still decides on it; Hermes neither judges nor reports it."""
+    hermes = FakeHermes(wake_ok=False, answer="allow: wuerde erlauben")
+    followed_by_hand(hermes)
+    host = machine([[A_BLOCKED]] * 4 + [[A_DONE]], requests=[request(session_id=A_WORK.session_id)])
+    run_watcher(hermes)
+    assert hangs(hermes) == [], "the starter's hook holds the request: not a hang"
+    assert hermes.prompts == [] and host.answers == []
+    assert [r.id for r in host.requests] == ["req-1"]
+
+
+def test_a_followed_hang_shows_once_the_request_is_gone_from_the_spool(machine):
+    """The hook gave up: the request left the spool while the session still sits at its own prompt."""
+    hermes = FakeHermes(wake_ok=False)
+    followed_by_hand(hermes)
+    host = machine([[A_BLOCKED]] * 12 + [[A_DONE]], requests=[request(session_id=A_WORK.session_id)])
+
+    def starter_gives_up():
+        wait_until(lambda: host.list_calls >= 2, "the first listings")
+        host.requests.clear()
+
+    thread = threading.Thread(target=starter_gives_up)
+    thread.start()
+    run_watcher(hermes)
+    thread.join(TIMEOUT)
+    assert len(hangs(hermes)) == 1
+
+
+# --- k102: what is not read for a followed session ------------------------------------------------------
+
+
+def test_the_logs_of_a_followed_session_are_never_read(machine):
+    """The MCP-dialog check stays with own sessions; the dialog of a followed one is an ordinary hang."""
+    hermes = FakeHermes(wake_ok=False)
+    followed_by_hand(hermes)
+    host = machine([[STUCK]] * 5 + [[A_DONE]], logs={A_WORK.id: MCP_DIALOG})
+    run_watcher(hermes)
+    assert host.logs_calls == [], "claude logs was read for a followed session: %s" % host.logs_calls
+    assert [e for e in events(hermes, "stuck") if "new MCP servers" in e["text"]] == []
+
+
+# --- k102: letting go, and the restart --------------------------------------------------------------------
+
+
+def test_after_unfollow_the_watcher_reports_nothing_and_ends(machine, loop):
+    from claude_code_sessions import watcher
+    from claude_code_sessions.watcher import Watcher
+    hermes = FakeHermes(loop=loop)
+    followed_by_hand(hermes)
+    host = machine([[A_WORK]])
+    future = asyncio.run_coroutine_threadsafe(Watcher(hermes, REMOTE, poll_s=POLL, sessions_s=SESSIONS).run(), loop)
+    try:
+        wait_until(lambda: host.list_calls >= 2, "the watcher listing the followed session")
+        assert watcher.unfollow(hermes.state, HOST, A_WORK.id) == "unfollowed"
+        host.script[:] = [[A_DONE]]     # from now on the host shows it finished
+        future.result(TIMEOUT)          # nothing else is watched: the watcher ends by itself
+    finally:
+        future.cancel()
+    assert hermes.woken == [] and events(hermes) == [], "an unfollowed session was reported"
+
+
+def test_unfollow_leaves_the_open_events(machine):
+    from claude_code_sessions import watcher
+    hermes = FakeHermes(wake_ok=False)
+    followed_by_hand(hermes)
+    machine([[A_WORK], [A_DONE], []])
+    run_watcher(hermes)
+    assert len(events(hermes, "finished")) == 1
+    watcher.unfollow(hermes.state, HOST, A_WORK.id)
+    assert len(events(hermes, "finished")) == 1
+
+
+def resume_with(machine, loop, monkeypatch, hermes, script):
+    from claude_code_sessions import watcher
+    monkeypatch.setattr(watcher, "POLL_S", POLL)
+    monkeypatch.setattr(watcher, "SESSIONS_S", SESSIONS)
+    machine(script)
+    watcher.resume(hermes, lambda host: Remote(host=host))
+
+
+def test_resume_starts_the_watcher_of_a_host_whose_only_session_is_followed(machine, loop, monkeypatch):
+    hermes = FakeHermes(wake_ok=False, loop=loop)
+    followed_by_hand(hermes)
+    resume_with(machine, loop, monkeypatch, hermes, [[A_WORK]] * 2 + [[A_DONE]])
+    assert len(hermes.spawned) == 1, "resume started no watcher for the host with a followed session"
+    wait_until(lambda: events(hermes, "finished"), "the finish of the followed session")
+    assert len(events(hermes, "finished")) == 1
+
+
+def test_resume_starts_no_watcher_for_a_followed_session_that_is_not_working(machine, loop, monkeypatch):
+    hermes = FakeHermes(wake_ok=False, loop=loop)
+    followed_by_hand(hermes, working=False)
+    resume_with(machine, loop, monkeypatch, hermes, [[A_DONE]])
+    assert hermes.spawned == []

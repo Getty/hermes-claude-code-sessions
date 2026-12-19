@@ -163,7 +163,7 @@ REPLIED = {"id": "ev-3", "kind": "reply", "host": "box1", "session": S_B.id, "te
 
 ACTIONS = {
     "claude_hosts": {"list", "add", "scan", "accept_entries"},
-    "claude_sessions": {"list", "start", "send", "result", "stop", "remove", "open"},
+    "claude_sessions": {"list", "start", "send", "result", "stop", "remove", "open", "follow", "unfollow"},
     "claude_inbox": {"list", "permissions", "answer"},
 }
 
@@ -2998,3 +2998,282 @@ def test_start_that_needs_a_yes_works_with_model_in_preview_and_confirm(env):
     assert out["status"] == "ok" and out["model"] == "haiku", out
     [(args, kw)] = env.calls("sessions.start")
     assert args[1].model == "haiku" and kw["permission_mode"] == "bypassPermissions"
+
+
+# --- k102: follow and unfollow a session Hermes did not start (architecture 6.8, k39 of the hub) --------
+#
+# The test writer's choices (the worker builds to the card's interface):
+# - `follow` and `unfollow` act through `watcher.follow/unfollow/tracking` (real here, on the fake
+#   state); `watcher.ensure` is the recording fake, so "the watcher is ensured" is `calls("watcher.ensure")`.
+# - The only calls on the host are `sessions.list_sessions` (and `watcher.ensure`): nothing is stopped,
+#   started, removed or read from `claude logs` (`only_listing`).
+# - A foreign session outside every entry (S_OUT, folder /srv/scratch) gets a temporary entry from its
+#   folder: record entry host box1, path = the session's folder; the registry file stays unchanged.
+# - `unfollow` of a session nobody follows is `ok` with `tracking: "foreign"` (a non-event with a note);
+#   of an own session `rejected`. The doubt of a followed session that `claude_inbox answer` refuses is
+#   discarded like a foreign one's (my reading of "rejected, like a foreign one").
+
+FOLLOW_ONLY_LISTS = {"sessions.list_sessions", "watcher.ensure"}
+
+
+def followed_record(env, host, short_id, path="/srv/scratch", session_id=None, working=True, origin=KEY):
+    """A session this Hermes follows on `host`, put into the watcher state by hand."""
+    from claude_code_sessions import watcher
+    all_tracked = env.hermes.state.get(watcher._SESSIONS_KEY, None) or {}
+    all_tracked.setdefault(host, {})[short_id] = {
+        "entry": {"name": "scratch", "host": host, "path": path, "description": ""},
+        "task": "", "origin": origin, "session_id": session_id, "working": working, "followed": True}
+    env.hermes.state.set(watcher._SESSIONS_KEY, all_tracked)
+
+
+def state_record(env, host, short_id):
+    from claude_code_sessions import watcher
+    record = watcher._tracked(env.hermes.state, host).get(short_id)
+    return None if record is None else dict(record)
+
+
+def state_snapshot(env):
+    import copy
+    from claude_code_sessions import watcher
+    return copy.deepcopy(env.hermes.state.get(watcher._SESSIONS_KEY, None))
+
+
+def rejected_on_its_merits(out):
+    """`rejected` for a reason of the action, not the dispatcher's refusal of an action it does not offer."""
+    assert out["status"] == "rejected", out
+    assert isinstance(out.get("error"), str) and out["error"], out
+    assert "unbekannt" not in out["error"], "the dispatcher does not know the action: %s" % out["error"]
+
+
+def only_listing(env):
+    assert set(env.names()) <= FOLLOW_ONLY_LISTS, "follow/unfollow did more than list: %s" % env.names()
+
+
+def test_follow_takes_a_foreign_session_by_host_and_short_id(env):
+    env.sessions["box1"] = [S_OUT]
+    out = env.call("claude_sessions", action="follow", host="box1", session=S_OUT.id)
+    assert out["status"] == "ok", out
+    assert (out["host"], out["id"], out["name"], out["tracking"]) == ("box1", S_OUT.id, S_OUT.name, "followed")
+    assert isinstance(out["note"], str) and out["note"]
+    record = state_record(env, "box1", S_OUT.id)
+    assert record is not None and record["followed"] is True, record
+    assert record["origin"] == KEY, "the conversation of the call is the origin"
+    assert record["session_id"] == UUID_X
+    assert record["working"] is True and record["task"] == ""
+    assert (record["entry"]["host"], record["entry"]["path"]) == ("box1", S_OUT.cwd)
+    assert file_unchanged(env), "a folder outside every entry was saved as an entry"
+    only_listing(env)
+
+
+@pytest.mark.parametrize("handle", ["name", "uuid"])
+def test_follow_resolves_name_or_uuid_to_the_short_id(env, handle):
+    env.sessions["box1"] = [S_OUT, S_A]
+    wanted = {"name": S_OUT.name, "uuid": S_OUT.session_id}[handle]
+    out = env.call("claude_sessions", action="follow", host="box1", session=wanted)
+    assert out["status"] == "ok" and out["id"] == S_OUT.id, out
+    assert state_record(env, "box1", S_OUT.id)["followed"] is True
+
+
+def test_follow_by_entry_uses_that_entry(env):
+    env.sessions["box1"] = [S_A]
+    out = env.call("claude_sessions", action="follow", entry="alpha")
+    assert out["status"] == "ok" and out["tracking"] == "followed", out
+    record = state_record(env, "box1", S_A.id)
+    assert record["entry"]["name"] == "alpha" and record["entry"]["path"] == "/srv/dev/alpha"
+
+
+def test_follow_by_host_and_a_folder_outside_every_entry(env):
+    env.sessions["box1"] = [S_A, S_OUT]
+    out = env.call("claude_sessions", action="follow", host="box1", path="/srv/scratch")
+    assert out["status"] == "ok" and out["id"] == S_OUT.id, out
+    assert state_record(env, "box1", S_OUT.id)["entry"]["path"] == "/srv/scratch"
+    assert state_record(env, "box1", S_A.id) is None
+    assert file_unchanged(env)
+
+
+def test_follow_ensures_the_watcher_of_that_host_after_the_record_is_in_the_state(env, monkeypatch):
+    """A watcher started before the record would find nothing to watch and end at once."""
+    from claude_code_sessions import watcher
+    seen = []
+
+    def ensure(hermes, remote):
+        seen.append((hermes, remote.host, state_record(env, remote.host, S_OUT.id)))
+        done = Future()
+        done.set_result(None)
+        return done
+
+    monkeypatch.setattr(watcher, "ensure", ensure)
+    env.sessions["box1"] = [S_OUT]
+    env.call("claude_sessions", action="follow", host="box1", session=S_OUT.id)
+    [(hermes, host, record)] = seen
+    assert hermes is env.hermes and host == "box1"
+    assert record is not None and record["followed"] is True, "ensure ran before the session was recorded"
+
+
+def test_follow_takes_the_conversation_of_the_call_as_origin(env):
+    env.sessions["box1"] = [S_OUT]
+    env.hermes.key = "agent:main:local:dm:9a2e"
+    env.call("claude_sessions", action="follow", host="box1", session=S_OUT.id)
+    assert state_record(env, "box1", S_OUT.id)["origin"] == "agent:main:local:dm:9a2e"
+
+
+def test_follow_asks_for_no_confirm_and_asks_nothing_on_the_host(env):
+    env.sessions["box1"] = [S_OUT]
+    for extra in ({}, {"confirm": True}):
+        out = env.call("claude_sessions", action="follow", host="box1", session=S_OUT.id, **extra)
+        assert out["status"] == "ok", out
+    only_listing(env)
+    assert stopped_or_removed(env) == [] and env.calls("sessions.start") == []
+
+
+def test_follow_of_an_own_session_changes_nothing(env):
+    env.sessions["box1"] = [S_A]
+    track_record(env, "box1", S_A.id)
+    before = state_snapshot(env)
+    out = env.call("claude_sessions", action="follow", host="box1", session=S_A.id)
+    assert out["status"] == "ok" and out["tracking"] == "own", out
+    assert isinstance(out["note"], str) and out["note"]
+    assert state_snapshot(env) == before
+    assert "followed" not in state_record(env, "box1", S_A.id)
+
+
+def test_follow_of_a_followed_session_moves_its_reports_to_this_conversation(env):
+    env.sessions["box1"] = [S_OUT]
+    followed_record(env, "box1", S_OUT.id, session_id=UUID_X, origin="agent:main:local:dm:old0")
+    out = env.call("claude_sessions", action="follow", host="box1", session=S_OUT.id)
+    assert out["status"] == "ok" and out["tracking"] == "followed", out
+    record = state_record(env, "box1", S_OUT.id)
+    assert record["origin"] == KEY and record["followed"] is True and record["working"] is True
+
+
+FINISHED_FORMS = {
+    "done": replace(S_OUT, state="done", status=None, waiting_for=None),
+    "failed": replace(S_OUT, state="failed", status="idle", waiting_for=None),
+    "interactive_idle": replace(S_OUT, state=None, status="idle", waiting_for=None),
+}
+
+
+@pytest.mark.parametrize("form, shown", [("done", "done"), ("failed", "failed"), ("interactive_idle", "idle")])
+def test_follow_of_a_finished_session_is_rejected_with_its_state_and_a_hint_to_result(env, form, shown):
+    """6.8: refused with the session's state and the pointer to `result`; nothing recorded, no watcher."""
+    env.sessions["box1"] = [FINISHED_FORMS[form]]
+    out = env.call("claude_sessions", action="follow", host="box1", session=S_OUT.id)
+    rejected_on_its_merits(out)
+    assert shown in out["error"] and "result" in out["error"], out["error"]
+    assert state_record(env, "box1", S_OUT.id) is None
+    assert env.calls("watcher.ensure") == [], "a watcher was started for nothing"
+
+
+def test_follow_of_a_session_the_host_does_not_list_is_not_found(env):
+    env.sessions["box1"] = [S_A]
+    out = env.call("claude_sessions", action="follow", host="box1", session="c07be455")
+    assert out["status"] == "not_found", out
+    assert state_record(env, "box1", "c07be455") is None and env.calls("watcher.ensure") == []
+
+
+@pytest.mark.parametrize("args", [{"host": "nowhere", "session": S_OUT.id}, {"entry": "nowhere"}])
+def test_follow_of_an_unknown_host_or_entry_is_not_found(env, args):
+    out = env.call("claude_sessions", action="follow", **args)
+    assert out["status"] == "not_found", out
+    assert env.calls("watcher.ensure") == []
+
+
+def test_follow_without_host_and_session_is_rejected(env):
+    out = env.call("claude_sessions", action="follow")
+    rejected_on_its_merits(out)
+    assert env.calls("watcher.ensure") == []
+
+
+def test_unfollow_removes_a_followed_session_and_stops_nothing(env):
+    env.sessions["box1"] = [S_OUT]
+    followed_record(env, "box1", S_OUT.id)
+    out = env.call("claude_sessions", action="unfollow", host="box1", session=S_OUT.id)
+    assert out["status"] == "ok" and out["tracking"] == "foreign", out  # the relation after the call, as list shows it
+    assert state_record(env, "box1", S_OUT.id) is None
+    assert stopped_or_removed(env) == []
+    only_listing(env)
+
+
+@pytest.mark.parametrize("handle", ["name", "uuid"])
+def test_unfollow_resolves_name_or_uuid(env, handle):
+    env.sessions["box1"] = [S_OUT]
+    followed_record(env, "box1", S_OUT.id)
+    wanted = {"name": S_OUT.name, "uuid": S_OUT.session_id}[handle]
+    out = env.call("claude_sessions", action="unfollow", host="box1", session=wanted)
+    assert out["status"] == "ok" and out["id"] == S_OUT.id and out["tracking"] == "foreign", out
+    assert state_record(env, "box1", S_OUT.id) is None
+
+
+def test_unfollow_of_a_session_nobody_follows_is_a_non_event(env):
+    env.sessions["box1"] = [S_OUT]
+    track_record(env, "box1", S_A.id)
+    before = state_snapshot(env)
+    out = env.call("claude_sessions", action="unfollow", host="box1", session=S_OUT.id)
+    assert out["status"] == "ok" and out["tracking"] == "foreign", out
+    assert isinstance(out["note"], str) and out["note"]
+    assert state_snapshot(env) == before
+    assert stopped_or_removed(env) == []
+
+
+def test_unfollow_of_an_own_session_is_rejected_and_keeps_its_record(env):
+    env.sessions["box1"] = [S_A]
+    track_record(env, "box1", S_A.id)
+    before = state_snapshot(env)
+    out = env.call("claude_sessions", action="unfollow", host="box1", session=S_A.id)
+    rejected_on_its_merits(out)
+    assert state_snapshot(env) == before
+    assert stopped_or_removed(env) == []
+
+
+def test_unfollow_of_a_followed_session_leaves_the_others(env):
+    env.sessions["box1"] = [S_OUT, S_A]
+    followed_record(env, "box1", S_OUT.id)
+    track_record(env, "box1", S_A.id)
+    env.call("claude_sessions", action="unfollow", host="box1", session=S_OUT.id)
+    assert state_record(env, "box1", S_OUT.id) is None
+    assert state_record(env, "box1", S_A.id) is not None
+
+
+def test_list_says_for_each_session_whether_it_is_own_followed_or_foreign(env):
+    env.sessions["box1"] = [S_A, S_B, S_OUT]
+    track_record(env, "box1", S_A.id)
+    followed_record(env, "box1", S_B.id, path="/srv/dev/alpha")
+    out = env.call("claude_sessions", action="list")
+    [row] = [r for r in out["hosts"] if r["host"] == "box1"]
+    assert {s["id"]: s["tracking"] for s in row["sessions"]} == {
+        S_A.id: "own", S_B.id: "followed", S_OUT.id: "foreign"}
+
+
+def test_list_ensures_the_watcher_of_a_host_whose_only_working_record_is_followed(env):
+    followed_record(env, "box1", S_OUT.id)
+    env.call("claude_sessions", action="list")
+    assert ensured_hosts(env) == ["box1"]
+
+
+def test_stop_of_a_followed_session_still_needs_the_users_yes(env):
+    env.sessions["box1"] = [S_OUT]
+    followed_record(env, "box1", S_OUT.id)
+    out = env.call("claude_sessions", action="stop", host="box1", session=S_OUT.id)
+    assert out["status"] == "confirm_needed", out
+    assert out["id"] == S_OUT.id
+    assert stopped_or_removed(env) == [], "claude stop ran for a session Hermes did not start"
+
+
+def test_stop_of_a_followed_session_with_confirm_stops_it(env):
+    env.sessions["box1"] = [S_OUT]
+    followed_record(env, "box1", S_OUT.id)
+    out = env.call("claude_sessions", action="stop", host="box1", session=S_OUT.id, confirm=True)
+    assert out["status"] == "ok", out
+    assert [a[1] for a, _k in env.calls("sessions.stop")] == [S_OUT.id]
+
+
+def test_inbox_answer_rejects_a_doubt_of_a_followed_session(env):
+    """6.8: a followed session never owns requests; an old doubt of it is refused like a foreign one's."""
+    followed_record(env, "box1", S_A.id, path="/srv/dev/alpha", session_id=UUID_A)
+    env.events[:] = [dict(DOUBT)]
+    out = env.call("claude_inbox", action="answer", id="ev-1", decision="allow", **ASKED)
+    assert out["status"] == "rejected", out
+    assert isinstance(out.get("error"), str) and "box1" in out["error"] and S_A.id in out["error"], out
+    assert env.calls("permissions.answer") == [], "a followed session's request was answered"
+    assert judge.decisions(env.hermes.state) == []
+    assert env.events == [], "the doubt that can never be answered here stayed in the inbox"

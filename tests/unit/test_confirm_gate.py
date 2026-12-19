@@ -169,6 +169,9 @@ def test_no_confirm_request_is_none(which, confirm):
                          "user_words": "sag hallo"}),
     ("claude_sessions", {"action": "result", "entry": "alpha"}),
     ("claude_sessions", {"action": "open", "project": "alpha"}),
+    # k102: following a session and letting it go change nothing on it, so no yes is asked (architecture 6.8)
+    ("claude_sessions", {"action": "follow", "host": "box1", "session": "3f9a1c20"}),
+    ("claude_sessions", {"action": "unfollow", "host": "box1", "session": "3f9a1c20"}),
     ("claude_inbox", {"action": "list"}),
     ("claude_inbox", {"action": "answer", "id": "ev-1", "decision": "allow", "basis": "user_said",
                       "user_words": "ja"}),
@@ -179,6 +182,13 @@ def test_no_confirm_request_is_none(which, confirm):
 ])
 def test_other_tools_and_actions_are_none_even_with_confirm(tool, args):
     assert hook(tool, {**args, "confirm": True}) is None
+
+
+@pytest.mark.parametrize("action", ["follow", "unfollow"])
+def test_following_and_letting_go_are_not_among_the_gated_actions(action):
+    """k102: the hook and the handler share one list of what asks for a yes; follow and unfollow are not on it."""
+    assert action not in gate().CONFIRMING["claude_sessions"]
+    assert not gate().gated("claude_sessions", {"action": action, "confirm": True})
 
 
 # --- no preview, no yes ----------------------------------------------------------------------

@@ -375,3 +375,88 @@ als `DefaultShell` des OpenSSH-Servers (pwsh 7 bleibt „nicht vorgesehen“, ar
    wieder wie vorher.
 Nicht gefahren: `uname -s` mit `Windows_NT` (busybox-w32, uutils) und ein Rechner mit nur dem
 WOW6432Node-Schlüssel; beides ist nur durch Fake-ssh-Tests belegt. Status: nicht gefahren.
+
+# Szenario: Sitzung übernehmen (k102)
+
+Gefahren am 2026-12-20 mit `tests/live/test_follow_live.py` (nur mit `HCCS_LIVE=1`, sonst übersprungen), drei
+Läufe, alle grün (99,7 s und 96 s vor, 92 s nach der Korrektur von `unfollow`). **Nicht unter Windows ausgeführt.** Die älteren Abschnitte dieser Datei
+halten Läufe gegen v0.23.6 fest; dieser Abschnitt läuft gegen den neuen Pin.
+
+| | |
+|---|---|
+| Claude Code | 2.1.353 |
+| Hermes-Pin | v1.0.7 = `364f6582025d4c9c85690e1030924699f175b02d` (`.dev/hermes-agent`, Python aus `.dev/venv`) |
+| Modell der Sitzungen | Haiku (`--model haiku`) |
+| Rechner | dieser Linux-Rechner über `tests/fake_ssh`, kein echtes ssh |
+| Aufbau | wie „Abnahme unter Linux (k16)“: die registrierten Handler in `scoped_session_key`, der echte Watcher auf der plugin-eigenen Schleife (`POLL_S` 1, `SESSIONS_S` 2), `ctx.inject_message` zeichnet auf. Das Modell (`ctx.llm`) ist hier ein Stolperdraht: jeder Aufruf macht den Test rot, denn von einer verfolgten Sitzung wird nie etwas beurteilt |
+
+## Was gefahren wurde
+
+Drei Sitzungen, alle **von Hand** mit `claude --bg` im Wegwerf-Projektordner gestartet (unter `.dev/`,
+vertraut über den Repository-Ordner), nie über `claude_sessions start`:
+
+- **S** läuft nach einem kurzen `sleep` zu Ende; ohne Hook des Plugins.
+- **E** bittet um eine Freigabe (`touch` steht in `permissions.ask` des Projekts) und hat **keinen** Hook:
+  sie bleibt an Claude Codes eigener Abfrage stehen, der Spool enthält nichts von ihr.
+- **F** wurde mit der vom Plugin installierten Hook-Datei (`--settings`) gestartet, so wie die Sitzung eines
+  anderen Hermes: ihre Abfrage landet im Spool und wartet auf den Starter.
+
+## Ergebnis je Schritt
+
+| Schritt | Aufruf / Beobachtung | Ergebnis |
+|---|---|---|
+| a | `claude_hosts add` ohne und mit `confirm` | `confirm_needed`, dann `ok`; Hook-Datei liegt |
+| b | `claude_sessions list` mit der Handsitzung S | `tracking: foreign` |
+| c | `claude_sessions follow` (Rechner + kurze id) | `ok`, `tracking: followed`; `list` zeigt `followed`. Erneut: `ok`, die Notiz sagt, sie werde schon verfolgt (Antwort `updated`). **Eigene Sitzung (`tracking: own`): nicht gefahren**, weil es eine vierte Sitzung kostet; durch Unit-Tests belegt |
+| d | S läuft zu Ende | genau ein Wecken des Aufrufschlüssels; Kopf: „… followed, not started by this Hermes, has finished (done)“. Nichts beurteilt: kein Modellaufruf, keine Entscheidung |
+| e | E blockiert, `follow` | nach zwei Listungen genau ein Wecken „… followed … is blocked (permission prompt) … claude attach `<id>` on that host“, auch nach weiteren 8 s kein zweites. Im Spool nichts von E |
+| f | F blockiert, ihre Abfrage steht im Spool, `follow` | nach 8 s steht die Abfrage unverändert im Spool: keine Antwortdatei, nicht in `watch_judged`, kein Zweifel, keine Entscheidung, kein Modellaufruf, kein Wecken (der Hook des Starters hält sie noch). `claude_inbox answer` auf ihre Id: `not_found`, nichts geschrieben |
+| g | `unfollow` auf E | `ok`, `tracking: foreign`; E steht danach noch in der Liste (`blocked`, `tracking: foreign`), `unfollow` stoppt nichts. Der Test stoppt E dann selbst; nach 8 s (der Watcher läuft für F weiter) kein Wecken zu E. Zweites `unfollow`: `ok`, `tracking: foreign` |
+| h | Aufräumen | siehe unten |
+
+Beobachtung (behoben): Die Antwort von `unfollow` trug zuerst `tracking: followed`, obwohl die Sitzung danach
+`foreign` war. Seit der Korrektur meldet sie die Beziehung nach dem Aufruf (architecture §6.8), also `foreign`;
+der Test prüft das in Schritt g (dritter Lauf, 2026-12-20, grün).
+
+Die Abweisung in Schritt f ist `not_found` (keine offene Freigabe-Abfrage mit dieser Id), weil für eine
+verfolgte Sitzung nie ein Zweifel entsteht. Der Zweig „Abfrage gehört nicht hierher“ (`tracking` ist nicht
+`own`) ist nur durch Unit-Tests belegt.
+
+## Aufräumen
+
+Der Test stoppt und entfernt jede der drei Sitzungen (`claude stop`, `claude rm`), entlädt das Plugin
+(Schleifen-Thread beendet), löscht die Spool-Dateien dieses Laufs (Abfragen mit dem Projektordner als `cwd`;
+keine war nach dem Lauf übrig, der Stopp von F beendete ihren Hook) und die Wegwerf-Ordner. Danach verlangt
+er, dass `claude agents --json` keine von ihnen mehr listet: alle Läufe `listed_after: 0`; ein späteres
+`claude agents --json --all` kennt keinen Ordner `follow-*` mehr. Das Transkript jeder Sitzung bleibt bei
+Claude Code liegen. Die Messwerte stehen in `.dev/follow-measure/` (git-ignoriert).
+
+## Für einen Menschen, von Hand
+
+1. Rechner mit `claude_hosts add` aufnehmen. In einem Projektordner eine Sitzung selbst starten:
+   `claude --bg -n probe --model haiku "<kurzer Auftrag>"`.
+2. In Hermes `claude_sessions list`: die Sitzung steht mit `tracking: foreign` da. „Verfolge `probe`“:
+   `claude_sessions follow`, dann `tracking: followed`.
+3. Die Sitzung zu Ende laufen lassen: Hermes wird geweckt (Kopf mit „followed“ und „has finished“), oder der
+   Eintrag liegt in `claude_inbox list`, wenn keine Unterhaltung lebt.
+4. Eine Sitzung mit einer Freigabe-Abfrage, die kein Hook beantwortet (Ordner mit `permissions.ask`), und
+   verfolgen: nach zwei Listungen kommt ein Wecken mit `claude attach <id>`, einmal. Der Nutzer antwortet dort.
+5. Eine Sitzung, die ein anderes Hermes (oder ein anderer Rechner) mit dem Hook gestartet hat, verfolgen: ihre
+   Abfrage bleibt unbeantwortet im Spool; `claude_inbox answer` darauf wird abgewiesen. Mit `claude attach`
+   antworten, oder die Sitzung stoppen.
+6. `claude_sessions unfollow`: keine Meldungen mehr, die Sitzung läuft weiter und steht in der Liste.
+
+## Nicht geprüft
+
+- **Nicht unter Windows ausgeführt**; ebenso nicht gegen einen entfernten Rechner (nur `tests/fake_ssh`).
+- Das Verfolgen einer vom Plugin gestarteten Sitzung (`tracking: own`, nichts ändert sich) und `unfollow` einer
+  solchen: nur Unit-Tests.
+- Ein Hermes-Neustart mit verfolgten Sitzungen (`resume`): nur Unit-Tests.
+- Eine Sitzung, die im Klartext eine Frage stellt (Meldung „waits“ einer verfolgten Sitzung); eine, die `failed`
+  endet; eine, die schon fertig ist (Abweisung).
+- Der Fall, dass der Starter-Hermes die Abfrage von F wirklich beantwortet (zwei echte Hermes); geprüft ist nur,
+  dass dieses Hermes sie nicht anrührt.
+- Ein echtes Modell als Richter, ein echtes Gateway, Desktop oder Telegram: das Wecken ist ein Fake
+  (`ctx.inject_message` zeichnet auf). Andere Modelle als Haiku.
+- Der Hook-Spool liegt im echten `$HOME` des Rechners wie bei den anderen Live-Tests; ein fremder Watcher
+  mit demselben Home könnte Fs Abfrage sehen. Während der Läufe lief keiner.

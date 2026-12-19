@@ -5,6 +5,9 @@ Each tool takes an `action` and returns JSON text of a dict with `status`: `ok`,
 `sent`, `replied`, `not_sent`. No exception leaves a tool: a failure is `{"status": "error"}` (or
 `rejected` for input the tool refuses) with the cause in `error`.
 
+`follow` and `unfollow` (architecture 6.8) change nothing on a session and need no confirmation;
+`watcher.tracking` tells own, followed and foreign sessions apart (list, stop, claude_inbox answer).
+
 The logic here does not touch Hermes. It gets its dependencies in `Deps` (the HermesHost, the
 registry file, a factory for `Remote`); `__init__.register` binds them and registers the tools.
 Every module function is called through its module, so the tests can replace it.
@@ -284,7 +287,8 @@ def _managed(args: dict, deps: Deps, *, look_up: bool) -> tuple[Host, Remote, st
 
 
 def _tracked_record(deps: Deps, host: Host, short_id: str) -> dict | None:
-    """The watcher's record of a session Hermes started on `host`, working or not."""
+    """The watcher's record of a session on `host`, working or not: one Hermes started or one it
+    follows (architecture §6.8). Which of the two it is comes from `watcher.tracking`."""
     return watcher._tracked(deps.hermes.state, host.alias).get(short_id)
 
 
@@ -456,7 +460,8 @@ def _sessions_list(args: dict, deps: Deps) -> dict:
         for info in listing:
             owner = next((e.name for e in entries if sessions.sessions_for(e, [info], home)), None)
             if only_entry is None or owner is not None:
-                shown.append({**_session_view(info), "session_id": info.session_id, "entry": owner})
+                shown.append({**_session_view(info), "session_id": info.session_id, "entry": owner,
+                              "tracking": watcher.tracking(deps.hermes.state, alias, info.id)})
         rows.append({"host": alias, "sessions": shown})
     return {"status": "ok", "hosts": rows}
 
@@ -679,7 +684,7 @@ def _sessions_stop(args: dict, deps: Deps, approved: str | None = None) -> dict:
     """A session Hermes started on that host is stopped right away; any other one only with
     confirm, and only when the host lists it (k39)."""
     host, remote, short_id, info = _managed(args, deps, look_up=False)
-    if _tracked_record(deps, host, short_id) is None:
+    if watcher.tracking(deps.hermes.state, host.alias, short_id) != "own":  # a followed one too (6.8)
         if info is None:
             info = next((i for i in sessions.list_sessions(remote) if i.id == short_id), None)
         if info is None:
@@ -712,6 +717,69 @@ def _sessions_remove(args: dict, deps: Deps, approved: str | None = None) -> dic
                 "description": description}
     sessions.remove(remote, short_id)
     return {"status": "ok", "host": host.alias, "id": short_id}
+
+
+def _follow_entry(args: dict, reg: registry.Registry, host: Host, info: sessions.SessionInfo) -> Entry:
+    """The entry a followed session is reported under (architecture 6.8): the `entry` named, else the
+    host's entry for its folder, else its folder as a temporary entry that is never saved (6.6). A `~`
+    entry matches only with the home this process already knows: following asks the host nothing but
+    its listing."""
+    named = reg.entries.get(_text(args, "entry", required=False) or "")
+    if named is not None:
+        return named
+    for entry in reg.entries.values():
+        if entry.host == host.alias and sessions.sessions_for(entry, [info], _homes.get(host.alias)):
+            return entry
+    try:
+        return _temporary_entry(host, info.cwd or "")
+    except _Done:  # no folder, or one in a spelling start would refuse: named after the session
+        name = _NOT_NAME_CHAR.sub("-", info.name or info.id).strip("-") or "session"
+        return Entry(name=name, host=host.alias, path=info.cwd or "", description="")
+
+
+def _sessions_follow(args: dict, deps: Deps) -> dict:
+    """Follow a session Hermes did not start: its finish, questions and hangs are reported to this
+    conversation; its permissions stay with its starter (architecture 6.8). No yes needed: nothing on
+    the session changes."""
+    host, remote, short_id, info = _managed(args, deps, look_up=True)
+    if info is None:
+        raise _not_found("keine Sitzung %r auf %s" % (short_id, host.alias))
+    state = deps.hermes.state
+    where = {"host": host.alias, "id": info.id, "name": info.name}
+    if watcher.tracking(state, host.alias, info.id) == "own":
+        return {"status": "ok", **where, "tracking": "own",
+                "note": "Diese Sitzung hat dieses Hermes gestartet: ihr Ende, ihre Fragen und ihre Freigaben laufen "
+                        "schon hierher. Nichts geändert."}
+    if watcher._finished(info):
+        raise _rejected("Sitzung %s auf %s ist schon fertig (%s): es käme keine Meldung mehr. Ihre letzten Antworten "
+                        "liest claude_sessions result." % (info.id, host.alias, info.state or info.status))
+    entry = _follow_entry(args, registry.load(deps.registry_path), host, info)
+    how = watcher.follow(state, host.alias, info.id, entry=entry, session_id=info.session_id,
+                         origin=deps.hermes.current_session_key())
+    if how == "own":  # started by this Hermes meanwhile
+        return {"status": "ok", **where, "tracking": "own", "note": "Diese Sitzung hat dieses Hermes gestartet."}
+    watcher.ensure(deps.hermes, remote)
+    note = ("Wurde schon verfolgt; ihre Meldungen gehen ab jetzt in diese Unterhaltung." if how == "updated" else
+            "Verfolgt: ihr Ende, eine Frage im Klartext und ein Hängen kommen in diese Unterhaltung (sonst in "
+            "claude_inbox list). Ihre Freigaben bleiben bei dem, der sie gestartet hat; Hermes beantwortet sie nicht.")
+    return {"status": "ok", **where, "tracking": "followed", "note": note}
+
+
+def _sessions_unfollow(args: dict, deps: Deps) -> dict:
+    """Stop reporting on a followed session; the session itself goes on, the open events stay (6.8)."""
+    host, _remote, short_id, info = _managed(args, deps, look_up=False)
+    where = {"host": host.alias, "id": short_id, "name": info.name if info else None}
+    how = watcher.unfollow(deps.hermes.state, host.alias, short_id)
+    if how == "own":
+        raise _rejected("Sitzung %s auf %s hat dieses Hermes gestartet: loslassen geht nicht, ihre Freigaben "
+                        "gehören hierher und blieben sonst unbeantwortet. Zum Beenden claude_sessions stop."
+                        % (short_id, host.alias))
+    if how == "not_followed":
+        return {"status": "ok", **where, "tracking": "foreign",
+                "note": "Diese Sitzung wird nicht verfolgt; nichts geändert."}
+    return {"status": "ok", **where, "tracking": "foreign",
+            "note": "Losgelassen: keine Meldungen mehr; die Sitzung läuft weiter, offene Ereignisse bleiben."}
+
 
 
 def _sessions_open(args: dict, deps: Deps) -> dict:
@@ -770,13 +838,14 @@ def _inbox_answer(args: dict, deps: Deps) -> dict:
     if doubt is None:
         raise _not_found("keine offene Freigabe-Abfrage %s (claude_inbox list)" % wanted)
     session = doubt.get("session") or ""
-    if session not in watcher._tracked(state, doubt["host"]):
+    if watcher.tracking(state, doubt["host"], session) != "own":
         # k46: the request belongs to the Hermes that started the session (another Hermes, or this one
-        # before the host stopped listing the session); it can never be answered here, so its doubt
-        # leaves the inbox.
+        # before the host stopped listing the session); a followed session's too (6.8). It can never be
+        # answered here, so its doubt leaves the inbox.
         watcher.discard(state, [doubt["id"]])
-        raise _rejected("Die Abfrage %s gehört zur Sitzung %s, die dieses Hermes auf %s nicht verfolgt: ein "
-                        "anderes Hermes hat sie gestartet, oder der Rechner listet sie nicht mehr. Wartet sie "
+        raise _rejected("Die Abfrage %s gehört zur Sitzung %s, die dieses Hermes auf %s nicht gestartet hat oder "
+                        "nicht mehr verfolgt: ein anderes Hermes oder jemand von Hand hat sie gestartet (eine "
+                        "verfolgte Sitzung eingeschlossen), oder der Rechner listet sie nicht mehr. Wartet sie "
                         "noch, beantworten kann sie nur der Nutzer in der Sitzung selbst (claude attach %s auf "
                         "%s) oder das Hermes, das sie gestartet hat und verfolgt. Der Zweifel ist aus dem "
                         "Eingang entfernt: hier kann er nie beantwortet werden."
@@ -826,7 +895,7 @@ _ACTIONS: dict[str, dict[str, Callable[..., dict]]] = {
                      "accept_entries": _hosts_accept},
     "claude_sessions": {"list": _sessions_list, "start": _sessions_start, "send": _sessions_send,
                         "result": _sessions_result, "stop": _sessions_stop, "remove": _sessions_remove,
-                        "open": _sessions_open},
+                        "open": _sessions_open, "follow": _sessions_follow, "unfollow": _sessions_unfollow},
     "claude_inbox": {"list": _inbox_list, "permissions": _inbox_permissions, "answer": _inbox_answer},
 }
 
@@ -933,9 +1002,12 @@ SCHEMAS: dict[str, dict] = {
         "with its basis to the session running there and wait briefly for its reply; starts nothing "
         "(no_session). "
         "result: the session's last replies. stop: stop it. remove: delete it and its worktree "
-        "(needs confirm). open: find a project folder by name on all hosts. Several sessions in "
-        "one folder: pass session (id or name).",
-        ["list", "start", "send", "result", "stop", "remove", "open"],
+        "(needs confirm). open: find a project folder by name on all hosts. follow: report a running "
+        "session Hermes did not start (its finish, a question, a hang) to this conversation, only when "
+        "the user asks; its permissions stay with its starter. unfollow: stop those reports. list says "
+        "per session tracking own, followed or foreign. Several sessions in one folder: pass session "
+        "(id or name).",
+        ["list", "start", "send", "result", "stop", "remove", "open", "follow", "unfollow"],
         {**_PLACE,
          "session": {"type": "string", "description": "session id (preferred) or name"},
          "prompt": {"type": "string", "description": "start: the task for the new session"},
@@ -957,7 +1029,7 @@ SCHEMAS: dict[str, dict] = {
          "confirm": _CONFIRM}),
     "claude_inbox": _schema(
         "claude_inbox",
-        "Open events of the Claude Code sessions Hermes started: finished sessions, late replies "
+        "Open events of the Claude Code sessions Hermes started or follows: finished sessions, late replies "
         "and permission requests waiting for the user. list: read them (call at the start of a "
         "conversation; only open permission requests stay). permissions: the protocol of permission "
         "decisions. answer: allow or deny a waiting permission request, only on the user's word, "

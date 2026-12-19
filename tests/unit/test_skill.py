@@ -304,3 +304,28 @@ def test_skill_tells_the_model_to_pass_model_to_start_when_the_user_names_one(sk
     """k72: without it a wish like "mit haiku" is lost and the session runs on the default."""
     units = _units_with(skill["body"], r"`model`", r"\bstart\b", r"\buser\b")
     assert units, "no line of the skill says: the user names a model -> pass `model` to start"
+
+
+# --- following a session this Hermes did not start (k102, architecture 6.8) ---------------------------
+# A few stable words, the test writer's choice: the skill names `follow` and `unfollow`, says to follow
+# only when the user asks, and says the permissions of a followed session stay with whoever started it
+# (Hermes does not answer them; `claude attach`).
+
+
+def test_follow_and_unfollow_are_named(skill):
+    pairs = set(_PAIR.findall(skill["body"]))
+    assert ("claude_sessions", "follow") in pairs, "the skill never names `claude_sessions` `follow`"
+    assert ("claude_sessions", "unfollow") in pairs, "the skill never names `claude_sessions` `unfollow`"
+
+
+def test_follow_only_when_the_user_asks_for_it(skill):
+    hits = [u for u in _units(skill["body"]) if _has_pair(u, "claude_sessions", "follow")
+            and re.search(r"\bonly\b", u, re.I)
+            and re.search(r"user[^.]{0,40}(ask|request|want|wish|say|said|word)|(ask|request|want|wish)\w*[^.]{0,30}user", u, re.I)]
+    assert hits, "the skill must say `claude_sessions` `follow` only when the user asks for it"
+
+
+def test_the_permissions_of_a_followed_session_stay_with_its_starter(skill):
+    hits = _units_with(skill["body"], r"follow", r"permission", r"claude attach", r"\bstart(er|ed)\b")
+    assert hits, ("the skill must say that the permissions of a followed session stay with whoever started it "
+                  "(Hermes does not answer them; `claude attach`)")

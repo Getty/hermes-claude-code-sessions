@@ -5,10 +5,9 @@ description: "Use when work goes to Claude Code sessions, here or via ssh"
 
 # Claude Code sessions
 
-Claude Code sessions do the project work; you start them, talk to them and report to the user.
-Three tools, each with a required `action`: `claude_hosts`, `claude_sessions`, `claude_inbox`.
-If they are not in your tool list, Hermes keeps them behind `tool_search`: search for
-"claude sessions", then call each one through `tool_call` by its exact name.
+Claude Code sessions do the project work; you start them, talk to them and report to the user. Three
+tools, each with a required `action`: `claude_hosts`, `claude_sessions`, `claude_inbox`. Not in your
+tool list: search `tool_search` for "claude sessions", call each by its exact name through `tool_call`.
 
 ## At the start of a conversation
 
@@ -20,10 +19,9 @@ but open permission requests: report the rest once; say those still wait, not th
 
 - An entry is a workplace: host + folder + description (`claude_hosts` `list`). Pick the entry
   whose description fits the task; if several fit, ask.
-- "Open project X directly", or a project that is no entry: `claude_sessions` `open` with
-  `project` finds folders of that name with a `CLAUDE.md` on all hosts. One match: its `host` +
-  `path` for `start` or `send`; `ambiguous`: show them and ask; `not_found`: say so. Only a folder
-  the user names; never choose one on your own.
+- "Open project X directly", or a project that is no entry: `claude_sessions` `open` with `project`
+  finds folders of that name with a `CLAUDE.md` on all hosts. One match: its `host` + `path` for
+  `start` or `send`; `ambiguous`: show them and ask; `not_found`: say so. Only a folder the user names.
 
 ## Working with sessions
 
@@ -41,6 +39,10 @@ but open permission requests: report the rest once; say those still wait, not th
     If `note` says none came in time, read it with `claude_sessions` `result`. Never resend or poll.
 - `claude_sessions` `result`: the session's last replies, read from its transcript.
 - `claude_sessions` `stop`: stops it; it is no longer listed, at once; its conversation survives.
+- `claude_sessions` `follow`: only when the user asks to hear about a session Hermes did not start
+  ("tell me when X on Y is done", "keep an eye on X"), never on your own; its finish, a question or
+  a hang then reach this conversation. Its permissions stay with whoever started it: never answer
+  them; a hang goes to the user as `claude attach <id>`. "Stop reporting": `claude_sessions` `unfollow`.
 - Several sessions in one folder: `ambiguous` with the list; ask the user, pass its `id` as `session`.
 
 The user asks how things stand: call `claude_sessions` `result` first, never `send` or `start`;
@@ -49,17 +51,16 @@ answers `no_session`: nothing runs there; ask whether to start one, or start one
 
 ## Only through Hermes' approval dialog
 
-These actions need a yes. Call first without `confirm`: `confirm_needed` brings a `description`; show
-it to the user, then call again with `confirm: true` and exactly the same arguments. Hermes shows the
-description in its approval dialog, and the user's answer there is the yes; never ask in chat as
-well. Denied or unanswered: nothing ran, say so. A blocked `confirm: true` had no matching preview
-(none, used, other arguments): call without `confirm` first. The dialog is skipped when the user
-chose so globally: approvals off (also the Desktop switch), YOLO, `/yolo`, `hermes -z`, `approvals`
-`single_query_mode`, `cron_mode` or `unattended_mode` set to `approve`.
+These actions need a yes. Call without `confirm` first: `confirm_needed` brings a `description`; show
+it to the user, then call again with `confirm: true` and exactly the same arguments. Hermes shows it in
+its approval dialog, whose answer is the yes; never ask in chat too. Denied or unanswered: nothing ran,
+say so. A blocked `confirm: true` had no matching preview (none, used, other arguments): call without
+`confirm` first. No dialog if the user turned approvals off globally (also the Desktop switch), YOLO,
+`/yolo`, `hermes -z`, `approvals` `single_query_mode`, `cron_mode` or `unattended_mode` on `approve`.
 
 - `claude_hosts` `add` (take up an ssh host: checks ssh, finds Claude, puts hook files there) and
   `claude_hosts` `accept_entries` (save entries, from `add` or `scan`), both with `confirm` as above.
-- `claude_sessions` `stop` of a session Hermes did not start (one it started stops at once).
+- `claude_sessions` `stop` of a session Hermes did not start, followed or not (one it started stops at once).
 - `claude_sessions` `remove` with `confirm`: deletes a session and its worktree (to only end it,
   `stop` it); a stopped one is no longer listed, remove it by `host` + its `id` as `session`.
 - `claude_sessions` `start` in `bypassPermissions` (asks nothing), in a folder Claude Code does not
@@ -98,10 +99,9 @@ without the user, doubtful ones wait in `claude_inbox` `list` (kind `doubt`), an
 
 ## When nothing wakes this conversation
 
-Late replies, finished sessions and permission doubts wake the conversation the work came from,
-only while it is open, and only when the Hermes profile has
-`plugins.entries.claude_code_sessions.allow_gateway_injection: true`; else everything waits in
-`claude_inbox` `list`. Expected messages never come: point the user to this setting, theirs to set.
+Late replies, finishes and permission doubts wake the conversation the work came from only while it
+is open and the profile has `plugins.entries.claude_code_sessions.allow_gateway_injection: true`; else
+all waits in `claude_inbox` `list`. Expected messages never come: point the user to it, theirs to set.
 
 ## Hosts file and ssh
 
@@ -116,5 +116,5 @@ only while it is open, and only when the Hermes profile has
 
 - `ok`: done. `confirm_needed`, `no_session`, `ambiguous`: see above; ask rather than guess.
 - `not_found`: the host, entry, session or project is unknown. `error`: tell the user what it says.
-- `rejected`: refused, `error` says why; `answer` for a session this Hermes doesn't follow: tell the user.
+- `rejected`: refused, `error` says why; `answer` for a session this Hermes did not start: tell the user.
 - `not_pending`: the permission request no longer waits; pass on its `note` (`claude attach`).
