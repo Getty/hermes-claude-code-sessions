@@ -10,8 +10,9 @@ tools call it after anything that changes what a listing shows).
 
 ssh runs only when someone looks (architecture 6.9): a call (`list`, the command) asks once;
 the page keeps a background poll going (`TICK_S`) while a socket viewer is connected or its last
-`GET` is younger than `VIEWER_LEASE_S`. The poll thread ends by itself when nobody looks; there
-is no unload hook for it (docs/hermes-interfaces.md 8f.3).
+`GET` is younger than `VIEWER_LEASE_S`. The poll thread ends by itself when nobody looks, and when the
+plugin unloads (`stop_polls`, from `HermesHost`'s unload callback; card k117): then no poll starts, also
+for a page still open, until the plugin is loaded again (`allow_polls`).
 
 The module calls `sessions`, `watcher` and the tools' per-host home cache through their modules,
 so the tests can replace them. Nothing here touches Hermes: the caller hands in `deps`, which is
@@ -252,9 +253,9 @@ class Overview:
         return self._viewers > 0 or (self._touched is not None and self._clock() - self._touched < VIEWER_LEASE_S)
 
     def ensure_polling(self) -> None:
-        """Start the background poll unless one runs."""
+        """Start the background poll unless one runs or the plugin is unloaded."""
         with self._lock:
-            if self._polling:
+            if self._polling or _stopped:
                 return
             self._polling = True
         try:
@@ -265,11 +266,12 @@ class Overview:
             raise
 
     def poll_loop(self) -> None:
-        """Ask every host each TICK_S while someone looks; ends by itself when nobody does."""
+        """Ask every host each TICK_S while someone looks; ends by itself when nobody does, and at the
+        next tick after `stop_polls`."""
         try:
             while True:
                 with self._lock:
-                    if not self._wanted():  # decided under the lock: a viewer arriving now starts a new loop
+                    if _stopped or not self._wanted():  # under the lock: a viewer arriving now starts a new loop
                         self._polling = False
                         return
                 try:
@@ -295,6 +297,7 @@ def _session(host: str, info: sessions.SessionInfo, owner: str | None, wall_ms: 
 
 _overviews: dict[str, Overview] = {}
 _overviews_lock = threading.Lock()
+_stopped = False    # the plugin is unloaded: no poll runs (stop_polls, allow_polls)
 
 
 def for_deps(deps) -> Overview:
@@ -308,7 +311,25 @@ def for_deps(deps) -> Overview:
         return found
 
 
+def stop_polls() -> None:
+    """The plugin unloads: every Overview's poll ends at its next tick, held leases or not, and none starts
+    until `allow_polls`. A host question already running finishes. Calls (`list`, the command, a GET) still ask."""
+    global _stopped
+    with _overviews_lock:
+        _stopped = True
+
+
+def allow_polls() -> None:
+    """The plugin is loaded (again): a lease starts the poll as before."""
+    global _stopped
+    with _overviews_lock:
+        _stopped = False
+
+
 def reset() -> None:
-    """Forget every Overview (tests). A poll thread of a forgotten one ends with its lease."""
+    """Forget every Overview and allow polls again (tests). A poll thread of a forgotten one ends with its
+    lease."""
+    global _stopped
     with _overviews_lock:
         _overviews.clear()
+        _stopped = False

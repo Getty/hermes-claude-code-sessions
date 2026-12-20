@@ -166,6 +166,8 @@ class HermesHost:
         ctx.on_unload(self._unload)  # if this raises, the host never counts as loaded
         with _lock:
             _loaded += 1
+        from . import overview
+        overview.allow_polls()  # a reload after an unload: the page's poll may run again
 
     # --- configuration and state ---------------------------------------------------------------
 
@@ -228,7 +230,8 @@ class HermesHost:
             self._spawned.discard(future)
 
     def _unload(self) -> None:
-        """`ctx.on_unload` callback. Cancels this host's tasks; the last host stops the loop."""
+        """`ctx.on_unload` callback. Stops the overview's polls (also those a page still open holds;
+        card k117), cancels this host's tasks; the last host stops the loop."""
         global _loaded
         with _lock:
             if self._unloaded:
@@ -236,6 +239,8 @@ class HermesHost:
             self._unloaded = True
             _loaded -= 1
             last = _loaded <= 0
+        from . import overview
+        overview.stop_polls()
         with self._spawned_lock:
             spawned = list(self._spawned)
         for future in spawned:
