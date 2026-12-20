@@ -597,7 +597,18 @@ sie `working` ist, alle 5 s. Kein Mitlesen ohne geöffnete Sitzung.
 §8f.2) und laufen über dieselben Funktionen wie die Werkzeuge:
 
 - Senden wie `claude_sessions send`. Was der Mensch auf der Seite tippt, ist sein Wort: Herkunft
-  `user_said` (§6.3a, k69). Kein Dialog: Tippen und Klicken sind die Handlung.
+  `user_said` (§6.3a, k69). Kein Dialog: Tippen und Klicken sind die Handlung. Kommt die Antwort
+  nicht innerhalb der Frist des Boten, wird der Bote geschlossen, und die Seite meldet, was sein
+  Schließen ergibt: „beantwortet" mit der Antwort, „gesendet" nur, wenn die Nachricht nachweislich
+  hinausging, sonst „nicht gesendet" (der getippte Text bleibt dann im Eingabefeld; §6.3: nie
+  „gesendet" auf Verdacht). Anders als beim Werkzeug übernimmt der Watcher den Boten nicht, weil eine
+  Seite keine Unterhaltung hat, die er wecken könnte. Eine späte Antwort steht im Transkript, das die
+  Seite mitliest. Die Seite wartet auf `/send` länger als die Vorgabe des SDK (30 s), damit eine
+  gesendete Nachricht nicht als Fehler erscheint und nochmals gesendet wird.
+- Eine Frage der Sitzung (`AskUserQuestion`) beantwortet „Erlauben" nicht (k55): Die Seite bietet
+  dafür kein „Erlauben", sondern ein Antwortfeld, das als „Ablehnen" mit der Antwort als Nachricht
+  hinausgeht, wie es `claude_inbox answer` verlangt. Bei anderen Abfragen kann „Ablehnen" eine
+  Nachricht mitnehmen.
 - Stoppen nur über den `ConfirmDialog` des UI-Kits, der Kennung, Name und Ordner nennt, für jede
   Sitzung (eigene, verfolgte, fremde); die Route verlangt `confirm: true`, das nur der Dialog setzt.
   Grund: Das Gate k50 schützt vor dem Modell; auf der Seite handelt der Mensch selbst, und ein

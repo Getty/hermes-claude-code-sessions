@@ -16,10 +16,18 @@
 // once when an overview frame shows it changed; one question at a time. Nothing is read without an open
 // conversation; back and unmounting end every read and timer of it.
 //
-// Everything a session or a host reports (name, folder, state, waitingFor, errors, the transcript) is
-// content, not markup: it is rendered as React text children only, never as HTML, Markdown, a link or an
-// image.
-import { Badge, Button, ROUTES_AREA, SIDEBAR_NAV_AREA, StatusDot } from '@hermes/plugin-sdk'
+// The conversation view is also where the human works in the session (card k109): a text box whose Send
+// posts `ctx.rest('/send')` (the backend sends it as the user's own words); Stop opens the UI kit's
+// ConfirmDialog naming the session's id, name and folder, and only its yes posts `/stop` with
+// `confirm: true`. For a session this Hermes started (`tracking: 'own'`) the view reads its open
+// permission requests (`/permissions`, on opening and when a frame shows the session changed) and
+// offers Allow (through a ConfirmDialog showing tool and input) and Deny; followed and foreign sessions
+// get no answer controls, their requests stay with their starter (k46). Nothing is posted without a click.
+//
+// Everything a session or a host reports (name, folder, state, waitingFor, errors, the transcript, a
+// reply, a permission request) is content, not markup: it is rendered as React text children or plain
+// string props only, never as HTML, Markdown, a link or an image.
+import { Badge, Button, ConfirmDialog, ROUTES_AREA, SIDEBAR_NAV_AREA, StatusDot, Textarea } from '@hermes/plugin-sdk'
 import { useEffect, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
@@ -29,6 +37,10 @@ const POLL_MS = 15000 // the fallback's tick
 const QUIET_MS = 30000 // no frame for longer than this: the socket is gone, the fallback asks
 const AGE_TICK_MS = 30000 // the ages move on between frames, which come only on a change
 const READ_MS = 5000 // an open conversation of a working session is read on this often
+// A send waits for the reply up to 300 s in the backend (tools.REPLY_WAIT_CAP_S) after starting the messenger;
+// Desktop's own request timeout (30 s) would give up first.
+const SEND_TIMEOUT_MS = 360000
+const ASK_TOOL = 'AskUserQuestion' // a question of the session: answered, never allowed (k55)
 
 function isOverview(data) {
   return (
@@ -306,9 +318,289 @@ function Conversation({ ctx, host, id, session }) {
   })
 }
 
+/** A tool input as lines `field: value`, string values as they are. */
+function inputText(value) {
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+    return Object.entries(value)
+      .map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`)
+      .join('\n')
+  }
+  return typeof value === 'string' ? value : text(JSON.stringify(value))
+}
+
+function isRequest(p) {
+  return (
+    p !== null &&
+    typeof p === 'object' &&
+    typeof p.request_id === 'string' &&
+    p.request_id !== '' &&
+    typeof p.host === 'string' &&
+    typeof p.session === 'string'
+  )
+}
+
+/** The text box of the conversation view: what is typed goes to the session as the user's own words. */
+function SendBox({ ctx, host, id }) {
+  const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [shown, setShown] = useState(null) // { reply } | { note } | { error } of the last send
+  const flight = useRef({ out: false, gone: false })
+
+  useEffect(() => {
+    const f = flight.current
+    f.gone = false
+    return () => {
+      f.gone = true
+    }
+  }, [])
+
+  const empty = !draft.trim()
+  const send = () => {
+    const f = flight.current
+    if (f.out || empty) return
+    f.out = true
+    setBusy(true)
+    setShown(null)
+    const words = draft
+    ctx
+      .rest('/send', { method: 'POST', body: { host, session: id, text: words }, timeoutMs: SEND_TIMEOUT_MS })
+      .then(
+        data => {
+          if (f.gone) return
+          const result = data !== null && typeof data === 'object' ? data : {}
+          if (result.status === 'not_sent') {
+            setShown({ error: text(result.error) || 'Not sent.' })
+            return
+          }
+          setDraft(d => (d === words ? '' : d))
+          setShown(
+            result.status === 'replied' && typeof result.reply === 'string'
+              ? { reply: result.reply }
+              : { note: text(result.note) || 'Sent.' }
+          )
+        },
+        err => {
+          if (!f.gone) setShown({ error: errorText(err) })
+        }
+      )
+      .finally(() => {
+        f.out = false
+        if (!f.gone) setBusy(false)
+      })
+  }
+
+  return jsxs('div', {
+    className: 'flex min-w-0 flex-col gap-2',
+    children: [
+      jsx(Textarea, {
+        value: draft,
+        onChange: event => setDraft(event.target.value),
+        placeholder: 'Message to this session (sent as your own words)',
+        rows: 3
+      }),
+      jsx('div', {
+        children: jsx(Button, { size: 'sm', onClick: send, disabled: busy || empty, children: busy ? 'Sending…' : 'Send' })
+      }),
+      shown && shown.error
+        ? jsx('div', { className: 'whitespace-pre-wrap break-words text-sm text-destructive', children: shown.error })
+        : null,
+      shown && shown.note ? jsx('div', { className: 'whitespace-pre-wrap break-words text-sm text-muted-foreground', children: shown.note }) : null,
+      shown && typeof shown.reply === 'string'
+        ? jsxs('div', {
+            className: 'flex min-w-0 flex-col gap-0.5',
+            children: [
+              jsx('span', { className: 'text-xs font-semibold text-muted-foreground', children: 'Reply' }),
+              jsx('div', { className: 'whitespace-pre-wrap break-words text-sm', children: shown.reply })
+            ]
+          })
+        : null
+    ]
+  })
+}
+
+/** The question(s) of an AskUserQuestion request as text: each question, then its options. */
+function questionText(value) {
+  const questions = value !== null && typeof value === 'object' ? value.questions : null
+  if (!Array.isArray(questions) || !questions.length) return inputText(value)
+  return questions
+    .map(q => {
+      if (q === null || typeof q !== 'object') return text(JSON.stringify(q))
+      const options = Array.isArray(q.options) ? q.options : []
+      return [text(q.question), ...options.map(o => `- ${o !== null && typeof o === 'object' ? text(o.label) : text(o)}`)].join('\n')
+    })
+    .join('\n\n')
+}
+
+/** One open request with its own text field. A question of the session (AskUserQuestion) is not allowed
+ *  but answered: the answer goes out as Deny with it as the message, as claude_inbox answer requires (k55);
+ *  any other request has Allow (asks first) and Deny, which takes the field as its message when it has a word. */
+function RequestItem({ p, busy, onAllow, onDeny }) {
+  const [words, setWords] = useState('')
+  const asks = p.tool_name === ASK_TOOL
+  const blank = !words.trim()
+  return jsxs('li', {
+    className: 'flex min-w-0 flex-col gap-1 border-l-2 border-border pl-2',
+    children: [
+      jsx('span', { className: 'min-w-0 break-all font-mono text-sm font-medium', children: text(p.tool_name) }),
+      jsx('div', {
+        className: asks ? 'whitespace-pre-wrap break-words text-sm' : 'whitespace-pre-wrap break-words font-mono text-xs',
+        children: asks ? questionText(p.tool_input) : inputText(p.tool_input)
+      }),
+      p.reason ? jsx('div', { className: 'whitespace-pre-wrap break-words text-xs text-muted-foreground', children: text(p.reason) }) : null,
+      jsx(Textarea, {
+        value: words,
+        onChange: event => setWords(event.target.value),
+        placeholder: asks ? 'Your answer to the session' : 'Optional: why not (goes with Deny)',
+        rows: 2
+      }),
+      jsxs('div', {
+        className: 'flex gap-2',
+        children: asks
+          ? [jsx(Button, { size: 'sm', disabled: busy || blank, onClick: () => !blank && onDeny(words), children: 'Answer' })]
+          : [
+              jsx(Button, { size: 'sm', disabled: busy, onClick: onAllow, children: 'Allow…' }),
+              jsx(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: () => onDeny(words), children: 'Deny' })
+            ]
+      })
+    ]
+  })
+}
+
+/** The open permission requests of an own session, with Allow (asks first) and Deny. */
+function Requests({ ctx, host, id, session }) {
+  const [list, setList] = useState([])
+  const [error, setError] = useState(null)
+  const [allowing, setAllowing] = useState(null) // the request the Allow dialog is for
+  const [answering, setAnswering] = useState(null) // request_id of a Deny in flight
+  const reader = useRef(null)
+  const sig = signature(session)
+  const seen = useRef(sig)
+
+  useEffect(() => {
+    const r = { gone: false, pending: false, again: false }
+    const ask = () => {
+      if (r.gone) return
+      if (r.pending) {
+        r.again = true // the answer that is out may predate the change
+        return
+      }
+      r.pending = true
+      ctx
+        .rest('/permissions')
+        .then(
+          data => {
+            if (r.gone || data === null || typeof data !== 'object' || !Array.isArray(data.permissions)) return
+            setList(data.permissions.filter(p => isRequest(p) && p.host === host && p.session === id))
+          },
+          err => {
+            if (!r.gone) setError(errorText(err))
+          }
+        )
+        .finally(() => {
+          r.pending = false
+          if (r.again && !r.gone) {
+            r.again = false
+            ask()
+          }
+        })
+    }
+    r.ask = ask
+    reader.current = r
+    ask()
+    return () => {
+      r.gone = true
+      reader.current = null
+    }
+  }, [ctx, host, id])
+
+  useEffect(() => {
+    if (seen.current === sig) return
+    seen.current = sig
+    if (reader.current) reader.current.ask()
+  }, [sig])
+
+  const again = () => {
+    if (reader.current) reader.current.ask()
+  }
+  // `message` (as typed) goes along only when it has a word in it: the answer to a question, or why not.
+  const deny = (p, message) => {
+    if (answering !== null) return
+    setAnswering(p.request_id)
+    setError(null)
+    const body = { request_id: p.request_id, decision: 'deny' }
+    if (typeof message === 'string' && message.trim()) body.message = message
+    ctx
+      .rest('/answer', { method: 'POST', body })
+      .then(again, err => {
+        if (reader.current) setError(errorText(err))
+      })
+      .finally(() => {
+        if (reader.current) setAnswering(null)
+      })
+  }
+
+  if (!list.length && !error && !allowing) return null
+  return jsxs('section', {
+    className: 'flex min-w-0 flex-col gap-2',
+    children: [
+      list.length ? jsx('h2', { className: 'text-sm font-semibold', children: 'Waiting for your permission' }) : null,
+      error ? jsx('div', { className: 'whitespace-pre-wrap break-words text-sm text-destructive', children: error }) : null,
+      list.length
+        ? jsx('ul', {
+            className: 'flex flex-col gap-2',
+            children: list.map((p, i) =>
+              jsx(
+                RequestItem,
+                { p, busy: answering !== null, onAllow: () => setAllowing(p), onDeny: message => deny(p, message) },
+                `${p.request_id}:${i}`
+              )
+            )
+          })
+        : null,
+      allowing
+        ? jsx(ConfirmDialog, {
+            open: true,
+            onClose: () => setAllowing(null),
+            onConfirm: () =>
+              ctx
+                .rest('/answer', { method: 'POST', body: { request_id: allowing.request_id, decision: 'allow', confirm: true } })
+                .then(again),
+            title: `Allow ${text(allowing.tool_name)}?`,
+            description: `Session ${id} on ${host} asks to run ${text(allowing.tool_name)} with:\n${inputText(allowing.tool_input)}`,
+            confirmLabel: 'Allow',
+            busyLabel: 'Allowing…'
+          })
+        : null
+    ]
+  })
+}
+
+/** Stop, behind the UI kit's confirmation dialog: only its yes posts. */
+function StopControl({ ctx, host, id, name, folder }) {
+  const [asking, setAsking] = useState(false)
+  return jsxs('div', {
+    children: [
+      jsx(Button, { variant: 'destructiveOutline', size: 'xs', onClick: () => setAsking(true), children: 'Stop session' }),
+      jsx(ConfirmDialog, {
+        open: asking,
+        onClose: () => setAsking(false),
+        onConfirm: () => ctx.rest('/stop', { method: 'POST', body: { host, session: id, confirm: true } }),
+        title: 'Stop this Claude session?',
+        description:
+          `Session ${id}${name ? ` (${name})` : ''} on ${host}\nFolder: ${folder || 'unknown'}\n\n` +
+          'claude stop ends it; the conversation stays and can go on with claude --resume.',
+        confirmLabel: 'Stop',
+        busyLabel: 'Stopping…',
+        destructive: true
+      })
+    ]
+  })
+}
+
 function ConversationPage({ ctx, open, session, onBack }) {
   const shown = session || open
   const state = session ? [session.state, session.status].filter(Boolean).map(text).join(' · ') : 'no longer listed'
+  const key = `${open.host}\n${open.id}`
   return jsxs('div', {
     className: 'flex h-full min-h-0 flex-col gap-4 overflow-auto p-4',
     children: [
@@ -322,10 +614,23 @@ function ConversationPage({ ctx, open, session, onBack }) {
           jsx('h1', { className: 'min-w-0 break-all text-base font-semibold', children: text(shown.name || shown.id) }),
           jsx('span', { className: 'font-mono text-xs text-muted-foreground', children: text(open.id) }),
           jsx('span', { className: 'text-xs text-muted-foreground', children: `on ${text(open.host)}` }),
-          state ? jsx('span', { className: 'text-xs text-muted-foreground', children: state }) : null
+          state ? jsx('span', { className: 'text-xs text-muted-foreground', children: state }) : null,
+          jsx(
+            StopControl,
+            {
+              ctx,
+              host: open.host,
+              id: open.id,
+              name: text(shown.name),
+              folder: text((session && session.folder) || open.folder)
+            },
+            key
+          )
         ]
       }),
-      jsx(Conversation, { ctx, host: open.host, id: open.id, session }, `${open.host}\n${open.id}`)
+      session && session.tracking === 'own' ? jsx(Requests, { ctx, host: open.host, id: open.id, session }, key) : null,
+      jsx(Conversation, { ctx, host: open.host, id: open.id, session }, key),
+      jsx(SendBox, { ctx, host: open.host, id: open.id }, key)
     ]
   })
 }
@@ -333,7 +638,7 @@ function ConversationPage({ ctx, open, session, onBack }) {
 function OverviewPage({ ctx }) {
   const [view, setView] = useState({ data: null, error: null, at: 0 })
   const [, setTick] = useState(0)
-  const [open, setOpen] = useState(null) // { host, id, name } of the conversation shown, or null
+  const [open, setOpen] = useState(null) // { host, id, name, folder } of the conversation shown, or null
 
   useEffect(() => {
     let gone = false
@@ -398,7 +703,8 @@ function OverviewPage({ ctx }) {
                 row,
                 generatedAt: data.generatedAt,
                 since,
-                onOpen: s => setOpen({ host: text(row.host), id: text(s.id), name: s.name ? text(s.name) : null })
+                onOpen: s =>
+                  setOpen({ host: text(row.host), id: text(s.id), name: s.name ? text(s.name) : null, folder: text(s.folder) })
               },
               `${row.host}:${i}`
             )

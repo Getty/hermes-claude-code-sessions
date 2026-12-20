@@ -77,6 +77,7 @@ async function boot({ transcript = () => answer(FIRST, 7) } = {}) {
   h.restHandler = async path => {
     if (path === '/overview') return OVERVIEW
     if (path.startsWith('/transcript')) return transcript(query(path), path)
+    if (path === '/permissions') return { status: 'ok', permissions: [] } // k109: an own session's view asks for its open requests
     throw new Error(`unexpected ctx.rest(${path})`)
   }
   loaded.plugin.register(h.ctx)

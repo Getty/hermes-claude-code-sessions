@@ -6,6 +6,14 @@
 - `GET /transcript?host&session[&after]`: a session's conversation from its transcript (card k108,
   `transcript.read_entries`); `session` is a short id, name or UUID the host lists, and the transcript's
   cwd and UUID come from that listing, never from the query.
+- `POST /send {host, session, text}`, `POST /stop {host, session, confirm}`, `GET /permissions`,
+  `POST /answer {request_id, decision, message?, confirm?}`: working in a session (card k109,
+  docs/architecture.md 6.9 "Darin arbeiten"), over the tools' code (`tools.page_*`). What is typed is the
+  user's own word (`user_said`; a `basis` in a body is ignored). `/stop` and an `allow` act only with the
+  JSON `true` in `confirm`, which only the page's confirmation dialog sets. `/permissions` lists the open
+  requests of sessions this Hermes started, and only those can be answered (k46). A tool result maps to
+  HTTP: `not_found` 404, `rejected` 403, `error` 502, any other 200 with the result; after every action that
+  ran the overview is asked anew.
 - WebSocket `/events`: the same object as its first frame, then again whenever what a page shows
   changes, and the latest one again (from memory, no ssh) after `overview.TICK_S` without a frame, so
   the page can tell a quiet socket from a dead one. A connected socket is a viewer: the poll runs while
@@ -31,8 +39,10 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect, status
+from pydantic import BaseModel, Field
 
 log = logging.getLogger(__name__)
 
@@ -81,6 +91,11 @@ def _overview():
     host = hermes_host.PageHost()
     return overview.for_deps(tools.Deps(hermes=host, registry_path=host.registry_path,
                                         remote=tools.remote_factory(host)))
+
+
+def _deps():
+    """The `tools.Deps` of the calling profile: the overview's own, with a `PageHost` behind it."""
+    return _overview().deps
 
 
 def _tick_s() -> float:
@@ -136,6 +151,119 @@ async def get_transcript(host: str, session: str, after: int | None = Query(defa
     except Exception as exc:
         log.warning("claude_code_sessions: the transcript read failed", exc_info=True)
         raise HTTPException(status_code=500, detail="%s: %s" % (type(exc).__name__, exc)) from None
+
+
+# --- working in a session (k109) ---------------------------------------------------------------
+
+_Text = Annotated[str, Field(strict=True, min_length=1)]
+
+# A tool result's status as an HTTP status; any other is 200 with the result as the body.
+_HTTP_STATUS = {"not_found": 404, "rejected": 403, "error": 502}
+
+
+class _Send(BaseModel):
+    host: _Text
+    session: _Text
+    text: _Text
+
+
+class _Stop(BaseModel):
+    host: _Text
+    session: _Text
+    confirm: Any = None
+
+
+class _Answer(BaseModel):
+    request_id: _Text
+    decision: Annotated[str, Field(strict=True)]
+    message: Annotated[str | None, Field(strict=True)] = None
+    confirm: Any = None
+
+
+def _tools():
+    return importlib.import_module(_package().__name__ + ".tools")
+
+
+def _do_send(deps, host: str, session: str, text: str) -> dict:
+    return _tools().page_send(deps, host, session, text)
+
+
+def _do_stop(deps, host: str, session: str) -> dict:
+    return _tools().page_stop(deps, host, session)
+
+
+def _do_permissions(deps) -> dict:
+    return _tools().page_permissions(deps)
+
+
+def _do_answer(deps, request_id: str, decision: str, message: str | None) -> dict:
+    return _tools().page_answer(deps, request_id, decision, message)
+
+
+def _act(work, *args) -> dict:
+    """`work(deps, *args)` for the calling profile, then the overview asked anew (also after a failure: it
+    may have changed something)."""
+    deps = _deps()
+    try:
+        return work(deps, *args)
+    finally:
+        importlib.import_module(_package().__name__ + ".overview").for_deps(deps).invalidate()
+
+
+async def _answer_of(work, *args) -> dict:
+    """Run `work` off the gateway's loop (ssh, files) and answer with its result as HTTP."""
+    try:
+        result = await asyncio.to_thread(_act, work, *args)
+    except Exception as exc:
+        log.warning("claude_code_sessions: %s failed", getattr(work, "__name__", "the page's action"), exc_info=True)
+        raise HTTPException(status_code=500, detail="%s: %s" % (type(exc).__name__, exc)) from None
+    return _as_http(result)
+
+
+def _as_http(result: dict) -> dict:
+    """A tool result as the answer: a failure as its HTTP error with the text, anything else as it is."""
+    code = _HTTP_STATUS.get(result.get("status"))
+    if code is not None:
+        raise HTTPException(status_code=code, detail=str(result.get("error") or result.get("note") or result["status"]))
+    return result
+
+
+def _confirmed(body) -> None:
+    """Only the JSON boolean `true` in `confirm` counts: the page's dialog sets it, nothing else."""
+    if body.confirm is not True:
+        raise HTTPException(status_code=400, detail="confirm: true fehlt; nur der Bestätigungsdialog der Seite setzt es")
+
+
+@router.post("/send")
+async def post_send(body: _Send):
+    if not body.text.strip():
+        raise HTTPException(status_code=400, detail="text ist leer")
+    return await _answer_of(_do_send, body.host, body.session, body.text)
+
+
+@router.post("/stop")
+async def post_stop(body: _Stop):
+    _confirmed(body)
+    return await _answer_of(_do_stop, body.host, body.session)
+
+
+@router.get("/permissions")
+async def get_permissions():
+    try:
+        result = await asyncio.to_thread(lambda: _do_permissions(_deps()))
+    except Exception as exc:
+        log.warning("claude_code_sessions: reading the permission requests failed", exc_info=True)
+        raise HTTPException(status_code=500, detail="%s: %s" % (type(exc).__name__, exc)) from None
+    return _as_http(result)
+
+
+@router.post("/answer")
+async def post_answer(body: _Answer):
+    if body.decision not in ("allow", "deny"):
+        raise HTTPException(status_code=400, detail="decision muss allow oder deny sein, nicht %r" % body.decision)
+    if body.decision == "allow":
+        _confirmed(body)
+    return await _answer_of(_do_answer, body.request_id, body.decision, body.message)
 
 
 def _socket_allowed(ws: WebSocket) -> bool:

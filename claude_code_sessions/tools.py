@@ -642,15 +642,27 @@ def _sessions_send(args: dict, deps: Deps) -> dict:
     message = _framed(args, _text(args, "message"))
     reg = registry.load(deps.registry_path)
     host, entry, remote, target = _target(args, deps, reg)
+    return _deliver(args, deps, reg.settings, host, remote, target, message, adopt=True)
+
+
+def _deliver(args: dict, deps: Deps, settings: registry.Settings, host: Host, remote: Remote,
+             target: sessions.SessionInfo, message: str, *, adopt: bool) -> dict:
+    """Send the framed `message` to `target` through a messenger and wait for its reply (architecture 6.3).
+    A messenger still waiting when the wait ends is handed to the watcher with `adopt` (the tool: the
+    reply goes to the conversation); without it (the page, which has no conversation) it is closed, the
+    answer is what closing yields (replied, sent only when the send is confirmed, else not_sent), and a
+    late reply is read in the transcript (6.9)."""
     asking = _answer_gate(args, deps, host, target)
     if not target.name:
         return {"status": "error", "error": "Sitzung %s auf %s hat keinen Namen; nicht erreichbar."
                 % (target.id, host.alias)}
     handle = messenger.start_delivery(remote, target.name, message, command=host.messenger_command,
-                                      timeout_s=reg.settings.messenger_timeout_s)
+                                      timeout_s=settings.messenger_timeout_s)
     adopted = False
     try:
-        delivery = handle.wait(min(reg.settings.reply_wait_s, REPLY_WAIT_CAP_S))
+        delivery = handle.wait(min(settings.reply_wait_s, REPLY_WAIT_CAP_S))
+        if delivery is None and not adopt:
+            delivery = handle.close()  # never `sent` on suspicion (6.3)
         if asking and (delivery is None or delivery.sent or delivery.reply is not None):
             watcher.mark_answered(deps.hermes.state, host.alias, target.id)
         where = {"host": host.alias, "id": target.id, "name": target.name}
@@ -670,8 +682,9 @@ def _sessions_send(args: dict, deps: Deps) -> dict:
             return {"status": "not_sent", **where,
                     "error": delivery.error or "Senden nicht bestätigt"}
         return {"status": "sent", **where,
-                "note": "Gesendet, keine Antwort innerhalb der Frist (%s). Später mit result lesen."
-                        % (delivery.error or "Sitzung untätig")}
+                "note": "Gesendet, keine Antwort innerhalb der Frist (%s). %s"
+                        % (delivery.error or "Sitzung untätig",
+                           "Später mit result lesen." if adopt else "Sie steht später im Transkript.")}
     finally:
         if not adopted:
             handle.close()
@@ -691,6 +704,13 @@ def _session_line(host: str, short_id: str, name: str | None, cwd: str | None) -
 def _sessions_stop(args: dict, deps: Deps, approved: str | None = None) -> dict:
     """A session Hermes started on that host is stopped right away; any other one only with
     confirm, and only when the host lists it (k39)."""
+    return _stop(args, deps, lambda description: _approves(approved, description))
+
+
+def _stop(args: dict, deps: Deps, approves: Callable[[str], bool]) -> dict:
+    """`_sessions_stop`, with `approves(description)` saying whether the yes for a session Hermes did not
+    start covers what the dialog named: Hermes' approval for the tool (k50), the page's own dialog for the
+    page (architecture 6.9)."""
     host, remote, short_id, info = _managed(args, deps, look_up=False)
     if watcher.tracking(deps.hermes.state, host.alias, short_id) != "own":  # a followed one too (6.8)
         if info is None:
@@ -700,7 +720,7 @@ def _sessions_stop(args: dict, deps: Deps, approved: str | None = None) -> dict:
         description = ("Sitzung %s stoppen. Sie hat nicht Hermes gestartet. claude stop beendet sie; die "
                        "Unterhaltung bleibt. Erst mit confirm: true."
                        % _session_line(host.alias, short_id, info.name, info.cwd))
-        if not _approves(approved, description):  # the session the dialog named, not one the handle points at now
+        if not approves(description):  # the session the dialog named, not one the handle points at now
             return {"status": "confirm_needed", "host": host.alias, "id": short_id, "name": info.name,
                     "cwd": info.cwd, "description": description}
     sessions.stop(remote, short_id)
@@ -832,6 +852,12 @@ def _inbox_permissions(args: dict, deps: Deps) -> dict:
     return {"status": "ok", "decisions": judge.decisions(deps.hermes.state)[-limit:]}
 
 
+def _answerable_here(state, doubt: dict) -> bool:
+    """Whether this Hermes may answer the permission request `doubt`: only one of a session it started
+    (k46; a followed session's stays with its starter, 6.8)."""
+    return watcher.tracking(state, doubt.get("host") or "", doubt.get("session") or "") == "own"
+
+
 def _inbox_answer(args: dict, deps: Deps) -> dict:
     wanted = _text(args, "id")
     decision = _text(args, "decision")
@@ -846,7 +872,7 @@ def _inbox_answer(args: dict, deps: Deps) -> dict:
     if doubt is None:
         raise _not_found("keine offene Freigabe-Abfrage %s (claude_inbox list)" % wanted)
     session = doubt.get("session") or ""
-    if watcher.tracking(state, doubt["host"], session) != "own":
+    if not _answerable_here(state, doubt):
         # k46: the request belongs to the Hermes that started the session (another Hermes, or this one
         # before the host stopped listing the session); a followed session's too (6.8). It can never be
         # answered here, so its doubt leaves the inbox.
@@ -914,32 +940,41 @@ _ACTIONS: dict[str, dict[str, Callable[..., dict]]] = {
 }
 
 
+def _outcome(act: Callable[[], dict], what: str) -> dict:
+    """`act()`'s result; an early end, an expected failure or a bug as a result too, never an exception."""
+    try:
+        return act()
+    except _Done as done:
+        return done.result
+    except _ERRORS as exc:
+        return {"status": "error", "error": str(exc)}
+    except Exception as exc:  # a bug must still come back as a result, never as an exception
+        log.exception("claude_code_sessions: %s failed", what)
+        return {"status": "error", "error": "%s: %s" % (type(exc).__name__, exc)}
+
+
 def _run(tool: str, args: Any, deps: Deps, session_id: str = "") -> str:
     actions = _ACTIONS[tool]
     args = args if isinstance(args, dict) else {}
     action = args.get("action")
-    try:
+
+    def act() -> dict:
         if action not in actions:
             raise _rejected("%s: action %s; eine von %s" % (
                 tool, "fehlt" if action in (None, "") else "%r ist unbekannt" % (action,), sorted(actions)))
-        if confirm_gate.gated(tool, args):
-            # k50: `confirm: true` counts only with the mark Hermes' approval left for exactly this call,
-            # and the action acts only when the dialog's text (`approved`) still describes what it would
-            # do; otherwise it runs unconfirmed (describes anew, or does what needs no yes).
-            approved = confirm_gate.take_mark(session_id, tool, args) if _confirmed(args) else None
-            result = actions[action]({k: v for k, v in args.items() if k != "confirm"}, deps, approved=approved)
-            if result.get("status") == "confirm_needed":
-                result["description"] = confirm_gate.dialog_text(result["description"])
-                confirm_gate.store_preview(session_id, tool, args, result["description"])
-        else:
-            result = actions[action](args, deps)
-    except _Done as done:
-        result = done.result
-    except _ERRORS as exc:
-        result = {"status": "error", "error": str(exc)}
-    except Exception as exc:  # a bug must still come back as a result, never as an exception
-        log.exception("claude_code_sessions: %s %s failed", tool, action)
-        result = {"status": "error", "error": "%s: %s" % (type(exc).__name__, exc)}
+        if not confirm_gate.gated(tool, args):
+            return actions[action](args, deps)
+        # k50: `confirm: true` counts only with the mark Hermes' approval left for exactly this call,
+        # and the action acts only when the dialog's text (`approved`) still describes what it would
+        # do; otherwise it runs unconfirmed (describes anew, or does what needs no yes).
+        approved = confirm_gate.take_mark(session_id, tool, args) if _confirmed(args) else None
+        result = actions[action]({k: v for k, v in args.items() if k != "confirm"}, deps, approved=approved)
+        if result.get("status") == "confirm_needed":
+            result["description"] = confirm_gate.dialog_text(result["description"])
+            confirm_gate.store_preview(session_id, tool, args, result["description"])
+        return result
+
+    result = _outcome(act, "%s %s" % (tool, action))
     if (tool, action) in _CHANGES_LISTING:  # also after a failure: it may have changed something
         overview.for_deps(deps).invalidate()
     return json.dumps(result, ensure_ascii=False, default=str)
@@ -955,6 +990,60 @@ def claude_sessions(args: dict, deps: Deps, session_id: str = "") -> str:
 
 def claude_inbox(args: dict, deps: Deps, session_id: str = "") -> str:
     return _run("claude_inbox", args, deps, session_id)
+
+
+# --- the Sessions page (architecture 6.9 "Darin arbeiten", k109) -------------------------------
+#
+# What the page's routes run (`dashboard/plugin_api.py`), over the same code as the tools. The human on
+# the page acts directly: what they type is their word (basis `user_said`, k69), and their click in the
+# page's own dialog is the yes for a stop and an allow (the route takes only `confirm: true`); the k50
+# gate is for the model and is not asked here. `deps.hermes` is a `PageHost`: state, no conversation
+# and no `spawn`, so nothing is handed to the watcher. Each returns the result dict of the tool; the
+# route invalidates the overview.
+
+_PERMISSION_FIELDS = ("id", "request_id", "host", "session", "tool_name", "tool_input", "reason")
+
+
+def page_send(deps: Deps, host: str, session: str, text: str) -> dict:
+    """`claude_sessions send` of `text` to the session `session` (short id, name or UUID) the host lists,
+    with `text` as the user's own words; a reply not in by the end of the wait is read in the transcript."""
+    args = {"host": host, "session": session, "message": text, "basis": "user_said", "user_words": text}
+
+    def act() -> dict:
+        message = _framed(args, text)
+        known, remote, _short_id, target = _managed(args, deps, look_up=True)
+        if target is None:
+            raise _not_found("keine Sitzung %r auf %s" % (session, known.alias))
+        return _deliver(args, deps, registry.load(deps.registry_path).settings, known, remote, target, message,
+                        adopt=False)
+
+    return _outcome(act, "page send")
+
+
+def page_stop(deps: Deps, host: str, session: str) -> dict:
+    """`claude_sessions stop` of the session `session` on `host`, whoever started it: the page's dialog
+    named it and the human said yes there."""
+    return _outcome(lambda: _stop({"host": host, "session": session}, deps, lambda _description: True), "page stop")
+
+
+def page_permissions(deps: Deps) -> dict:
+    """The open permission requests this Hermes may answer (of sessions it started, k46): read only, no
+    ssh, nothing leaves the inbox."""
+    def act() -> dict:
+        state = deps.hermes.state
+        return {"status": "ok",
+                "permissions": [{k: ev.get(k) for k in _PERMISSION_FIELDS} for ev in watcher.inbox(state)
+                                if ev.get("kind") == "doubt" and _answerable_here(state, ev)]}
+
+    return _outcome(act, "page permissions")
+
+
+def page_answer(deps: Deps, request_id: str, decision: str, message: str | None) -> dict:
+    """`claude_inbox answer` of the request `request_id` (or its event id) with the human's decision and
+    the message they typed, as their own words; without a message their words are the decision."""
+    args = {"id": request_id, "decision": decision, "message": message, "basis": "user_said",
+            "user_words": message or decision}
+    return _outcome(lambda: _inbox_answer(args, deps), "page answer")
 
 
 # --- schemas ---------------------------------------------------------------------------------

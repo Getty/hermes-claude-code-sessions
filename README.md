@@ -98,13 +98,27 @@ Hermes Desktop and the Webapp get a page, **Claude sessions** in the sidebar (ro
 `/claude-sessions`): every Claude Code session on every host of the profile, grouped by host, with
 its name, folder, entry, state, what it waits for, its age, and whether Hermes started it, follows
 it or neither. A host that does not answer is shown as unreachable with its error; the others are
-not held up. The page is read-only for now.
+not held up.
 
 A click on a session opens its conversation: what the user and Claude wrote, and each tool call by
 its name (never its input or output), read from the session's transcript on its host. The page
 shows the last 200 entries and reads on while the session works: every 5 s, and at once when the
 overview shows the session changed; only what was added crosses ssh. Everything is shown as plain
 text, no Markdown, links or images. **Back to all sessions** closes it, and the reading stops.
+
+In the open conversation you can work in the session. **Send** sends what you typed as your own
+words (as `claude_sessions send` with basis `user_said`) and shows the reply; a reply that takes
+longer than the wait shows up in the conversation later. If the message did not demonstrably go
+out, the page says so and keeps your text for another try. **Stop session** asks first, in a dialog
+that names the session's id, name and folder; only your yes there stops it, whoever started it.
+For a session Hermes started, its open permission requests are shown with tool, input and reason:
+**Allow…** asks first in a dialog that shows the tool and its input, **Deny** answers at once and
+takes along what you typed in the request's field as the reason. A question of the session
+(`AskUserQuestion`) has no Allow: type your answer and click **Answer**; it goes out as a deny
+with your answer as the message, as Claude Code expects. A
+session Hermes follows or did not start gets no such buttons: its requests stay with whoever
+started it. Nothing is sent, stopped or answered without your click. Anyone who may use this
+Hermes (locally, or through the Webapp with its sign-in) can do this.
 
 Both halves are opt-in, as Hermes intends: the page appears once you switch the plugin on in
 Desktop under **Capabilities → Plugins**, and it gets its data only while the plugin is in

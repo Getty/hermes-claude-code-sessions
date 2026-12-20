@@ -214,3 +214,11 @@ Revision history for hermes-claude-code-sessions
     host, each session on one line with id, name, state, age, own, followed
     or foreign, folder and entry. /claude-sessions <host> shows only that
     host. It works in the CLI, Desktop and the messaging gateway.
+  - Sessions page: work in an open session. Send delivers what you typed
+    as your own words and shows the reply; a message that did not
+    demonstrably go out is reported and keeps your text. Stop session
+    asks first in a dialog naming id, name and folder. Open permission
+    requests of sessions Hermes started can be allowed (after a dialog)
+    or denied with a reason, and a question of the session is answered in
+    a text field; followed and foreign sessions get no such buttons. Not
+    exercised on Windows.
