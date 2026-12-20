@@ -14,7 +14,12 @@ target as part of the command, and without `BatchMode` (the user's terminal may 
 The words are quoted for the shell of the machine the backend runs on, where the user pastes: PowerShell
 on Windows (Desktop's terminal starts `pwsh`, else Windows PowerShell 5.1), POSIX elsewhere. PowerShell
 gets single quotes only, `'` and the quotes it reads as `'` doubled, and the call operator `& ` when the
-program itself had to be quoted. Not run in PowerShell here: not exercised on Windows.
+program itself had to be quoted. Under PowerShell every word but the program and the option words (those
+starting with `-`, `--` included) is single-quoted, always: the alias, the session id, every word after `--`,
+an option's value. PowerShell reads a bare number-like word as a number (`12e45678`, `1kb`, `0x10`), and a
+short id or an alias can look like one; quoting each such word is simpler than telling them apart. An option
+word stays bare unless Windows PowerShell 5.1 would split it (a `.`, `:` or `=` in it, `-oPort=22`). Not run
+in PowerShell here: not exercised on Windows.
 """
 from __future__ import annotations
 
@@ -28,9 +33,6 @@ from .sessions import _check_id
 
 # Control characters (line ends, NUL, C1): the command would no longer be one line.
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
-# A word PowerShell passes on unquoted and unchanged in argument mode. No `,` (array), `@` (splat),
-# `#` (comment), `$`, backtick, quotes, brackets, `;`, `&`, `|`, `<`, `>`, spaces.
-_PS_BARE = re.compile(r"[A-Za-z0-9_./:\\=%+-]+")
 # A word that stays bare at the start of a PowerShell command, where a leading digit, `-`, `.` or `+`
 # would read as an expression or an operator.
 _PS_BARE_PROGRAM = re.compile(r"[A-Za-z_][A-Za-z0-9_./:\\=%+-]*")
@@ -57,8 +59,8 @@ def _ps_word(word: str, program: bool) -> str:
         bare = _PS_BARE_PROGRAM.fullmatch(word)
     elif word.startswith("-"):
         bare = _PS_BARE_OPTION.fullmatch(word)
-    else:
-        bare = _PS_BARE.fullmatch(word)
+    else:  # quoted even when it looks safe: bare, PowerShell may read it as a number (12e45678, 1kb)
+        bare = None
     return word if bare else "'" + _PS_QUOTES.sub(lambda m: m.group() * 2, word) + "'"
 
 

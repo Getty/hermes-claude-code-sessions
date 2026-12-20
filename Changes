@@ -224,8 +224,9 @@ Revision history for hermes-claude-code-sessions
     exercised on Windows.
   - Sessions page: a followed or foreign session that waits shows the
     command to attach to it from a terminal (ssh -t, quoted for the shell
-    of the machine Hermes runs on) with a Copy button and the hint that
-    the terminal opens with Ctrl+`. Not exercised on Windows.
+    of the machine Hermes runs on; under PowerShell every word but the
+    program and its options is in single quotes) with a Copy button and
+    the hint that the terminal opens with Ctrl+`. Not exercised on Windows.
   - Switching the plugin off ends the overview's background polling at its
     next tick, also while a page is still open; ssh is no longer asked
     every 10 s after that. Loading the plugin again lets it poll again.

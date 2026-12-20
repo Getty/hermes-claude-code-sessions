@@ -830,8 +830,9 @@ Token `200`, ohne `401`, Socket `/events` ohne Token abgewiesen (k106, ausgefüh
 
 2. Auf der Seite `haenger` öffnen, sobald sie `blocked` ist. **Erwartet:** Abschnitt „Waiting at its own
    terminal“ mit einem Befehl der Form
-   `C:/Windows/System32/OpenSSH/ssh.exe -t <linux-host-1> -- 'bash -lc ''claude attach <id>'''` (ein
-   Pfad mit Leerzeichen kommt als `& '<pfad>' …`; den Befehl im Wortlaut festhalten), Knopf „Copy“ und der Hinweis „Ctrl+` opens the terminal; paste it
+   `C:/Windows/System32/OpenSSH/ssh.exe -t '<linux-host-1>' -- 'bash -lc ''claude attach <id>'''` (ein
+   Pfad mit Leerzeichen kommt als `& '<pfad>' …`; Alias und alles nach `--` stehen immer in einfachen
+   Anführungszeichen, k118; den Befehl im Wortlaut festhalten), Knopf „Copy“ und der Hinweis „Ctrl+` opens the terminal; paste it
    there.“ Keine „Allow…“/„Deny“-Knöpfe.
 3. „Copy“ → „Copied“. **Ctrl+`** öffnet das Terminal des Desktops. Dort zuerst
    `$PSVersionTable.PSVersion` (welche Shell: `pwsh` 7.x oder Windows PowerShell 5.1; festhalten), dann

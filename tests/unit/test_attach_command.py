@@ -27,9 +27,11 @@ claude_code_sessions/remote.py and tests/unit/test_login_shell.py (what the plug
 3. The backend's shell quotes the words of `ssh_command`, the alias and the remote command, so that the shell
    splits the line into exactly these words and interprets nothing in them:
    * "posix" backend: POSIX shell rules (shlex.quote rules); a safe word may stay bare.
-   * "windows" backend: PowerShell rules. A word that needs quoting is in single quotes, `'` (and the curly
-     quotes PowerShell reads as `'`: U+2018, U+2019, U+201A, U+201B) doubled; `$`, backtick, `;`, `(`, `&` stay
-     literal in single quotes. A first word that needed quoting makes the call operator necessary: the line
+   * "windows" backend: PowerShell rules. Every word except the program and its option words (the words
+     of `ssh_command` that start with `-`, kept bare as the PowerShell 5.1 guard requires) is in single quotes,
+     always, safe or not: the alias, the session id, every word after `--`; `'` (and the curly quotes
+     PowerShell reads as `'`: U+2018, U+2019, U+201A, U+201B) is doubled; `$`, backtick, `;`, `(`, `&` stay
+     literal in single quotes. A program that needed quoting makes the call operator necessary: the line
      then starts with `& `; a bare first word has no `& `. Nothing else is prefixed. (No double quotes: a native
      program gets them mangled by Windows PowerShell 5.1.)
    Not run in PowerShell here (no pwsh on the development machine; not exercised on Windows): the test reads the
@@ -75,21 +77,26 @@ _QUOTES = "'\u2018\u2019\u201a\u201b"
 _BARE = re.compile(r"[A-Za-z0-9_./:\\=@%+,-]+")
 
 
-def ps_words(line):
-    """The words PowerShell hands a native command for `line`: bare safe words and single-quoted strings
-    (a doubled quote is one literal quote); a leading `&` is returned as the word `&`. Any other construct
-    ($, backtick, ;, double quotes, parentheses, an unquoted special) is an AssertionError."""
+_SPLIT_BY_PS51 = ".:="
+
+
+def ps_tokens(line):
+    """(word, quoted) pairs PowerShell hands a native command for `line`: bare safe words and single-quoted
+    strings (a doubled quote is one literal quote); a leading `&` is returned as the word `&`. `quoted` is True
+    when any part of the word was in quotes. Any other construct ($, backtick, ;, double quotes, parentheses,
+    an unquoted special) is an AssertionError, and so is a bare word that starts with `-` and contains `.`, `:`
+    or `=` (k116): Windows PowerShell 5.1 splits such a word in two when it hands it to a native program."""
     words, i, n = [], 0, len(line)
     while i < n:
         if line[i] == " ":
             i += 1
             continue
-        word, started = "", False
+        word, started, in_quotes = "", False, False
         while i < n and line[i] != " ":
             ch = line[i]
             if ch in _QUOTES:
                 i += 1
-                started = True
+                started = in_quotes = True
                 while True:
                     assert i < n, "unterminated quote in %r" % line
                     if line[i] in _QUOTES:
@@ -111,8 +118,15 @@ def ps_words(line):
                 word += m.group()
                 started = True
                 i = m.end()
-        words.append(word)
+        assert in_quotes or word == "&" or not (word.startswith("-") and any(c in word for c in _SPLIT_BY_PS51)), \
+            "Windows PowerShell 5.1 splits the bare word %r in %r" % (word, line)
+        words.append((word, in_quotes))
     return words
+
+
+def ps_words(line):
+    """The words only, see `ps_tokens`."""
+    return [word for word, _ in ps_tokens(line)]
 
 
 def test_the_powershell_reader_itself():
@@ -121,6 +135,17 @@ def test_the_powershell_reader_itself():
     for bad in ("ssh $x", "ssh a;b", 'ssh "a b"', "ssh `a", "ssh 'a b", "ssh (x)"):
         with pytest.raises(AssertionError):
             ps_words(bad)
+    assert ps_tokens("ssh 'a' -t") == [("ssh", False), ("a", True), ("-t", False)]
+
+
+@pytest.mark.parametrize("bare", ["-oX=1", "-oUserKnownHostsFile=C:/x", "-a.b", "-a:b", "-F.x"])
+def test_the_reader_rejects_what_powershell_51_splits(bare):
+    """k116: a bare argument word starting with `-` and holding `.`, `:` or `=` is split by Windows PowerShell
+    5.1; the reader must not accept it, so a loosened guard in attach.py turns a test red."""
+    with pytest.raises(AssertionError):
+        ps_words("ssh " + bare)
+    assert ps_words("ssh '%s'" % bare) == ["ssh", bare]
+    assert ps_words("ssh a=b x.y -t C:/x") == ["ssh", "a=b", "x.y", "-t", "C:/x"]
 
 
 # --- what the words are ---------------------------------------------------------------------
@@ -159,16 +184,72 @@ def test_a_windows_host_gets_the_three_words_claude_attach_id(ssh, backend):
     assert "\n" not in line
 
 
+# k116: option words that Windows PowerShell 5.1 would split come out quoted (the reader rejects them bare).
+OPTION_WORDS_51 = ["-oUserKnownHostsFile=C:/x", "-oPort=22", "-a.b", "-a:b", "-F.x", "-i=k"]
+
+
+@pytest.mark.parametrize("option", OPTION_WORDS_51)
+@pytest.mark.parametrize("host_os", ["posix", "windows"])
+def test_an_option_word_that_powershell_51_splits_is_quoted_on_a_windows_backend(option, host_os):
+    line = attach.attach_command(("ssh", option), "box1", host_os, ID, backend_os="windows")
+
+    tokens = ps_tokens(line)
+
+    assert tokens[:2] == [("ssh", False), (option, True)], line
+    assert "'%s'" % option in line
+
+
+# k118: under a Windows backend every word but the program and the option words is single-quoted.
+@pytest.mark.parametrize("alias", ["12e45678", "1kb", "0x10", "1e5", "box1", "win-host.lan"])
+@pytest.mark.parametrize("host_os", ["posix", "windows"])
+def test_the_alias_is_single_quoted_on_a_windows_backend(alias, host_os):
+    line = attach.attach_command(("ssh", "-F", "C:/my config"), alias, host_os, ID, backend_os="windows")
+
+    tokens = ps_tokens(line)
+
+    at = tokens.index(("-t", False))
+    assert tokens[at + 1] == (alias, True), line
+    assert "'%s'" % alias in line
+
+
+@pytest.mark.parametrize("session_id", ["12345678", "12e45678", "1e234567", "00000000", "3f9a1c20", "0b123456"])
+def test_the_windows_host_command_words_are_all_single_quoted_on_a_windows_backend(session_id):
+    line = attach.attach_command(("ssh",), "box1", "windows", session_id, backend_os="windows")
+
+    assert line == "ssh -t 'box1' -- 'claude' 'attach' '%s'" % session_id
+    assert ps_tokens(line)[-3:] == [("claude", True), ("attach", True), (session_id, True)]
+
+
+def test_the_posix_host_remote_word_is_single_quoted_on_a_windows_backend():
+    line = attach.attach_command(("ssh",), "box1", "posix", ID, backend_os="windows")
+
+    assert line == "ssh -t 'box1' -- 'bash -lc " + "''claude attach %s''" % ID + "'"
+    assert ps_tokens(line)[-1] == ("bash -lc 'claude attach %s'" % ID, True)
+
+
+@pytest.mark.parametrize("host_os", ["posix", "windows"])
+def test_only_the_program_and_the_option_words_stay_bare_on_a_windows_backend(host_os):
+    line = attach.attach_command(("ssh", "-F", "C:/ssh_config", "-v"), "box1", host_os, ID, backend_os="windows")
+
+    tokens = ps_tokens(line)
+
+    at = tokens.index(("-t", False))
+    assert tokens[at + 1][1] is True, tokens
+    assert tokens[at + 2] == ("--", False), tokens
+    assert all(quoted for _, quoted in tokens[at + 3:]), tokens
+    assert tokens[:2] == [("ssh", False), ("-F", False)]
+
+
 def test_the_default_on_a_posix_backend_reads_plainly():
     line = attach.attach_command(("ssh",), "box1", "windows", ID, backend_os="posix")
 
     assert line == "ssh -t box1 -- claude attach 3f9a1c20"
 
 
-def test_the_default_on_a_windows_backend_has_no_call_operator_and_no_quotes():
+def test_the_default_on_a_windows_backend_has_no_call_operator_and_quotes_all_but_program_and_options():
     line = attach.attach_command(("ssh",), "box1", "windows", ID, backend_os="windows")
 
-    assert line == "ssh -t box1 -- claude attach 3f9a1c20"
+    assert line == "ssh -t 'box1' -- 'claude' 'attach' '3f9a1c20'"
 
 
 def test_a_quoted_program_path_gets_the_call_operator_on_a_windows_backend_only():
@@ -177,7 +258,7 @@ def test_a_quoted_program_path_gets_the_call_operator_on_a_windows_backend_only(
     on_windows = attach.attach_command((path,), "box1", "windows", ID, backend_os="windows")
     on_posix = attach.attach_command((path,), "box1", "windows", ID, backend_os="posix")
 
-    assert on_windows.startswith("& '%s' -t box1" % path), on_windows
+    assert on_windows.startswith("& '%s' -t 'box1'" % path), on_windows
     assert not on_posix.startswith("&") and on_posix.startswith("'%s' -t" % path), on_posix
 
 

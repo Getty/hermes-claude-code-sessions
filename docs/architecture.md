@@ -629,7 +629,10 @@ Teil des Befehls nimmt. `<befehl>` ist auf einem Linux-Rechner `bash -lc 'claude
 das Plugin selbst jeden Befehl so in der Login-Shell ausführt (`remote.py`) und `claude` oft erst über
 das Login-Profil im `PATH` steht; auf einem Windows-Rechner `claude attach <id>`. Das Terminal von
 Hermes Desktop startet unter Windows `pwsh`, sonst Windows PowerShell 5.1, `cmd` nur als Rückfall
-(`apps/desktop/electron/terminal-ipc.ts:124-131` am Pin); deshalb PowerShell-Quotierung. Grenze unter Windows PowerShell 5.1 (pwsh 7.3+ nicht): ein `"` in einem Wort von `ssh_command` oder
+(`apps/desktop/electron/terminal-ipc.ts:124-131` am Pin); deshalb PowerShell-Quotierung. Unter
+PowerShell stehen alle Wörter außer dem Programm und seinen Optionen immer in einfachen
+Anführungszeichen (Alias, Kennung, alles nach `--`), weil PowerShell zahlenartige nackte Wörter wie
+`12e45678` oder `1kb` als Zahl liest (k118). Grenze unter Windows PowerShell 5.1 (pwsh 7.3+ nicht): ein `"` in einem Wort von `ssh_command` oder
 ein gequotetes Wort, das auf `\` endet, kommt verstümmelt bei `ssh.exe` an; in üblichen Einstellungen kommt
 beides nicht vor (am ehesten ein `ProxyCommand` mit gequotetem Windows-Pfad). Die Seite
 holt den Befehl über `GET /attach?host&session`, nur für eine geöffnete, blockierte, verfolgte oder
