@@ -1,0 +1,41 @@
+---
+class: standard
+completed: 2026-12-20T11:28:59Z
+created: 2026-12-20T07:41:28Z
+depends_on:
+- 106
+id: 109
+priority: high
+started: 2026-12-20T10:08:19Z
+status: done
+tags:
+- desktop
+- ui
+title: 'Work in a session from the page: send (user_said), stop with a confirmation
+  dialog, answer permission requests of own sessions (k100 point 3)'
+updated: 2026-12-20T11:29:05Z
+---
+
+Part of k100, point 3. Design: docs/architecture.md 6.9 (Darin arbeiten). POST routes over the same functions as the tools: send like claude_sessions send with basis user_said (k69); stop only through the UI kit ConfirmDialog naming id, name and folder, route requires confirm true; answer a permission request only for own sessions (tracking own), Allow through ConfirmDialog, Deny direct. Followed and foreign sessions get no answer buttons and the route refuses them (k46, k102): red tests for that first. Check: make test.
+
+2026-12-20 10:38 Step 1 (failing tests) written, not committed. Unit tests/unit/test_page_actions.py (125, routes with spies + work functions over the test_tools fakes), contract tests/contract/test_page_actions_contract.py + page_actions_probe.py (42, pinned Hermes v1.0.7, fake ssh/claude), desktop tests/desktop/work-in-session.test.mjs (30; transcript-view.test.mjs handler answers /permissions now), live tests/live/test_page_actions_live.py + page_actions_live_probe.py (HCCS_LIVE=1). Red for the right reason: routes and work functions missing (404 / no attribute), page has no input/Send/Stop/dialogs. Names the worker takes: plugin_api._deps/_do_send/_do_stop/_do_permissions/_do_answer, route and status rules are in the test docstrings. Checked green against throwaway reference implementations under .dev/scratch/k109-ref (not in the tree). Open for the maintainer: a page send adopts no messenger (reply read in the transcript). Not exercised on Windows. Permission answering not run live.
+
+2026-12-20 10:40 Step 2 (build) started by hccs-worker: routes + _do_* in dashboard/plugin_api.py over a shared core factored out of tools.py (send/stop/answer), work view in desktop/plugin.js, README. Pin checked: v1.0.7 = 364f6582.
+
+2026-12-20 10:49 Built: tools.py factors _deliver (send core, adopt only for the tool), _stop (approves callback: k50 for the tool, the page's dialog for the page), _answerable_here (own-only rule shared by answer and the page list), _outcome (result wrapper shared with _run); page_send/page_stop/page_permissions/page_answer. plugin_api.py: POST /send, /stop, /answer, GET /permissions, _deps/_do_*, status mapping, invalidate after each action. plugin.js: SendBox, StopControl (ConfirmDialog), Requests for own sessions (Allow via ConfirmDialog, Deny direct). README Sessions page. k109 unit 125/125, contract 42/42, desktop 77/77 green; full make test running.
+
+2026-12-20 10:57 Step 2 (build) done, not committed. Changed: claude_code_sessions/tools.py (_deliver send core with adopt only for the tool, _stop with an approves callback, _answerable_here own-only rule, _outcome result wrapper; page_send/page_stop/page_permissions/page_answer), dashboard/plugin_api.py (POST /send, /stop, /answer, GET /permissions; _deps, _do_*, status mapping 404/403/502, overview invalidated after each action), desktop/plugin.js (SendBox, StopControl via ConfirmDialog, Requests for own sessions: Allow via ConfirmDialog, Deny direct; SDK names Textarea and ConfirmDialog checked at pin 364f6582), README Sessions page. Checks: k109 unit 125 passed, contract 42 passed, desktop 77/77; make test exit 0 (pytest 2204 passed, node 77 pass). Live: tests/live/test_page_actions_live.py FAILS on its own registry (messenger_command is a wrapper path not in commands [claude]; registry.py:167-170 refuses it, route answers 502) - test fix for the test-writer. A copy with commands [claude, wrapper] under .dev/scratch/k109-worker passed (PONG reply, unconfirmed stops refused, confirmed stop, messenger gone; claude agents 16 before/16 after). Not exercised on Windows.
+
+2026-12-20 10:59 test-writer: fixed the live test registry (commands now lists the messenger wrapper, as registry.py _check_host requires). HCCS_LIVE=1 pytest tests/live/test_page_actions_live.py: 1 passed in 36.83s; claude agents --json 16 before, 16 after. Not exercised on Windows.
+
+2026-12-20 11:08 Back from review (1st, hccs-reviewer; make test 2204 + 77 green, live green): (1) page send reports sent although close() can report sent=False (tools.py:666), typed text then lost; fix: report what close() returns (replied / sent / not_sent), keep the text on not_sent; (2) no test pins timeoutMs 360 s on /send; (3) AskUserQuestion: no Allow, answer field as deny+message; deny may carry a message. docs/architecture.md 6.9 updated. Next: red tests, then fix.
+
+2026-12-20 11:10 test-writer: red tests for the 1st review. Unit tests/unit/test_page_actions.py: old claim (page send with no result = sent although fake close() has sent=False) replaced; new: close->replied, close->sent (guard, green), close->not_sent, default fake close->not_sent, route not_sent = 200 with status not_sent + error. Desktop tests/desktop/work-in-session.test.mjs: timeoutMs>=340000 on /send (guard, already green), not_sent keeps text (guard, already green), AskUserQuestion: no Allow + answer field posting deny+message (blank posts nothing), Deny message field for other requests. inputOf now ignores request inputs. Red: 3 unit, 7 desktop; rest green (unit+contract 169 pass, desktop 81 pass). Not exercised on Windows.
+
+2026-12-20 11:11 hccs-worker: fix for 1st review started (page send result from close(), AskUserQuestion answer field, Deny message).
+
+2026-12-20 11:19 Fix for 1st review done, not committed. tools.py _deliver: a page send whose wait ends without a result reports what handle.close() yields (replied with reply / sent only if sent / else not_sent with error); the tool's adoption path unchanged; page's sent note points to the transcript. plugin.js: RequestItem per request with its own Textarea; AskUserQuestion has no Allow, shows question+options as text, Answer (disabled on blank) posts deny+message; other requests keep Allow (dialog, no message) and Deny, which carries the field when it has a word. README Sessions page: not_sent keeps the text, Answer for questions, Deny reason. Checks: make test exit 0 (pytest 2209 passed, node 88/88); HCCS_LIVE=1 tests/live/test_page_actions_live.py 1 passed, claude agents 16 before/16 after. Pin v1.0.7 = 364f6582 (Textarea exported at sdk/index.ts:1689). Not exercised on Windows; AskUserQuestion answer not run live.
+
+2026-12-20 11:28 Second review (hccs-reviewer, noted by main): PASS. make test 2209 pytest + 88 node green, exit 0; live page-actions test green (1 of 3 runs failed on a test precondition race, filed as k115). Findings closed; reverting each fix turns tests red.
+
+2026-12-20 11:29 Committed as 7fae6ae (Sessions page: send, stop with a confirmation and answer own permission requests). Local only, not pushed, no version stamp. Not exercised on Windows.
