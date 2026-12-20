@@ -1,0 +1,153 @@
+"""Backend of the Claude sessions page (card k106, docs/architecture.md 6.9): routes under
+`/api/plugins/claude_code_sessions/` in the gateway's dashboard app (docs/hermes-interfaces.md 8f).
+
+- `GET /overview`: the overview of the calling profile's hosts (`overview.Overview.snapshot`); it
+  keeps the background poll going for `VIEWER_LEASE_S` (the page's polling fallback).
+- WebSocket `/events`: the same object as its first frame, then again whenever what a page shows
+  changes, and the latest one again (from memory, no ssh) after `overview.TICK_S` without a frame, so
+  the page can tell a quiet socket from a dead one. A connected socket is a viewer: the poll runs while
+  it is open.
+
+Hermes imports this file as the lone module `hermes_dashboard_plugin_claude_code_sessions` (no
+package, so no relative imports, 8f.3). It reaches the plugin package through the agent plugin
+Hermes loaded into this process when that is this folder (then the tools and the page share one
+overview), else it imports this folder itself under a private name. Handlers run on the gateway's
+loop: everything that reads files or runs ssh goes through `asyncio.to_thread`.
+
+Hermes checks no credential on a plugin WebSocket without its sign-in gate (8f.2), so `/events`
+checks for itself with the helpers Hermes' own kanban plugin uses, before accepting; when they cannot
+be loaded the socket stays shut.
+"""
+from __future__ import annotations
+
+import asyncio
+import importlib
+import importlib.util
+import logging
+import sys
+import threading
+import time
+from pathlib import Path
+
+from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect, status
+
+log = logging.getLogger(__name__)
+
+router = APIRouter()
+
+PACKAGE_DIR = Path(__file__).resolve().parent.parent
+AGENT_MODULE = "hermes_plugins.claude_code_sessions"           # the agent plugin, first profile (8f.1)
+OWN_MODULE = "hermes_dashboard_plugin_claude_code_sessions_pkg"
+PUSH_CHECK_S = 1.0   # how often an open socket looks whether the overview changed (in memory, no ssh)
+
+_import_lock = threading.Lock()
+
+
+def _is_this_folder(module) -> bool:
+    try:
+        return Path(module.__file__).resolve().parent == PACKAGE_DIR
+    except (AttributeError, TypeError, OSError):
+        return False
+
+
+def _package():
+    """The plugin package this folder holds, as a module."""
+    with _import_lock:
+        for name in (AGENT_MODULE, OWN_MODULE):
+            module = sys.modules.get(name)
+            if module is not None and _is_this_folder(module):
+                return module
+        spec = importlib.util.spec_from_file_location(OWN_MODULE, PACKAGE_DIR / "__init__.py",
+                                                      submodule_search_locations=[str(PACKAGE_DIR)])
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[OWN_MODULE] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            sys.modules.pop(OWN_MODULE, None)
+            raise
+        return module
+
+
+def _overview():
+    """The Overview of the calling profile (call it where Hermes has bound that profile's home)."""
+    package = _package().__name__
+    hermes_host = importlib.import_module(package + ".hermes_host")
+    tools = importlib.import_module(package + ".tools")
+    overview = importlib.import_module(package + ".overview")
+    host = hermes_host.PageHost()
+    return overview.for_deps(tools.Deps(hermes=host, registry_path=host.registry_path,
+                                        remote=tools.remote_factory(host)))
+
+
+def _tick_s() -> float:
+    """The overview's poll interval, read at call time: a socket quiet this long repeats its frame."""
+    return importlib.import_module(_package().__name__ + ".overview").TICK_S
+
+
+def _read_overview() -> dict:
+    found = _overview()
+    found.touch()
+    return found.snapshot()
+
+
+@router.get("/overview")
+async def get_overview():
+    try:
+        return await asyncio.to_thread(_read_overview)
+    except Exception as exc:
+        log.warning("claude_code_sessions: the overview failed", exc_info=True)
+        raise HTTPException(status_code=500, detail="%s: %s" % (type(exc).__name__, exc)) from None
+
+
+def _socket_allowed(ws: WebSocket) -> bool:
+    """Hermes' own check of a WebSocket upgrade (credential, then Host/Origin and peer), as its kanban
+    plugin runs it; False when it cannot be run."""
+    try:
+        from hermes_cli import web_server_chat as chat
+
+        return bool(chat._ws_auth_ok(ws)) and bool(chat._ws_request_is_allowed(ws))
+    except Exception:
+        log.warning("claude_code_sessions: the socket check could not run; the socket stays shut", exc_info=True)
+        return False
+
+
+@router.websocket("/events")
+async def events(ws: WebSocket):
+    if not _socket_allowed(ws):
+        await ws.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+    await ws.accept()
+    try:
+        found = await asyncio.to_thread(_overview)
+    except Exception:
+        log.warning("claude_code_sessions: the overview failed", exc_info=True)
+        await ws.close(code=status.WS_1011_INTERNAL_ERROR)
+        return
+    found.viewer_open()
+    try:
+        await asyncio.to_thread(found.snapshot)
+        sent, payload = found.latest()   # this snapshot, or a newer one
+        await ws.send_json(payload)
+        sent_at = time.monotonic()
+        while True:
+            try:
+                message = await asyncio.wait_for(ws.receive(), timeout=PUSH_CHECK_S)
+                if message["type"] == "websocket.disconnect":
+                    return
+            except TimeoutError:
+                pass
+            seq, payload = found.latest()
+            if payload is not None and (seq != sent or time.monotonic() - sent_at >= _tick_s()):
+                await ws.send_json(payload)
+                sent, sent_at = seq, time.monotonic()
+    except (WebSocketDisconnect, asyncio.CancelledError):
+        return
+    except Exception:
+        log.warning("claude_code_sessions: the overview socket failed", exc_info=True)
+        try:
+            await ws.close(code=status.WS_1011_INTERNAL_ERROR)
+        except Exception:
+            pass
+    finally:
+        found.viewer_close()

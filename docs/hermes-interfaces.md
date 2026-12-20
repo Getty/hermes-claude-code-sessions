@@ -488,6 +488,308 @@ bringt nur den Katalogeintrag `plugin-catalog/hermes-mobile-app-connector.yaml` 
 **Befund:** Es braucht keinen weiteren Host-Weg. Ein Push entsteht, wenn das Plugin eine lebende Desktop-Unterhaltung
 weckt und deren Zug endet; ohne geweckten Zug gibt es keinen.
 
+## 8f. Desktop-Seite, Plugin-Routen und Slash-Befehl (k100, k106)
+
+Grundlage für k100: eine Seite in Desktop und Webapp (Einheitspaket `claude_code_sessions/desktop/plugin.js` +
+`dashboard/manifest.json` + `dashboard/plugin_api.py`), Aktionen von dort (senden, stoppen, Freigabe beantworten)
+und `/claude-sessions`. Gebaut wurde nichts. Abkürzungen: `D/` = `apps/desktop/src/`, `E/` = `apps/desktop/electron/`,
+`SDK-Doku` = `apps/docs/content/en/developer-guide/desktop-plugin-sdk.md`, `wsd` = `hermes_cli/web_server_dashboard.py`,
+`ws` = `hermes_cli/web_server.py`. "ausgeführt" heißt hier: Probe unter `.dev/scratch/k106-probe/` (Wegwerf-Home
+`home/` mit `plugins.enabled: [claude_code_sessions]`; ein Probe-Paket gleichen Namens, als Symlink in `home/plugins/`
+gelegt; `ws.app` über FastAPIs `TestClient` im selben Prozess wie das geladene Agent-Plugin) und, für §8f.5,
+`.dev/scratch/k106-cmd-probe/`. Kein echter Gateway-, Desktop-, Webapp- oder Telegram-Lauf; Electron und der Renderer
+sind nur gelesen. Nicht unter Windows ausgeführt.
+
+### 8f.1 Paketaufbau und Plugin-Kennung
+
+| Stelle | Woher die Kennung kommt | Beleg | Wie |
+|---|---|---|---|
+| Route `/api/plugins/<id>/` | `name` aus `dashboard/manifest.json`, sonst der Ordnername (`wsd:797`); Präfix `f"/api/plugins/{plugin['name']}"` (`wsd:1525-1529`). Gesucht wird `<plugins>/*/dashboard/manifest.json` im Prozess-Home und in der Hermes-Wurzel (`wsd:569-609`, `:766-814`); `child.is_dir()` folgt einem Symlink. | `wsd:766-814`, `:1525-1529` | gelesen; ausgeführt: vier Routen unter `/api/plugins/claude_code_sessions/` über das verlinkte Paket |
+| Freigabe der Route | Nur ein Nutzer-Plugin in `plugins.enabled` (über seine Schreibweisen: Ordner, Schlüssel, `plugin.yaml`-Name, `_owned`) und nicht in `plugins.disabled` wird importiert (`wsd:1018-1038`, `:1468-1483`); jede Anfrage prüft das erneut (`wsd:1087-1101`, Middleware `ws:429-456`, WebSocket `wsd:1122-1180`). | ebd. | gelesen; ausgeführt: nach Entfernen aus `plugins.enabled` antwortet dieselbe Route `404` |
+| `broadcast_plugin_event` | erstes Argument, `^[a-z0-9_-]{1,64}$`, Draht-Name `plugin.<id>.<event>` | `hermes_cli/plugin_events.py:45`, `:55-68` | ausgeführt: `plugin.claude_code_sessions.sessions.changed`; `claude.code` → `ValueError` |
+| Desktop-Hälfte `HermesPlugin.id` | frei im Modul; der Lader prüft nur, dass `id` gesetzt ist und `register` eine Funktion (`D/contrib/runtime-loader.ts:436-438`). Die Doku verlangt Ordnername = `id` (`SDK-Doku:135`, `:2856-2858`); `ctx.rest` hängt `id` an `/api/plugins/` (`D/api/plugins.ts:106-124`), also muss `id` = Manifest-`name` sein, sonst `404`. | ebd. | gelesen |
+| Kopie und `.hermes-package.json` | Electron kopiert `<home>/plugins/<ordner>/` (Wurzel-`plugin.js` vor `desktop/plugin.js`, `E/desktop-plugins-root.ts:325`) nach `<Wurzel-Home>/desktop-plugins/<ordner>/`; der Marker trägt `package` = Ordnername, `source`, `linked`, Herkunft, `version` (`:31-50`, `:429`, `:443-450`). Gesucht wird im Wurzel-Home und in jedem `profiles/*` (`:186-196`, `:755-765`). | ebd. | gelesen |
+| Agent-Modul | `hermes_plugins.<slug>` für den ersten Scope, sonst `…__home_<digest>` (`hermes_cli/plugins_loader.py:924-933`) | ebd. | ausgeführt: `hermes_plugins.claude_code_sessions` |
+
+**`claude_code_sessions` (Unterstrich) ist überall gültig:** Event-Regex oben, Plugin-Socket-Ticket
+`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$` (`hermes_cli/web_session_sockets.py:63`), Electron
+`PLUGIN_ID_RE` (`E/plugin-files-guards.ts:17`), Routenpfad (gelesen; Route und Event ausgeführt). Empfehlung (meine):
+Ordner, `plugin.yaml`-`name`, Manifest-`name` und `HermesPlugin.id` alle `claude_code_sessions`.
+
+**Symlink (`make dev-link`):** Electron listet Paketordner mit `followLinks` (`E/desktop-plugins-root.ts:148-175`,
+`:762`), erkennt den Link (`:431`), vermerkt `linked: true` und kopiert die `desktop/`-Hälfte ohne die
+Symlink-Prüfung (`plainWithin: null`, `:484-493`, `:574-576`); kopiert wird vom aufgelösten Ordner (`:588`). Ein
+installiertes Paket mit Symlink darin wird abgelehnt (`:506-557`); Obergrenze 64 MB (`E/desktop-half-tree.ts:14`).
+Die Webapp-Seite macht dasselbe in Python (`hermes_cli/desktop_plugin_halves.py:163-170`, `:372-424`). Die
+Doku-Zeile „must hold no symlinks" (`SDK-Doku:2457-2458`) gilt also für installierte Pakete, nicht für den
+verlinkten Entwicklungsordner (`SDK-Doku:2483-2493`). Der Python-Lader des Gateways fand das verlinkte Paket
+(ausgeführt). Gelesen, nicht ausgeführt: ob Desktop dabei das Home `.dev/home` liest, hängt davon ab, mit welchem
+`HERMES_HOME` die App läuft.
+
+**`manifest.json`-Felder am Pin** (`wsd:612-650`): `name`, `label`, `description`, `icon`, `version`, `tab`
+(`path`, `position`, `override`, `hidden`), `slots`, `entry` (Default `dist/index.js`), `css`, `api`. `api` muss ein
+relativer Pfad innerhalb von `dashboard/` sein (`wsd:544-566`); `plugin_api.py` muss `router` exportieren
+(`wsd:1521-1524`). Für Desktop zählen nur `name` und `api`; ohne `tab.hidden: true` legt das veraltete Dashboard einen
+Reiter an, dessen `entry` fehlt (gelesen, nicht ausgeführt). Beide Hälften sind opt-in: die Desktop-Hälfte
+standardmäßig aus (`SDK-Doku:2503-2509`, Marker → opt-in `D/contrib/runtime-loader.ts:599-603`), die Python-Hälfte
+nur mit `plugins.enabled` (`SDK-Doku:2571-2578`).
+
+### 8f.2 Wer `/api/plugins/<id>/…` erreicht und wie Hermes es schützt
+
+Die Routen hängen in der App des Gateway-Listeners (`gateway/run_api.py:1-13`, `:61`, `:152-175`; ein Listener pro
+Prozess, `:30`). Mit eingeschalteter Webapp bindet derselbe Listener an `webapp.host`/`webapp.port`
+(`gateway/webapp_listener.py:1-17`).
+
+| Aufrufer | Anmeldung | Beleg | Wie |
+|---|---|---|---|
+| Lokales Desktop | einmaliger Native-Grant im Kopf `X-Hermes-Gateway-Ticket`, vom Electron-Hauptprozess über den privaten Steuerkanal geholt; nur von Loopback-Peer, nur **ohne** `Origin`, nur gegen das Ticket-Store des laufenden Gateways; Zweck `native-http`, Fähigkeit `http:owner`, gebunden an ein Profil | `hermes_cli/dashboard_auth/native_http.py:1-6`, `:192-218`, `:288-313`; `gateway/runtime_bootstrap.py:9-20`, `:56-61` | gelesen |
+| Webapp auf Loopback, ohne Anmelde-Gate | Session-Token im Kopf `X-Hermes-Session-Token` (`ws:235`, `:307-320`); die Seite bekommt es nur über einen einmaligen Startlink, nie aus anonymem HTML (`wsd:224-230`; `apps/docs/content/en/user-guide/desktop.md:114-118`) | ebd. | gelesen; ausgeführt: ohne Token `401`, mit Token `200` |
+| Webapp über LAN/Tailscale/öffentliche URL | Bindung außerhalb Loopback oder `webapp.public_url` schaltet das Anmelde-Gate ein; ohne Anbieter bedient das Gateway die Webapp nicht entfernt (`desktop.md:122`). Dann Cookie-Sitzung (OAuth, Nous Portal, Benutzername/Passwort, OIDC) oder Bearer (`hermes_cli/dashboard_auth/middleware.py:320-404`) | ebd. | gelesen |
+| Hermes Mobile | verbindet sich mit demselben Webapp-Listener (`desktop.md:19`) | ebd. | gelesen; was Mobile selbst aufruft, nicht im Checkout |
+| `hermes dashboard` (veraltet) | eigener Prozess, gleiche App und gleiche Middleware; auf Loopback Startlink, sonst Gate (Fläche `dashboard`, `hermes_cli/web_server_surface.py:64-67`) | ebd. | gelesen |
+
+**Schutz, den die Montage jeder Plugin-HTTP-Route gibt (kein Opt-in):** `auth_middleware` verlangt auf jedem
+`/api/`-Pfad außer der festen Liste `hermes_cli/dashboard_auth/public_paths.py:9-27` ein gültiges Token, einen
+Native-Grant oder (mit Gate) eine Sitzung (`ws:473-493`, Gate `:463-470`, Grant-Naht `:496-513`); dazu Host-Kopf
+gegen DNS-Rebinding (`ws:398-416`) und CORS nur für vertrauenswürdige lokale Ursprünge (`ws:586-606`). Der Abruf aus
+einer fremden Seite scheitert an beidem: ein eigener Kopf erzwingt den Preflight, den fremde Ursprünge nicht
+bestehen. Mit Gate werden schreibende Cookie-Anfragen von fremden Seiten mit `403` abgewiesen
+(`middleware.py:287-303`), GET-Anfragen nicht; die Cookies sind `SameSite=Lax`
+(`hermes_cli/dashboard_auth/cookies.py:3`, `:76`). Ausgeführt: `POST` ohne Token `401`, auch mit fremdem `Origin`;
+Preflight von `https://evil.example` → `400` ohne `Access-Control-Allow-Origin`. Die Doku sagt dasselbe
+(`apps/docs/content/en/user-guide/features/extending-the-dashboard.md:758`).
+
+**WebSocket-Routen bekommen diesen Schutz nur mit Gate.** `PluginApiWebSocketGate` (`wsd:1122-1180`) prüft Host,
+`Origin` und Loopback-Peer (`hermes_cli/web_server_boundary.py:296-316`, `:373-409`), löst einen Native-Grant ein,
+wenn einer mitkommt (`wsd:1235-1255`), und prüft die Anmeldedaten nur, wenn das Gate an ist (`wsd:1171-1174`, im
+Docstring `:1136-1142`). Ohne Gate (das lokale Gateway, die Webapp auf Loopback) erreicht ein Upgrade ohne
+Anmeldedaten den Handler. Ausgeführt mit `bound_host=127.0.0.1` und Loopback-Peer: Eine Route ohne eigene Prüfung
+öffnet sich ohne Token und ohne `Origin`; fremder `Origin` und eine Seite auf einem anderen Loopback-Port werden mit
+`4403` abgewiesen. Eine Route mit dem Muster des mitgelieferten Kanban-Plugins
+(`plugins/kanban/dashboard/plugin_api.py:93-99`, `:1891-1895`: `web_server_chat._ws_auth_ok(ws)` und
+`_ws_request_is_allowed(ws)`) schließt dann mit `1008`. Mit Token geht sie auf. `_ws_auth_ok` erkennt Native-Grant,
+Plugin-Ticket und Gate-Prinzipal (`hermes_cli/web_server_chat.py:206-259`, `:433-435`). Beides sind private Namen
+(Unterstrich).
+
+**Was eine Route über den Aufrufer weiß:** `request.state.native_http_principal` (Grant: `profile_id` = Home-Pfad,
+`subject`, `purpose`, `capabilities`; `runtime_bootstrap.py:59-61`), mit Gate `request.state.session` (Nutzer,
+Anbieter), bei einem Webapp-Plugin-Socket `plugin_ws_ticket_principal` (`wsd:1216-1220`). Bei bloßem Session-Token
+gibt es keine Identität (ausgeführt: beide Felder leer). Eine Kennung „Desktop" oder „Webapp" oder „Mobile" gibt es
+nicht, auch keinen aufrufenden Agenten; das Profil zeigt sich nur über den gebundenen Home (§8f.3).
+
+**Befund (Sicherheit):** Für HTTP-Routen ist kein Opt-in nötig. Die Montage schützt alle Routen gleich, und den
+Schutz erreicht nur, wer auch Hermes' Host-Terminal öffnen kann („Treat Webapp access like shell access on the
+host", `desktop.md:152-153`). Lücken für Routen, die Sitzungen stoppen und Text senden:
+
+1. Eine Plugin-WebSocket-Route ohne Gate ist offen für jeden lokalen Prozess, der den Loopback-Port erreicht,
+   auf einem Rechner mit mehreren Nutzern also auch für andere Konten (ausgeführt). Die Route muss selbst prüfen,
+   über private Helfer wie Kanban, oder ganz ohne Socket auskommen.
+2. Es gibt keine Rechte pro Route oder pro Nutzer. Jeder angemeldete Webapp- oder Mobile-Nutzer und jedes Profil
+   dieses Gateways kann jede Sitzung auf jedem Host stoppen und ihr schreiben.
+3. Zustandsändernde Routen müssen `POST` sein: Mit Gate kommt ein Cookie-GET von fremder Seite durch
+   (`SameSite=Lax`).
+
+Punkt 2 ist eine Frage an den Maintainer (siehe unten).
+
+### 8f.3 Prozess, Profil, Konfiguration, Zustand
+
+- **Prozess:** Im Gateway-Prozess, für das **Startprofil** im Prozess selbst (`wsd:1468-1531`; Doku
+  `SDK-Doku:2565-2569`), wie die Werkzeuge unter `plugins.isolation: in_process` (§6). Mit `plugins.isolation: host`
+  wird die Anfrage an den Plugin-Host weitergereicht (`wsd:1287-1315`), WebSockets gehen dort nicht. **Ein anderes
+  bedientes Profil** bekommt sein eigenes `plugin_api.py` immer im Plugin-Host dieses Profils, „whatever its
+  `plugins.isolation` says" (`hermes_cli/web_server_plugin_profiles.py:1-9`, `:184-187`, `:260-293`). Dessen
+  WebSocket wird mit HTTP `501` abgelehnt (`:296-314`; `SDK-Doku:2703-2704`). Gelesen, nicht ausgeführt.
+- **Wann importiert:** Das Gateway montiert die Dashboard-App erst bei der ersten Anfrage oder beim Aufwärmen nach
+  READY (`gateway/run_api.py:1-13`), nicht beim Laden des Agent-Plugins. Ein Plugin, das nach dem Start freigegeben
+  wurde, wird bei der ersten Anfrage nachmontiert (`wsd:1377-1465`); ein geändertes wird neu importiert
+  (`hermes_cli/web_server_plugin_remount.py:1-21`). Handler laufen auf der Gateway-Schleife: nichts Blockierendes
+  darin, `ssh` über `asyncio.to_thread` (`extending-the-dashboard.md:760-769`).
+- **Profil und `HERMES_HOME`:** `ctx.rest` schickt das Profil mit, für das das Plugin gerade benutzt wird
+  (`D/api/plugins.ts:112-123`; `SDK-Doku:1590-1598`). Lokal mintet Electron den Grant für genau dieses Profil
+  (`SDK-Doku:2696-2702`), entfernt reitet es als `?profile=` (`D/api/plugins.ts:162-170`). In Python bindet
+  `native_profile_scope` den Home des Grants (`native_http.py:18-43`), und die Routen-Abhängigkeit
+  `_plugin_route_secret_scope` bindet Home und Secrets des Profils (`wsd:1263-1284`). Im Handler liefert also
+  `hermes_constants.get_hermes_home()` das Profil des Aufrufs (ausgeführt für das Startprofil: das Wegwerf-Home).
+- **Konfiguration ohne `PluginContext`:** `ctx.get_config` liest `load_config_readonly()` →
+  `plugins.entries.<id>.settings.<key>` (`hermes_cli/plugins_context.py:80-90`). Im Handler geht dasselbe mit
+  `hermes_cli.config.load_config_readonly()` (ausgeführt: `ssh_command` = `probe-ssh`, derselbe Wert wie
+  `ctx.get_config` in `register`).
+- **`ctx.state` ohne `PluginContext`:** `hermes_cli.plugins_state.PluginState("claude_code_sessions")`
+  (`plugins_state.py:134-147`; `ctx.state` baut dieselbe Klasse mit `manifest.data_namespace`,
+  `plugins_context.py:96-99`). Ausgeführt: gleicher Pfad
+  `plugin-data/agent-plugin-claude_code_sessions-0c8b797d/state.json`, und der Wert, den `register` gesetzt hatte,
+  ist lesbar.
+- **Modulzustand:** `plugin_api.py` wird als eigenes Modul `hermes_dashboard_plugin_claude_code_sessions` importiert
+  (`wsd:1518`, `hermes_cli/plugin_isolation.py:276-295`). Das ist ein Einzeldatei-Spec ohne Paket, also gehen keine
+  relativen Importe (gelesen). Das Agent-Plugin ist ein anderes Modulobjekt,
+  `hermes_plugins.claude_code_sessions` (§8f.1). Sie teilen sich **keinen** `sys.modules`-Eintrag. Im selben Prozess
+  (Startprofil, `in_process`) sieht der Handler das geladene Agent-Modul samt Zustand über `sys.modules`
+  (ausgeführt: `MARK` aus `register` gelesen). Für ein anderes Profil (Plugin-Host, anderer Prozess; das Agent-Modul
+  mit `__home_<digest>`-Namen im Gateway) und unter `host` geht das nicht (gelesen). Ein Thread oder Cache in
+  `plugin_api.py` hat kein `on_unload`; bei einem Neuimport läuft der alte weiter (gelesen).
+
+### 8f.4 Push zur Seite
+
+- **`ctx.socket('/events')`** ist ein `@router.websocket("/events")` auf demselben `APIRouter`
+  (`SDK-Doku:2873-2875`; Kanban `plugin_api.py:1891`). Das Upgrade authentifiziert so:
+  - lokal mit dem Native-Grant im Kopf (`SDK-Doku:2696-2702`; `wsd:1235-1255`);
+  - eine Token-Gegenstelle mit `?token=` (`D/api/plugins.ts:164-170`);
+  - die Webapp mit einem einmaligen Plugin-Ticket im `Sec-WebSocket-Protocol`
+    (`D/api/plugins.ts:138-157`; `wsd:1198-1231`);
+  - ohne Gate muss die Route selbst prüfen (§8f.2).
+
+  Das Backend weiß, ob eine Seite verbunden ist: Es zählt `accept` und `disconnect` im Handler (ausgeführt: nach
+  `accept` meldete der Handler `{"open": 1}`; das Herunterzählen bei `disconnect` nicht geprüft). Daran lässt sich `ssh` nur bei offener Seite laufen lassen. Das gilt nur, wo der
+  Socket geht: nicht auf OAuth-Gegenstellen (`D/api/plugins.ts:158-160`) und nicht für ein Nicht-Startprofil (`501`).
+- **`broadcast_plugin_event`** (`hermes_cli/plugin_events.py:71-93`) schreibt in jede registrierte Live-Verbindung
+  des Prozesses (`tui_gateway/server.py:601-641`). Die Gateway-`/api/ws` registriert jede Desktop-, Webapp- und
+  TUI-Verbindung (`tui_gateway/ws.py:984`). Ohne Verbindung wird das Ereignis verworfen
+  (`tui_gateway/server.py:630-635`; ausgeführt: kein Fehler). Es gibt keinen Filter nach Profil, Plugin oder
+  Freigabe: Jedes verbundene Fenster jedes Profils bekommt die Nutzlast (gelesen). Ob jemand zuhört, sieht der
+  Sender nicht. Auf der Seite kommt das Ereignis per `host.onEvent`/`ctx.onEvent` an (`SDK-Doku:2639-2642`).
+  Doku-Abweichung: Der Modul-Docstring nennt `hermes gateway run` einen No-op (`plugin_events.py:21-27`); nach Code
+  und Doku-Tabelle (`SDK-Doku:2655-2660`) erreicht das Gateway, an dem Desktop hängt, alle seine Fenster. Ich folge
+  dem Code.
+- **OAuth-Gegenstelle:** `ctx.socket` ist dort ein No-op (`D/api/plugins.ts:158-160`; `SDK-Doku:2691-2694`).
+  Die Doku verlangt immer einen Polling-Rückfall, „since any socket can drop" (`SDK-Doku:2693-2694`, `:2828`). Nach
+  fünf Ablehnungen in Folge hört der Socket auf (`SDK-Doku:2713-2716`). Zu dichtes Polling ist verpönt
+  („Don't poll faster than a few seconds", `SDK-Doku:2815-2816`).
+- **Folgerung (meine):** Sinnvoll sind zwei Wege nebeneinander:
+  - `broadcast_plugin_event` für „es hat sich etwas geändert", wenn die Daten nicht vertraulich sind;
+  - `ctx.rest`-Polling als Rückfall.
+
+  Ob eine Seite offen ist, zeigt dann ein Socket oder ein kurzlebiger „ich schaue zu"-Lease per `POST`. Das ist eine
+  Entwurfsfrage für k100.
+
+### 8f.5 `ctx.register_command`
+
+- **Form:** `register_command(name, handler, description="", args_hint="", argument_mode=None, busy_policy=None)`
+  → `PluginRegistration` oder `None` (`hermes_cli/plugins_context.py:543-572`). Der Handler ist sync oder async
+  (`:547-548`; abgewartet in `hermes_cli/plugins_dispatch.py:243-268`).
+- **Name:** klein geschrieben, `/` und Leerzeichen entfernt bzw. ersetzt; keine Zeichen- und keine Längenprüfung
+  (`:553`).
+  - **`claude-sessions` ist gültig** (ausgeführt).
+  - Abgelehnt mit WARNING werden eingebaute Namen, Aliase und Altnamen wie `sessions` (`:557-562`,
+    `hermes_cli/commands.py:392-393`; ausgeführt: `/sessions`, `/help`).
+  - Gleicher Name aus zwei Plugins: das spätere ersetzt still das frühere (`plugins_context.py:136-148`; ausgeführt).
+- **Aufruf:** `handler(raw_args, …)` plus nur die Schlüsselwörter, die er nennt: `source`, `session_id`,
+  `session_key`, `platform`, `side_question_token` (`hermes_cli/plugin_command_dispatch.py:13-41`). Die Rückgabe
+  wird als `str(result)` gezeigt; `None` zeigt nichts (CLI) bzw. „(no output)" (TUI/Desktop,
+  `tui_gateway/methods_tools.py:1100-1102`).
+- **Wo angeboten:**
+  - **Klassische CLI:** erst über das Gateway (`slash.exec`), sonst lokal (`cli.py:1236-1265`, `:1313-1332`;
+    `hermes_cli/gateway_plugin_commands.py:353-386`).
+  - **Desktop/TUI:** in `commands.catalog` unter „Plugin commands" (`tui_gateway/command_discovery.py:191-207`).
+    `slash.exec` führt den Befehl im Profil- und Sitzungs-Scope aus (`tui_gateway/methods_tools_plugin_commands.py:18-59`).
+    Ein Skill gleichen Namens gewinnt dort (`methods_tools.py:1089-1097`); unser Skill heißt
+    `claude-code-sessions`, kein Konflikt.
+  - **Messaging:** `_`/`-` und Groß/Klein werden gefaltet (`hermes_cli/plugins.py:1528-1534`,
+    `gateway/run_inbound_hooks.py:359-417`).
+  - **Telegram-Menü:** als `claude_sessions`, außer `args_hint` beginnt mit `<`
+    (`hermes_cli/commands_platforms.py:31-45`, `:96-98`; ausgeführt).
+  - **Discord:** im Slash-Picker (`plugins/platforms/discord/adapter.py:3944-3948`).
+  - **Slack:** nur als `/hermes claude-sessions`, weil die 50er-Grenze schon mit eingebauten Befehlen voll ist
+    (`commands_platforms.py:471-478`; ausgeführt: 50 Einträge, kein Plugin-Befehl).
+  - **Cron:** nicht angeboten (gelesen).
+- **Fehler:** `command.dispatch` schluckt die Ausnahme (`methods_tools.py:581-586`), `slash.exec` zeigt „Plugin
+  command error: …" (`:1103-1104`), Messaging loggt sie und behandelt die Nachricht nicht (`run_inbound_hooks.py:371-372`).
+  Doku-Abweichung: „Handler exceptions propagate"
+  (`apps/docs/content/en/developer-guide/plugins/index.md:2306`); ich folge dem Code.
+- **Hermes Mobile:** Der Code sagt nichts über Slash- oder Plugin-Befehle für Mobile. Die App liegt nicht im Checkout;
+  `mobile.md` nennt nur denselben Listener (gelesen).
+
+### 8f.6 Desktop-SDK für eine Seite
+
+`D/sdk/index.ts` ist die maßgebliche Exportliste (`SDK-Doku:2845`). Alles gelesen.
+
+- **Bereiche:**
+  - `ROUTES_AREA = 'routes'` mit `data: { path }`: absolut, ein Segment, keine Parameter (`D/app/routes.ts:108-114`).
+    Eingebaute Pfade gehen vor (`:136`).
+  - `SIDEBAR_NAV_AREA = 'sidebar.nav'` mit `{ codicon, label, path, tier? }` (`:148-159`). Re-exportiert in
+    `D/sdk/index.ts:1542-1543`.
+  - In der neuen Oberfläche wird die Seite über den Chat gemalt und der Nav-Eintrag ein Rail-Knopf
+    (`SDK-Doku:102-104`).
+- **`host.navigate(path)`:** setzt den Hash (`D/sdk/index.ts:579-590`).
+- **`ctx.os.writeClipboard(text)`:** `→ Promise<boolean>` (`D/contrib/plugin.ts:90`, `:293`). Ohne Bridge `false`
+  (`:247-295`); in der Webapp `navigator.clipboard` (`D/lib/browser-clipboard.ts:40-46`).
+- **`jsx`/`jsxs`:** aus `react/jsx-runtime`. Die Import-Allowlist ist genau `@hermes/plugin-sdk`, `react`,
+  `react/jsx-runtime`, `react/jsx-dev-runtime` (`D/sdk/runtime.ts:63-66`); alles andere bricht das Laden ab
+  (`D/contrib/runtime-loader.ts:345-369`, `:402-409`). Die Datei ist höchstens 512 KiB groß (`:758`) und wird
+  unkompiliert geladen (`SDK-Doku:192-197`).
+- **`PluginContext`-Glieder:** `D/contrib/plugin.ts:117-200`; `rest` `:405`, `socket` `:406`, `onEvent` `:402`.
+- **UI-Kit:**
+  - Allgemein: `Button`, `Input`, `Textarea`, `Badge`, `StatusDot`, `EmptyState`, `ErrorState`, `CopyButton`,
+    `LogView`, `ScrollArea`, `Tabs*`, `Dialog*` (`D/sdk/index.ts:1604-1677`).
+  - **Keine Tabellen-Komponente.** Listen gehen mit `PanelList`/`PanelListRow`/`PanelMeta`/`PanelPill`
+    (`:1519-1536`) oder `ListRow` (`:1558`).
+  - `SessionStatusDot` hängt an Hermes-Sitzungs-IDs (`:1494`) und passt nicht für Claude-Sitzungen.
+- **Bestätigungsdialog:** Es gibt einen, `ConfirmDialog` (`D/sdk/index.ts:1617`). Props: `open`, `onClose`,
+  `onConfirm` (darf ein Promise liefern; ein Throw zeigt den Fehler im Dialog, der Dialog bleibt offen), `title`,
+  `description`, `confirmLabel`, `busyLabel`, `doneLabel`, `cancelLabel`, `destructive`, `dismissOnConfirm`,
+  `secondaryAction` (`D/components/ui/confirm-dialog.tsx:18-36`).
+- **Markdown/HTML – dort keinen Sitzungstext hineingeben:**
+  - `MessageTextContent` rendert Markdown (Streamdown, `D/sdk/index.ts:1592`,
+    `D/components/assistant-ui/markdown-text.tsx:5-6`).
+  - `dangerouslySetInnerHTML` steht unter `components/` nur in nicht exportierten Teilen (`svg-embed.tsx`,
+    `shiki-block.tsx`).
+  - `LogView` reicht `...props` durch (`D/components/ui/log-view.tsx:8-17`), also nie eine
+    `dangerouslySetInnerHTML`-Prop.
+  - `SandboxedFrame` nimmt nur `http(s):`/`data:`-`src`, kein `srcdoc` (`sandboxed-frame.tsx:100-125`).
+- **Klartext** (React-Kinder bzw. String-Props):
+  - `LogView`: `whitespace-pre-wrap`.
+  - `DecodeText` (`decode-text.tsx:34`), `EmptyState`/`ErrorState` (`empty-state.tsx:26`, `:31`;
+    `error-state.tsx:53`, `:59`), `Tip` (`tooltip.tsx:262`).
+  - `ConfirmDialog.description`: `whitespace-pre-line` (`confirm-dialog.tsx:175`).
+  - `host.notify` `message`/`detail` als Text (`D/components/notifications.tsx:253-269`).
+
+### 8f.7 Webapp
+
+Die Webapp ist der Desktop-Renderer, getrennt gebaut nach `apps/desktop/dist-webapp` (`hermes_cli/webapp.py:4-7`,
+`:41`). Sie hat also dasselbe SDK und denselben Lader (gelesen).
+
+- **Woher die Plugins kommen:** Disk-Plugins und Einheitspaket-Hälften kommen über `/api/desktop-plugins/*` aus
+  `<Hermes-Wurzel des Servers>/desktop-plugins/` (`hermes_cli/desktop_plugin_install.py:33-39`;
+  `D/lib/browser-desktop-plugins.ts:42-43`, `:81-85`). Das ist die Wurzel, nicht das Profil-Home.
+- **Wer kopiert:** Die Einheitspaket-Hälften kopiert der Server selbst, vor jedem Scan, aus Wurzel-Home und
+  `profiles/*` (`hermes_cli/web_routers/desktop_plugins.py:108-119`; `desktop_plugin_halves.py:145-152`, `:449-450`).
+  Diese Routen gibt es nur auf der Fläche `webapp` (`web_server_surface.py:44-46`, `:75`).
+- **Neu laden:** Ein geändertes `plugin.js` lädt erst mit ⌘K → Reload (`desktop.md:896-901`).
+- **`window.hermesDesktop`:** In der Webapp ist es eine verkleinerte Browser-Bridge
+  (`D/lib/browser-desktop-bridge.ts:372`). `ctx.rest` geht same-origin mit Session-Kopf
+  (`D/lib/browser-transport.ts:394-400`), `ctx.socket` mit Plugin-Ticket (§8f.4).
+- **Nicht nachverfolgt:** ob Hash-Routen unter einem Basispfad gleich laufen.
+
+### 8f.8 Testmuster aus hermes-verksted (Commit `121d636`, nur gelesen bzw. dort ausgeführt)
+
+verksted ist gegen v0.23.6 gepinnt (`tests/e2e/vk_e2e/backend.py:32`). Belege links in verksted, rechts am Pin.
+
+| Muster | verksted | Pin | Hält? |
+|---|---|---|---|
+| Einheitspaket `desktop/plugin.js` + `dashboard/manifest.json` (`name`, `api`, `tab.hidden`) + `router` | `verksted/dashboard/manifest.json:2-7`, `plugin_api.py:57` | `E/desktop-plugins-root.ts:13-17`; `wsd:612-650`, `:1521-1528` | hält |
+| `id` = Manifest-`name` | `verksted/desktop/plugin.js:13` | `D/api/plugins.ts:115`; `wsd:1527` | hält |
+| Importe nur SDK und `react` | `plugin.js:10-11` | `D/sdk/runtime.ts:63-66` | hält |
+| `ROUTES_AREA`/`SIDEBAR_NAV_AREA` mit `data.path` bzw. `{path,label,codicon}` | `plugin.js:1122-1123` | `D/app/routes.ts:108-159` (neu: `tier?`) | hält |
+| `broadcast_plugin_event(id, …)` + `host.onEvent('plugin.<id>.…')` | `verksted/hermes_host.py:94-95`, `plugin.js:1128` | `plugin_events.py:55-93` | hält |
+| Home über `get_hermes_home()` im Handler | `plugin_api.py:65-67` | `wsd:1263-1284` | hält |
+| Unit-Harness: Specifier umschreiben, als `data:`-URL importieren, falsches SDK auf `globalThis` | `tests/desktop/load-plugin.mjs:1-14`, `fake-sdk.mjs` | Lader macht dasselbe mit Blob-URL (`D/contrib/runtime-loader.ts:411`) | Mechanik hält; `make test-desktop` (`Makefile:65-66`, `node --test`) lief dort mit Node v24.19.0: 95/95 grün (Unteragent, ausgeführt) |
+| Konstanten im falschen SDK von Hand kopiert | `fake-sdk.mjs:3` `'statusbar.right'`, bestätigt in `plugin.test.mjs:460` | `D/sdk/areas.ts:6` `'statusBar.right'` | **veraltet**: der Test bestätigt einen falschen Wert |
+| Falscher `ctx` mit 5 Gliedern | `plugin.test.mjs:450-455` | 18 Glieder, u. a. `socket`, `os`, `storage`, `files` (`D/contrib/plugin.ts:117-200`) | teils veraltet |
+| e2e gegen ein echtes Backend | `tests/e2e/vk_e2e/backend.py:32` pinnt `a6d60eda` (v0.23.6) | Pin v1.0.7 | **veraltet**: gegen einen älteren Stand gepinnt; hier nicht gegen v1.0.7 ausgeführt |
+
+**Empfehlung (meine):** Den Unit-Harness übernehmen, mit zwei Änderungen:
+
+1. Bereichskonstanten aus dem Pin lesen statt kopieren (`.dev/hermes-agent/apps/desktop/src/sdk/areas.ts`,
+   `app/routes.ts`), und jeden vom Plugin genutzten SDK-Namen gegen `D/sdk/index.ts` prüfen.
+2. Import-Allowlist und Default-Export-Form gegen `D/contrib/runtime-loader.ts:345-369`, `:436-438` prüfen.
+
+Den Desktop-Build braucht das nicht; der Pin will Node ≥ 26 nur zum Bauen der App (`apps/desktop/package.json:15`).
+
+**Frage an den Maintainer (aus §8f.2):** Sollen Routen, die Claude-Sitzungen stoppen und ihnen schreiben, jedem
+offenstehen, der dieses Hermes benutzen kann? Das sind jeder angemeldete Webapp- und Mobile-Nutzer und jedes Profil
+des Gateways, und sie erreichen jede Sitzung auf jedem Host. Oder braucht es eine eigene Schranke, etwa nur das
+Profil, das die Sitzung gestartet hat, oder eine Bestätigung im Dialog? Hermes bietet dafür keine Rechte pro Route
+(gelesen).
+
 ## 9. Gate
 
 | Bedingung (Entwurf §9) | Befund | Hält? |

@@ -4,7 +4,9 @@ Everything else in the plugin talks to Hermes through this class, so the Hermes 
 uses are in one file and checked against the pinned Hermes (docs/hermes-interfaces.md):
 `ctx.get_config`, `ctx.state`, `ctx.on_unload`, `ctx.inject_message`, `ctx.llm.complete` and
 `ctx.register_auxiliary_task`; beside `ctx`, `hermes_constants.get_hermes_home` and
-`set_hermes_home_override` and `gateway.session_context.bound_session_key`.
+`set_hermes_home_override` and `gateway.session_context.bound_session_key`. The overview page's
+backend has no `ctx`; `PageHost` gives it the same state and setting through
+`hermes_cli.plugins_state.PluginState` and `hermes_cli.config.load_config_readonly`.
 
 Background work runs on the plugin's own asyncio loop: one daemon thread per process, started
 under a lock by the first `spawn`, shared by every HermesHost in the process (docs/architecture.md
@@ -40,6 +42,9 @@ log = logging.getLogger(__name__)
 JUDGE_TASK = "claude_code_sessions_judge"
 
 SSH_COMMAND_DEFAULT = ("ssh",)
+
+# The plugin's id: plugin.yaml `name`, the dashboard manifest's `name`, the Desktop half's `id`.
+PLUGIN_ID = "claude_code_sessions"
 
 # The registry file of hosts and entries, in the profile's Hermes home (architecture 5.2).
 REGISTRY_FILE = "claude-code-sessions.yaml"
@@ -193,13 +198,7 @@ class HermesHost:
         Every `Remote` runs it before its own `-o BatchMode=yes ...` (on Windows e.g. the path of
         Windows' OpenSSH). Anything but a non-empty list of non-empty strings gives `("ssh",)`.
         """
-        value = self._ctx.get_config("ssh_command", list(SSH_COMMAND_DEFAULT))
-        if (not isinstance(value, list) or not value
-                or not all(isinstance(word, str) and word for word in value)):
-            log.warning("claude_code_sessions: setting ssh_command=%r is not a list of non-empty strings; "
-                        "using %s", value, list(SSH_COMMAND_DEFAULT))
-            return SSH_COMMAND_DEFAULT
-        return tuple(value)
+        return _ssh_words(self._ctx.get_config("ssh_command", list(SSH_COMMAND_DEFAULT)))
 
     # --- background work -----------------------------------------------------------------------
 
@@ -279,6 +278,76 @@ class HermesHost:
         """One completion on the judge's auxiliary task (blocking; call it off the loop)."""
         result = self._ctx.llm.complete([{"role": "user", "content": prompt}], task=self._judge_task)
         return result.text
+
+
+def _ssh_words(value) -> tuple[str, ...]:
+    if (not isinstance(value, list) or not value
+            or not all(isinstance(word, str) and word for word in value)):
+        log.warning("claude_code_sessions: setting ssh_command=%r is not a list of non-empty strings; "
+                    "using %s", value, list(SSH_COMMAND_DEFAULT))
+        return SSH_COMMAND_DEFAULT
+    return tuple(value)
+
+
+class PageHost:
+    """Hermes as the overview page's backend (`dashboard/plugin_api.py`) reaches it: there is no
+    `ctx` there (docs/hermes-interfaces.md 8f.3). Construct it in the route handler, where Hermes has
+    bound the calling profile's home; it keeps that home and reads state and settings in it, also
+    from the poll thread: `PluginState` (what `ctx.state` builds) and `load_config_readonly()` (what
+    `ctx.get_config` reads) resolve the home on every call. Offers what the overview and
+    `tools.remote_factory` use: `registry_path`, `state`, `ssh_command()`."""
+
+    def __init__(self):
+        from hermes_cli.plugins_state import PluginState
+        from hermes_constants import get_hermes_home
+        self._home = str(get_hermes_home())
+        self._state = _HomeState(PluginState(PLUGIN_ID), self._in_home)
+
+    @property
+    def registry_path(self) -> Path:
+        return Path(self._home) / REGISTRY_FILE
+
+    @property
+    def state(self) -> Any:
+        return self._state
+
+    def ssh_command(self) -> tuple[str, ...]:
+        return _ssh_words(self._in_home(_plugin_setting, "ssh_command", list(SSH_COMMAND_DEFAULT)))
+
+    def _in_home(self, fn, *args):
+        """`fn(*args)` in a fresh context with only this home bound (as `HermesHost.spawn` does)."""
+        from hermes_constants import set_hermes_home_override
+        context = contextvars.Context()
+        context.run(set_hermes_home_override, self._home)
+        return context.run(fn, *args)
+
+
+class _HomeState:
+    """`PluginState` read and written in one profile's home."""
+
+    def __init__(self, state, in_home):
+        self._state = state
+        self._in_home = in_home
+
+    def get(self, key: str, default: Any = None) -> Any:
+        return self._in_home(self._state.get, key, default)
+
+    def set(self, key: str, value: Any) -> None:
+        self._in_home(self._state.set, key, value)
+
+
+def _plugin_setting(key: str, default: Any) -> Any:
+    """`plugins.entries.<id>.settings.<key>` of the bound home's config, as `ctx.get_config` reads it
+    at the pin (`hermes_cli/plugins_context.py:80-90`, the legacy `config` subtree included)."""
+    from hermes_cli.config import load_config_readonly
+    entry = (((load_config_readonly() or {}).get("plugins") or {}).get("entries") or {}).get(PLUGIN_ID)
+    if not isinstance(entry, dict):
+        return default
+    for subtree in ("settings", "config"):
+        values = entry.get(subtree)
+        if isinstance(values, dict) and key in values:
+            return values[key]
+    return default
 
 
 def _one_line(text) -> str:

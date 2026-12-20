@@ -35,8 +35,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from . import (claude_config, confirm_gate, discovery, judge, messenger, permissions, provenance, registry, sessions,
-               transcript, watcher)
+from . import (claude_config, confirm_gate, discovery, judge, messenger, overview, permissions, provenance, registry,
+               sessions, transcript, watcher)
 from .paths import norm_windows
 from .permissions import HookError, NotPending, PermissionRequest
 from .registry import PERMISSION_MODES, Entry, Host, RegistryError
@@ -449,35 +449,28 @@ def _hosts_accept(args: dict, deps: Deps, approved: str | None = None) -> dict:
 
 
 def _sessions_list(args: dict, deps: Deps) -> dict:
+    """Every host's sessions from the overview (architecture 6.9): all hosts asked together, a host
+    past its deadline an `error` row; an answer younger than 5 s is the page's too."""
     watcher.resume(deps.hermes, deps.remote)
     reg = registry.load(deps.registry_path)
-    only_entry = None
+    alias = None
     name = _text(args, "entry", required=False)
     if name is not None:
-        only_entry = reg.entries.get(name)
-        if only_entry is None:
+        if name not in reg.entries:
             raise _not_found("Eintrag %s ist nicht bekannt (claude_hosts list)" % name)
-        aliases = [only_entry.host]
     else:
         alias = _text(args, "host", required=False)
-        aliases = [_known_host(reg, alias).alias] if alias is not None else list(reg.hosts)
+        if alias is not None:
+            _known_host(reg, alias)
     rows = []
-    for alias in aliases:
-        entries = [only_entry] if only_entry else [e for e in reg.entries.values() if e.host == alias]
-        try:
-            remote = deps.remote(alias)
-            listing = sessions.list_sessions(remote)
-            home = _home(remote, entries)
-        except Exception as exc:  # one host down must not hide the others
-            rows.append({"host": alias, "error": "%s: %s" % (alias, exc)})
+    for answer in overview.for_deps(deps).hosts(host=alias, entry=name):
+        if answer.error is not None:  # one host down must not hide the others
+            rows.append({"host": answer.host, "error": "%s: %s" % (answer.host, answer.error)})
             continue
-        shown = []
-        for info in listing:
-            owner = next((e.name for e in entries if sessions.sessions_for(e, [info], home)), None)
-            if only_entry is None or owner is not None:
-                shown.append({**_session_view(info), "session_id": info.session_id, "entry": owner,
-                              "tracking": watcher.tracking(deps.hermes.state, alias, info.id)})
-        rows.append({"host": alias, "sessions": shown})
+        rows.append({"host": answer.host, "sessions": [
+            {**_session_view(info), "session_id": info.session_id, "entry": owner,
+             "tracking": watcher.tracking(deps.hermes.state, answer.host, info.id)}
+            for info, owner in answer.sessions]})
     return {"status": "ok", "hosts": rows}
 
 
@@ -905,6 +898,12 @@ def _inbox_answer(args: dict, deps: Deps) -> dict:
 # --- dispatch --------------------------------------------------------------------------------
 
 
+# Actions after which a listing may show something else: the next `list` (and the page) asks the
+# hosts anew instead of reusing the overview's answer (architecture 6.9).
+_CHANGES_LISTING = {("claude_hosts", "add"), ("claude_hosts", "accept_entries"), ("claude_sessions", "start"),
+                    ("claude_sessions", "send"), ("claude_sessions", "stop"), ("claude_sessions", "remove"),
+                    ("claude_sessions", "follow"), ("claude_sessions", "unfollow"), ("claude_inbox", "answer")}
+
 _ACTIONS: dict[str, dict[str, Callable[..., dict]]] = {
     "claude_hosts": {"list": _hosts_list, "add": _hosts_add, "scan": _hosts_scan,
                      "accept_entries": _hosts_accept},
@@ -941,6 +940,8 @@ def _run(tool: str, args: Any, deps: Deps, session_id: str = "") -> str:
     except Exception as exc:  # a bug must still come back as a result, never as an exception
         log.exception("claude_code_sessions: %s %s failed", tool, action)
         result = {"status": "error", "error": "%s: %s" % (type(exc).__name__, exc)}
+    if (tool, action) in _CHANGES_LISTING:  # also after a failure: it may have changed something
+        overview.for_deps(deps).invalidate()
     return json.dumps(result, ensure_ascii=False, default=str)
 
 

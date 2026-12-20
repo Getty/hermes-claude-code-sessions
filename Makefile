@@ -1,7 +1,8 @@
 # hermes-claude-code-sessions: a pinned Hermes to test against, and the test suite.
 #
 #   make dev-env    Hermes at the pinned commit in .dev/ with its own venv, plus dev-link
-#   make test       unit and contract tests (pytest; tests/unit, tests/contract)
+#   make test       unit and contract tests (pytest; tests/unit, tests/contract), then the Desktop
+#                   page's tests (node --test tests/desktop; skipped, and said so, without node)
 #   make test-live  tests that start real Claude Code sessions (HCCS_LIVE=1; tests/live)
 #   make dev-link   symlink the package into the throwaway home .dev/home
 #   make doctor     hermes plugins doctor on the package
@@ -30,7 +31,7 @@ TARGET   := $(DEV_HOME)/plugins/$(PKG)
 WRITE_CONFIG = printf 'plugins:\n  enabled: ["$(PKG)"]\n_config_version: %s\n' \
   "$$(cd "$(HERMES)" && "$(PYTHON)" -c 'from hermes_cli.config_defaults import DEFAULT_CONFIG; print(DEFAULT_CONFIG["_config_version"])')"
 
-.PHONY: dev-env test test-live dev-link doctor
+.PHONY: dev-env test test-desktop test-live dev-link doctor
 
 # The lock pins browser-harness 0.1.13, which pins pillow==12.3.0 against Hermes' own Pillow 13
 # override in [tool.uv]; a plain requirements install cannot honour the override, so
@@ -52,9 +53,18 @@ dev-env:
 
 # Paths come from testpaths in pytest.ini (explicit missing paths would give exit 4). Exit 5
 # (no tests collected) is passed through unchanged: hiding it would make an
-# empty suite look green.
+# empty suite look green. The Desktop tests run after pytest only when it passed; without node on
+# PATH they are skipped with a line that says so, never silently.
 test:
 	HERMES_HOME="$(DEV_HOME)" "$(PYTHON)" -m pytest -q
+	$(MAKE) --no-print-directory test-desktop
+
+test-desktop:
+	@if command -v node >/dev/null 2>&1; then \
+	  node --test 'tests/desktop/*.test.mjs'; \
+	else \
+	  echo "SKIPPED: the Desktop page's tests (tests/desktop) did not run: no node on PATH (Node >= 24 needed)"; \
+	fi
 
 test-live:
 	HERMES_HOME="$(DEV_HOME)" HCCS_LIVE=1 "$(PYTHON)" -m pytest -q tests/live

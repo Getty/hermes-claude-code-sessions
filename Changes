@@ -200,3 +200,8 @@ Revision history for hermes-claude-code-sessions
     they are never judged or answered here. unfollow lets it go without
     stopping it, and list shows own, followed and foreign sessions. Not
     exercised on Windows.
+  - An overview page lists every Claude Code session on every host, in
+    Hermes Desktop (a page of the plugin) and in the Webapp (a dashboard
+    tab). The `list` action of claude_sessions reads the hosts in parallel
+    from the same source. `make test` also runs the Desktop page's tests
+    when node (24 or newer) is on PATH and says so when it is not.

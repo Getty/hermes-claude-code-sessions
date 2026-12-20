@@ -62,6 +62,7 @@ class SessionInfo:
     status: str | None = None
     waiting_for: str | None = None
     pid: int | None = None
+    started_at: int | None = None  # `startedAt`: epoch ms on the host's clock
 
 
 def parse_agents(text: str) -> list[SessionInfo]:
@@ -73,11 +74,13 @@ def parse_agents(text: str) -> list[SessionInfo]:
         if not isinstance(item, dict) or not isinstance(item.get("id"), str):
             continue
         pid = item.get("pid")
+        started = item.get("startedAt")
         out.append(SessionInfo(
             id=item["id"], session_id=item.get("sessionId"), cwd=item.get("cwd"),
             kind=item.get("kind"), name=item.get("name"), state=item.get("state"),
             status=item.get("status"), waiting_for=item.get("waitingFor"),
-            pid=pid if isinstance(pid, int) else None))
+            pid=pid if isinstance(pid, int) else None,
+            started_at=started if isinstance(started, int) and not isinstance(started, bool) else None))
     return out
 
 

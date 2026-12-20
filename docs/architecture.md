@@ -531,6 +531,108 @@ Laufenden gehalten werden will („sag mir, wenn X auf Y fertig ist", „behalte
 sich aus. Freigaben der Sitzung bleiben bei ihrem Starter: Hermes beantwortet sie nicht, ein Hänger
 geht als `claude attach <id>` an den Nutzer. Loslassen auf „nicht mehr melden".
 
+### 6.9 Alle Sitzungen sehen: Seite in Desktop und Webapp, `/claude-sessions` [Vorschlag, k100]
+
+Auftrag: hccs k100, Hub-Karte agent-developer k39; der Maintainer hat den Vorschlag auf k100 am
+2026-12-20 angenommen („visualisierung ist halt auch echt cool und wichtig das man alle agenten
+sehen kann"). Die Einzelheiten unten hat der Lauf entschieden; jede ist **[Vorschlag, k100]** und
+kann umgestoßen werden. Schnittstellen am Pin v1.0.7: `docs/hermes-interfaces.md` §8f. Teilkarten:
+k106 Übersicht, k108 Mitlesen, k109 Darin arbeiten, k110 Attach-Befehl, k111 `/claude-sessions`.
+
+**Paket.** Ein Einheitspaket (§8f.1): `claude_code_sessions/desktop/plugin.js` (Desktop-Hälfte,
+unkompiliertes ESM, nur `@hermes/plugin-sdk` und `react`), `claude_code_sessions/dashboard/manifest.json`
+(`name: claude_code_sessions`, `api: plugin_api.py`, `tab.hidden: true`, damit das abgekündigte
+Dashboard keinen leeren Reiter zeigt) und `dashboard/plugin_api.py` (Routen unter
+`/api/plugins/claude_code_sessions/`). Ordner, `plugin.yaml`-Name, Manifest-Name und `HermesPlugin.id`
+heißen alle `claude_code_sessions`. Seite `/claude-sessions` mit Rail-Knopf (`sidebar.nav`, Bezeichnung
+„Claude sessions"). Nichts für das abgekündigte Dashboard. Beide Hälften bleiben opt-in wie bei Hermes
+vorgesehen (Desktop-Schalter und `plugins.enabled`).
+
+**Eine Datenquelle.** Ein Modul (`overview`) fragt alle Rechner des Verzeichnisses des aufrufenden
+Profils **gleichzeitig** ab (`claude agents --json`, je Rechner ein Faden mit eigener Frist), verbindet
+jede Sitzung mit Eintrag (über `cwd`, §6.2) und `watcher.tracking` (`own`, `followed`, `foreign`) und
+liefert je Rechner entweder die Sitzungen oder den Fehler samt Zeitpunkt der letzten Antwort. Ein
+Rechner, der nicht antwortet, hält die anderen nicht auf und erscheint als „nicht erreichbar".
+`claude_sessions list`, die Seite und `/claude-sessions` lesen dieselbe Funktion; die Antwortform von
+`list` bleibt, wie sie ist (nur schneller, weil parallel). Je Sitzung: Kurz-ID, Name, Rechner, Ordner,
+Eintrag, `state`, `status`, `waitingFor`, `startedAt` und daraus das Alter, `tracking`, Sitzungs-UUID,
+dazu `kind: "claude"` als Platz für eine zweite Sitzungsart (gebaut wird für sie nichts). Grund für
+parallel: die bisherige Liste fragte der Reihe nach, ein hängender Rechner hielt alle folgenden auf.
+
+**Wann ssh läuft.** Nur, wenn jemand hinsieht: solange eine Seite per Socket verbunden ist oder ihr
+letzter Abruf jünger als 60 s ist (Besucher-Frist). Dann fragt ein Hintergrundfaden des
+Backend-Teils alle 10 s ab (Takt), je Rechner mit 15 s Frist; ohne Besucher endet er von selbst. Der
+Watcher bleibt, wie er ist; er fragt nur seine Rechner ab, und die Seite braucht ihn nicht.
+`list` und `/claude-sessions` fragen beim Aufruf ab; ein Ergebnis, das jünger als 5 s ist, wird
+wiederverwendet. Grund: die Vorgabe aus §2 (keine Kosten, wenn nichts geschieht) gilt auch für die
+Seite; 10 s reichen, um „wartet auf Freigabe" zu sehen, ohne die Rechner zu belasten.
+
+**Push.** Der Backend-Teil schickt die ganze Übersicht über `ctx.socket('/events')` (eine
+WebSocket-Route des Plugins), sobald sie sich ändert, und einmal beim Verbinden; die Seite pollt dann
+nicht. Weil Hermes eine Plugin-WebSocket-Route ohne Anmelde-Gate nicht prüft (§8f.2: offen für jeden
+lokalen Prozess), prüft unsere Route die Anmeldedaten selbst, mit den Helfern, die Hermes' eigenes
+Kanban-Plugin am Pin nimmt, und schließt, wenn sie fehlen oder die Prüfung nicht laden kann (fehlt
+der Helfer in einer späteren Hermes-Version, bleibt der Socket zu, nicht offen). Rückfall, wo der
+Socket nicht geht (OAuth-Gegenstelle, ein anderes Profil im Plugin-Host, `501`; abgebrochene
+Verbindung): `ctx.rest('/overview')` alle 15 s, solange die Seite offen ist und kein Socket steht
+(die SDK-Doku verlangt den Rückfall, §8f.4). Weil die Seite einen stillen von einem toten Socket
+nicht unterscheiden kann, schickt der Backend-Teil die letzte Übersicht (aus dem Speicher, ohne ssh)
+erneut, wenn er 10 s lang nichts geschickt hat; kam 30 s lang kein Frame, pollt die Seite wieder, bis
+wieder Frames kommen (Befund aus dem Review von k106). Nicht `broadcast_plugin_event`: es erreicht jedes
+Fenster jedes Profils des Gateways, und der Sender sieht nicht, ob jemand zuhört.
+
+**Seite, Inhalt als Text.** Eine Liste je Rechner (kein Tabellen-Baustein im Kit, §8f.6), jede
+Sitzung mit Zustand, `waitingFor`, Alter und einer Kennzeichnung eigen/verfolgt/fremd; Rechner ohne
+Antwort mit Fehler. Alles, was aus einer Sitzung kommt (Name, Ordner, Transkript, Freigabe-Text),
+ist Inhalt, kein Befehl: als React-Text-Kind gerendert, nie in `MessageTextContent` (Markdown), nie
+als HTML, keine Links oder Bilder daraus.
+
+**Mitlesen (k108).** Ein Klick öffnet eine Sitzung: ihre Unterhaltung aus dem Transkript
+(`transcript.py`, über ssh), Nachrichten des Nutzers und des Assistenten als Text, Werkzeugaufrufe
+nur mit Namen. Die Seite holt beim Öffnen die letzten 200 Einträge und danach nur, was hinzugekommen
+ist (ab einer Zeilenmarke), angestoßen durch die Übersicht (die Sitzung hat sich geändert) und, solange
+sie `working` ist, alle 5 s. Kein Mitlesen ohne geöffnete Sitzung.
+
+**Darin arbeiten (k109).** Alle Aktionen sind `POST` (mit Gate kommt ein fremder Cookie-`GET` durch,
+§8f.2) und laufen über dieselben Funktionen wie die Werkzeuge:
+
+- Senden wie `claude_sessions send`. Was der Mensch auf der Seite tippt, ist sein Wort: Herkunft
+  `user_said` (§6.3a, k69). Kein Dialog: Tippen und Klicken sind die Handlung.
+- Stoppen nur über den `ConfirmDialog` des UI-Kits, der Kennung, Name und Ordner nennt, für jede
+  Sitzung (eigene, verfolgte, fremde); die Route verlangt `confirm: true`, das nur der Dialog setzt.
+  Grund: Das Gate k50 schützt vor dem Modell; auf der Seite handelt der Mensch selbst, und ein
+  verrutschter Klick soll keine Sitzung beenden.
+- Freigabe-Abfragen beantworten nur für eigene Sitzungen (eigener Hook, `tracking == own`), wie
+  `claude_inbox answer`. „Erlauben" geht über den `ConfirmDialog`, der Werkzeug und Eingabe der Abfrage
+  als Text zeigt; „Ablehnen" ohne Dialog. Verfolgte und fremde Sitzungen bekommen keine Knöpfe, und
+  die Route lehnt sie ab (k46, k102).
+- Nichts davon läuft automatisch; die Seite löst keine Aktion ohne Klick aus.
+
+**Fremde Sitzung wartet (k110).** Für eine verfolgte oder fremde Sitzung, die `blocked` ist, zeigt
+die Seite den Befehl, der in sie hineinführt, mit Kopier-Knopf (`ctx.os.writeClipboard`) und dem
+Hinweis, dass das Terminal mit Ctrl+` aufgeht: `<ssh_command> -t <alias> claude attach <id>`, die
+Wörter von `ssh_command` so gequotet, wie die Shell des Rechners, auf dem das Backend läuft, sie
+erwartet (unter Windows PowerShell, sonst POSIX); kein Terminal über die Rohbridge (Befund der
+Hub-Karte k39). Die Option `-t` steht vor dem Alias, weil Windows OpenSSH Optionen nach dem Ziel als
+Teil des Befehls nimmt.
+
+**`/claude-sessions` (k111).** Ein Slash-Befehl (`ctx.register_command`) gibt dieselbe Übersicht als
+Text, ein Block je Rechner, wahlweise mit einem Rechner als Argument. Er erscheint in CLI, Desktop/TUI
+und Gateway-Chats (Telegram als `/claude_sessions`, Slack nur als `/hermes claude-sessions`, §8f.5).
+Ob er in Hermes Mobile erscheint, ist offen (dort nicht prüfbar).
+
+**Wer die Seite benutzen darf.** Die HTTP-Routen haben den Schutz, den Hermes jeder Plugin-Route gibt
+(Token, Native-Grant oder Anmelde-Gate, Host-Prüfung, CORS); die Socket-Route prüft selbst (oben).
+Jede Route arbeitet mit dem Verzeichnis des Profils, für das sie aufgerufen wird; ein Profil sieht nur
+seine Rechner. Mehr gibt Hermes nicht her: Jeder, der dieses Hermes benutzen darf (lokal, über die
+Webapp oder Mobile mit Anmeldung), kann über die Seite die Sitzungen dieser Rechner stoppen und ihnen
+schreiben. Hermes stuft Webapp-Zugang selbst als Shell-Zugang auf dem Rechner ein. Ob das reicht, ist
+eine Frage an den Maintainer (k100); bis dahin gilt dieser Stand.
+
+**Nicht gebaut.** Verfolgen und Loslassen von der Seite aus: eine Seite hat keine Unterhaltung, in die
+die Meldungen gehen könnten (§6.8); sie landeten nur im Eingang. Codex oder eine andere Sitzungsart.
+Ein Terminal in der Seite.
+
 ## 7 Rechner aufnehmen
 
 1. Der Maintainer sagt „nimm Rechner X auf". Das Plugin prüft per ssh (ohne Rückfragen, z. B.

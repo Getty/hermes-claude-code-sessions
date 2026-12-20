@@ -33,3 +33,18 @@ def _fresh_confirm_gate():
     confirm_gate.reset()
     yield
     confirm_gate.reset()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_overview():
+    """k106: the overview (docs/architecture.md 6.9) keeps the last answer of every host, a viewer lease
+    and a poll thread in process memory; every test starts without any. A package without the module
+    yet has nothing to forget."""
+    try:
+        from claude_code_sessions import overview
+    except ImportError:
+        yield
+        return
+    overview.reset()
+    yield
+    overview.reset()

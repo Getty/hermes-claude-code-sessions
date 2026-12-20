@@ -92,6 +92,21 @@ in the profile's `config.yaml`.
 `ssh_command`: the ssh program and its fixed arguments as a list, default `["ssh"]` (for
 example Windows' own OpenSSH); edit it with `hermes plugins config claude_code_sessions`.
 
+## Sessions page
+
+Hermes Desktop and the Webapp get a page, **Claude sessions** in the sidebar (route
+`/claude-sessions`): every Claude Code session on every host of the profile, grouped by host, with
+its name, folder, entry, state, what it waits for, its age, and whether Hermes started it, follows
+it or neither. A host that does not answer is shown as unreachable with its error; the others are
+not held up. The page is read-only for now.
+
+Both halves are opt-in, as Hermes intends: the page appears once you switch the plugin on in
+Desktop under **Capabilities → Plugins**, and it gets its data only while the plugin is in
+`plugins.enabled` of the profile's `config.yaml` (the same switch as the tools). The hosts are
+asked only while the page is open: every 10 s while it is connected, and for a minute after its
+last request; nothing runs when nobody looks. An edited `plugin.js` loads with
+**⌘K → Reload desktop plugins**.
+
 ## Windows host
 
 A Windows machine can be a host too, also the one Hermes runs on (host `localhost`). You set it
