@@ -625,3 +625,126 @@ def test_the_plugin_scripts_of_a_windows_host_see_the_profile_as_home_through_th
     permissions.install(remote)
     assert (box / ".local" / "state" / "hermes-claude-code-sessions" / "permission-hook.sh").is_file()
     assert not (decoy / ".local").exists()
+
+
+# --- k84 (step 1, red): text rules of norm_windows ---------------------------------------------
+#
+# Decisions of the test writer (card k84 (a), [Vorschlag, k39]; the worker takes them):
+# - B: a component that ends in a dot or a space (not `.`/`..`) and a component with a `:` (an NTFS stream
+#   such as `::$INDEX_ALLOCATION`) is rejected with a ValueError that names the path and the reason, not
+#   stripped: Win32 trims only some of these, so `C:/Users/jo.` could be the profile `C:/Users/jo` to the
+#   host while the k68 text check calls it another folder. The message names the path; the reason is not
+#   pinned to a wording, only that it is not the generic "not an absolute Windows folder".
+# - E: a UNC path is rejected with a message that says "UNC".
+# - F: `~\x` is `~/x`; `~\a\b` is `~/a/b`.
+# The pure function is checked here; the tools (start, scan) in tests/unit/test_windows_scan_k84.py.
+
+@pytest.mark.parametrize("given", [
+    "C:/Users/jo.", "C:/Users/jo ", r"C:\Users\jo.", "C:\\Users\\jo \\", "c:/users/jo./", "C:/Users/jo/proj.",
+    "C:/Users/jo/proj /x", "C:/Users/jo..", "C:/Users/jo. .", "/c/Users/jo.", "/c/Users/jo ",
+    "C:/Users/jo::$INDEX_ALLOCATION", "C:/Users/jo:stream", r"C:\Users\jo::$INDEX_ALLOCATION\proj",
+    "C:/Users/jo/proj:x", "C:/Users/jo/.:x", "/c/Users/jo::$INDEX_ALLOCATION",
+    "C:/Users/jo./..", "C:/Users/jo/x:/..",
+], ids=lambda s: s)
+def test_k84_a_component_ending_in_dot_or_space_or_holding_a_colon_is_rejected(given):
+    from claude_code_sessions import paths
+
+    with pytest.raises(ValueError) as caught:
+        paths.norm_windows(given)
+    text = str(caught.value)
+    assert given in text or repr(given) in text, "the message must name the path: %r" % text
+    assert "not an absolute Windows folder" not in text, "a wrong reason: %r" % text
+    assert any(w in text.lower() for w in ("dot", "space", "colon", "stream", "':'", "trailing")), text
+
+
+@pytest.mark.parametrize("given, want", [
+    ("C:/Users/jo/.config", "C:/Users/jo/.config"),
+    ("C:/Users/jo/a.b", "C:/Users/jo/a.b"),
+    ("C:/Users/jo/..foo", "C:/Users/jo/..foo"),
+    ("C:/Users/jo/.git/hooks", "C:/Users/jo/.git/hooks"),
+    (r"C:\Program Files (x86)\My App", "C:/Program Files (x86)/My App"),
+    ("C:/Users/John Doe/a b", "C:/Users/John Doe/a b"),
+    ("C:/Users/jo/proj/./.", "C:/Users/jo/proj"),
+    ("C:/Users/jo/proj/x/..", "C:/Users/jo/proj"),
+    ("/c/Users/jo/.venv", "C:/Users/jo/.venv"),
+    ("D:/", "D:/"),
+    ("c:/", "C:/"),
+])
+def test_k84_ordinary_folders_still_pass(given, want):
+    from claude_code_sessions import paths
+
+    assert paths.norm_windows(given) == want
+
+
+@pytest.mark.parametrize("given", [r"\\server\share\x", "//server/share/x", r"\\server\share", "//server/share",
+                                   r"\\server\share\x" + "\\"])
+def test_k84_a_unc_path_is_rejected_with_a_message_that_says_unc(given):
+    from claude_code_sessions import paths
+
+    with pytest.raises(ValueError) as caught:
+        paths.norm_windows(given)
+    assert "UNC" in str(caught.value), str(caught.value)
+
+
+@pytest.mark.parametrize("given", [r"C:x", "dev", r"\Users\jo", "/srv/dev", ""])
+def test_k84_other_rejections_do_not_claim_unc(given):
+    from claude_code_sessions import paths
+
+    with pytest.raises(ValueError) as caught:
+        paths.norm_windows(given)
+    assert "UNC" not in str(caught.value), str(caught.value)
+
+
+@pytest.mark.parametrize("given, want", [
+    ("~\\x", "~/x"), ("~\\dev\\proj", "~/dev/proj"), ("~\\dev/proj", "~/dev/proj"), ("~/x", "~/x"), ("~", "~"),
+])
+def test_k84_a_tilde_with_a_backslash_is_taken_like_a_slash(given, want):
+    from claude_code_sessions import paths
+
+    assert paths.norm_windows(given) == want
+
+
+@pytest.mark.parametrize("given", ["~x", "~jo/x", "~~/x"])
+def test_k84_a_tilde_that_is_no_home_prefix_is_still_rejected(given):
+    from claude_code_sessions import paths
+
+    with pytest.raises(ValueError):
+        paths.norm_windows(given)
+
+
+def test_k84_an_entry_with_a_backslash_tilde_path_is_stored_as_tilde_slash(tmp_path):
+    from claude_code_sessions import registry
+
+    path = tmp_path / "reg.yaml"
+    registry.save_host(path, registry.Host(alias=HOST, search_roots=["~/dev"], commands=["claude"], os="windows",
+                                           bash=r"C:\Program Files\Git\bin\bash.exe"))
+    registry.save_entry(path, entry("~\\dev\\proj"))
+    assert registry.load(path).entries["p"].path == "~/dev/proj"
+
+
+@pytest.mark.parametrize("path", ["C:/Users/jo.", "C:/Users/jo ", "C:/Users/jo::$INDEX_ALLOCATION"])
+def test_k84_an_entry_for_a_folder_win32_would_trim_is_rejected_and_not_written(tmp_path, path):
+    from claude_code_sessions import registry
+
+    reg = tmp_path / "reg.yaml"
+    registry.save_host(reg, registry.Host(alias=HOST, search_roots=["~/dev"], commands=["claude"], os="windows",
+                                          bash=r"C:\Program Files\Git\bin\bash.exe"))
+    before = reg.read_text(encoding="utf-8")
+    with pytest.raises(registry.RegistryError):
+        registry.save_entry(reg, entry(path))
+    assert reg.read_text(encoding="utf-8") == before
+
+
+@pytest.mark.parametrize("cwd", ["C:/Users/jo/proj.", "C:/Users/jo/proj ", r"C:\Users\jo\proj::$INDEX_ALLOCATION"])
+def test_k84_a_reported_cwd_the_text_rule_rejects_matches_nothing_and_does_not_raise(cwd):
+    from claude_code_sessions import sessions
+
+    assert sessions.sessions_for(entry("C:/Users/jo/proj"), listed(cwd)) == []
+
+
+@pytest.mark.parametrize("cwd", [r"C:\Users\jo\.config", r"c:\Users\jo\proj.v2", "C:/Users/jo/proj/"])
+def test_k84_an_ordinary_cwd_does_not_start_raising(cwd):
+    from claude_code_sessions import sessions
+
+    want = "C:/Users/jo/" + ("proj.v2" if "v2" in cwd else ".config" if "config" in cwd else "proj")
+    assert [s.cwd for s in sessions.sessions_for(entry(want), listed(cwd))] == [cwd]

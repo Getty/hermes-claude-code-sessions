@@ -213,8 +213,9 @@ def scan_projects(remote: Remote, roots: list[str], max_depth: int = 3) -> list[
     """Folders with a CLAUDE.md up to `max_depth` levels below each root (a leading `~` is
     expanded on the machine); a missing root is skipped. Paths come back absolute.
 
-    On a Windows host a root is taken in any spelling (`C:\\src`, `/c/src`, `~/dev`), one that is
-    no Windows folder is skipped, and every path comes back as `C:/...`, each folder once."""
+    On a Windows host a root is taken in any spelling (`C:\\src`, `/c/src`, `~/dev`, `~\\dev`), one
+    that is no Windows folder is skipped, and every path comes back as `C:/...`, each folder once
+    whatever its case."""
     windows = remote.os == "windows"
     if windows:
         roots = [r for r in (_placed(root) for root in roots) if r is not None]
@@ -229,7 +230,8 @@ def scan_projects(remote: Remote, roots: list[str], max_depth: int = 3) -> list[
                 path = _placed(path)
                 if path is None:
                     continue
-            seen.setdefault(path, ProjectCandidate(path=path, claude_md_head=head))
+            # NTFS ignores case: on Windows `C:/Src/x` and `c:/src/x` are one folder, the first found kept (k84)
+            seen.setdefault(path.casefold() if windows else path, ProjectCandidate(path=path, claude_md_head=head))
     return list(seen.values())
 
 

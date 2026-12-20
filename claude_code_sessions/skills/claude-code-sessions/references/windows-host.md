@@ -127,7 +127,9 @@ profile (`%USERPROFILE%`) and saves the host. What it can report, and the fix:
   network or first start). Then `add` again.
 - `scan_error`: the host is saved, only the project suggestions are missing; `claude_hosts`
   `scan` tries again. No suggestions at all: the search root is `~/dev` (`%USERPROFILE%\dev`);
-  other roots go into `search_roots` in the hosts file, as `C:/...` or `~/...`.
+  other roots go into `search_roots` in the hosts file, as `C:/...` or `~/...`. A root that is no
+  such folder (a UNC root `\\server\share`) is not searched; the answer names it with its reason
+  under `skipped_roots`.
 
 ## Not supported
 

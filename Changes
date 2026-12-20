@@ -88,15 +88,20 @@ Revision history for hermes-claude-code-sessions
     works with the host's DefaultShell set to Git-Bash or left at cmd.exe.
     Not exercised on Windows beyond one test machine.
   - Folders on Windows hosts are written C:/... (C:\... and /c/... are
-    accepted and normalised; UNC and relative paths are rejected). Sessions
-    match their entry regardless of case, the scan finds project folders on
-    drives, and trust keys use the C:/... form. claude starts natively
-    through the PowerShell bootstrap, so a prompt beginning with / reaches
-    the session unchanged and no environment is passed on to the
-    background daemon; HOME is the user profile only inside Git-Bash.
-    Starting a claude_with_* wrapper on a Windows host is rejected, and
-    claude_hosts add refuses a Windows host that has only npm's claude.cmd
-    and no claude.exe from the native installer, saving nothing.
+    accepted and normalised, ~\x like ~/x). Relative paths are rejected,
+    UNC paths with a message that names UNC, and so is a folder name that
+    ends in a dot or a space or holds a colon: a saved entry like that
+    makes the hosts file fail to load, naming the entry. Sessions match
+    their entry regardless of case, the scan finds project folders on
+    drives and lists each once whatever its case, a UNC search root is
+    reported under skipped_roots in the scan and add answers, and trust
+    keys use the C:/... form. claude starts natively through the
+    PowerShell bootstrap, so a prompt beginning with / reaches the session
+    unchanged and no environment is passed on to the background daemon;
+    HOME is the user profile only inside Git-Bash. Starting a claude_with_*
+    wrapper on a Windows host is rejected, and claude_hosts add refuses a
+    Windows host that has only npm's claude.cmd and no claude.exe from the
+    native installer, saving nothing.
   - A session started while the watcher lists a machine is no longer
     forgotten: its finish is reported like any other.
   - After a Hermes restart, claude_inbox list and claude_sessions list

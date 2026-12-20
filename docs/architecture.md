@@ -649,11 +649,15 @@ Entscheidung (meine, vorläufig; Bericht „Offene Fragen"):
    Schrägstriche vorwärts; die Form der Schlüssel in `~/.claude.json`); `C:\…` und `/c/…` werden
    beim Aufnehmen und Vergleichen in diese Form gebracht. Sitzungen werden ihrem Eintrag über diese
    Form zugeordnet (ohne Rücksicht auf Groß- und Kleinschreibung, wie NTFS); Suchwurzeln dürfen
-   `C:/…` und `~/…` sein. Vertrauensschlüssel schreibt das Plugin als `C:/…`. Netzwerkpfade (UNC)
-   sind als Eintrag abgelehnt: über eine ssh-Anmeldung mit Schlüssel gibt es keine
-   Netzwerk-Anmeldung. Das Profil und seine Elternordner sind als Startordner abgelehnt (k68);
-   Kurznamen (`JOEXAM~1`), Verzeichnis-Verbindungen und ein angehängter Punkt umgehen diese Prüfung
-   noch (k84).
+   `C:/…` und `~/…` (auch `~\…`) sein, und die Suche nennt jeden Ordner einmal, ohne Rücksicht auf
+   Groß- und Kleinschreibung (k84). Vertrauensschlüssel schreibt das Plugin als `C:/…`.
+   Netzwerkpfade (UNC) sind als Eintrag abgelehnt, mit einer Meldung, die UNC nennt; eine
+   UNC-Suchwurzel wird nicht durchsucht und in `skipped_roots` gemeldet: über eine ssh-Anmeldung
+   mit Schlüssel gibt es keine Netzwerk-Anmeldung. Ein Ordnername, der auf Punkt oder Leerzeichen
+   endet oder einen Doppelpunkt enthält (NTFS-Strom), ist abgelehnt (k84). Das Profil und seine
+   Elternordner sind als Startordner abgelehnt (k68); Kurznamen (`JOEXAM~1`) und
+   Verzeichnis-Verbindungen umgehen diese Prüfung noch, sie lassen sich nur auf dem Rechner
+   auflösen (k104).
 5. **Einrichtung macht der Nutzer.** OpenSSH-Server einschalten, `DefaultShell` und Schlüssel sind
    Admin-Schritte am Rechner; Skill und README führen dadurch, Hermes führt keine Admin-Befehle aus
    und prüft danach mit `add`, auch für `localhost`.

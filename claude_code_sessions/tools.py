@@ -320,6 +320,20 @@ def _suggestions(found: list[discovery.ProjectCandidate], project: str | None) -
     return out
 
 
+def _skipped_roots(host: Host) -> dict:
+    """`skipped_roots` for the search roots of a Windows host that are no Windows folder (a UNC root,
+    k84), each with its reason; the scan leaves them out. Nothing when there is none."""
+    if host.os != "windows":
+        return {}
+    skipped = []
+    for root in host.search_roots:
+        try:
+            norm_windows(root)
+        except ValueError as exc:
+            skipped.append({"root": root, "reason": str(exc)})
+    return {"skipped_roots": skipped} if skipped else {}
+
+
 def _hosts_add(args: dict, deps: Deps, approved: str | None = None) -> dict:
     alias = _text(args, "host")
     registry._check_alias(alias)
@@ -358,6 +372,7 @@ def _hosts_add(args: dict, deps: Deps, approved: str | None = None) -> dict:
         out.update(_suggestions(discovery.scan_projects(remote, host.search_roots), project))
     except _ERRORS as exc:  # the host is saved; only the suggestions are missing
         out["suggestions"], out["scan_error"] = [], str(exc)
+    out.update(_skipped_roots(host))
     return out
 
 
@@ -365,7 +380,7 @@ def _hosts_scan(args: dict, deps: Deps) -> dict:
     host = _known_host(registry.load(deps.registry_path), _text(args, "host"))
     project = _text(args, "project", required=False)
     found = discovery.scan_projects(deps.remote(host.alias), host.search_roots)
-    return {"status": "ok", "host": host.alias, **_suggestions(found, project)}
+    return {"status": "ok", "host": host.alias, **_suggestions(found, project), **_skipped_roots(host)}
 
 
 _ENTRY_FIELDS = ("name", "host", "path", "description", "command", "permission_mode", "model")
