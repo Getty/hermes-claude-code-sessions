@@ -1,0 +1,34 @@
+---
+claimed_at: 2026-12-20T12:02:16Z
+claimed_by: hccs-k39-run3
+class: standard
+completed: 2026-12-20T12:02:25Z
+created: 2026-12-20T07:41:34Z
+depends_on:
+- 106
+id: 110
+priority: medium
+started: 2026-12-20T11:29:27Z
+status: done
+tags:
+- desktop
+- ui
+- windows
+title: 'Foreign session waiting: show ssh -t <alias> claude attach <id> with a copy
+  button (k100 point 4)'
+updated: 2026-12-20T12:02:25Z
+---
+
+Part of k100, point 4. Design: docs/architecture.md 6.9. For a followed or foreign blocked session the page shows the attach command built from ssh_command, quoted for the backend host shell (PowerShell on Windows, POSIX otherwise), -t before the alias, copy via ctx.os.writeClipboard, hint that the terminal opens with Ctrl+`. No terminal through the raw bridge. Check: make test.
+
+2026-12-20 11:41 Step 1 (failing tests) done by test-writer, red for the right reason: tests/unit/test_attach_command.py (attach.attach_command/backend_os; ImportError until attach.py exists), tests/unit/test_attach_route.py + tests/contract/test_attach_contract.py/attach_probe.py (GET /attach?host&session -> {status,host,session,command}; 404/502/422/401), tests/desktop/attach-command.test.mjs (14 red). Decisions in the module docstrings: route not row field; POSIX host = one word bash -lc 'claude attach ID', Windows host = claude attach ID; -t alias -- ; PowerShell quoting on Windows backend. Tests proven satisfiable against throwaway reference code under .dev/scratch/k110-*. Next: worker.
+
+2026-12-20 11:42 Step 2 (build) started by hccs-worker: attach.py, GET /attach in dashboard/plugin_api.py, conversation-view block in desktop/plugin.js, README sentence. Pin 364f6582 (v1.0.7).
+
+2026-12-20 11:45 Build: attach.py (attach_command/backend_os, reuses registry._ALIAS, sessions._check_id), GET /attach + _read_attach in plugin_api.py (host/session resolution shared with /transcript via _listed), AttachCommand block in desktop/plugin.js, README paragraph. k110 files green locally (116 unit, 20 route+transcript, 31 contract, 21 node). Next: make test.
+
+2026-12-20 11:52 Step 2 (build) done by hccs-worker, pin 364f6582 (v1.0.7). New claude_code_sessions/attach.py (attach_command, backend_os; alias via registry._ALIAS + no leading '-', id via sessions._check_id; POSIX shlex.join, Windows PowerShell single quotes, '& ' only for a quoted program; options with '-' quoted unless [-A-Za-z0-9] because PS 5.1 splits -a.b). dashboard/plugin_api.py: GET /attach + _read_attach via asyncio.to_thread; host/session resolution factored into _listed, shared with /transcript; ValueError from the builder -> 502. desktop/plugin.js: AttachCommand block in the conversation view for followed/foreign + blocked (one /attach per mount, keyed by host+id; Copy via ctx.os.writeClipboard; Copied / by hand; Ctrl+` hint). README: one paragraph in Sessions page. Check: make test exit 0, pytest 2344 passed, node 109 pass 0 fail 0 skipped. Live spot check: real claude --bg (haiku) session, command built through tests/fake_ssh and run under script(1) reached claude attach (TUI of the session shown); session stopped and removed. Not exercised on Windows, no PowerShell run here.
+
+2026-12-20 12:01 Review (hccs-reviewer) PASS on the uncommitted tree: make test exit 0, pytest 2344 passed, node 109 pass. Injection checks via sh -c and tests/fake_ssh with a hostile option word; mutation runs (13 kinds) fail tests except one; live: built POSIX command attached to a real claude --bg session through fake_ssh in a pty, session stopped and removed (16 before/16 after). Low findings: the PowerShell 5.1 option-word guard (attach.py:37-38, :58-59) has no failing test -> follow-up card; 5.1 limits now one line in architecture 6.9. Not exercised on Windows. Next: commit by release-manager.
+
+2026-12-20 12:02 Committed as fa26d63 (reviewed PASS); Changes entry added
