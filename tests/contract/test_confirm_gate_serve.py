@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from fakes import hermes_missing_reason, hermes_python, posix_only
+from fakes import hermes_missing_reason, hermes_python, posix_only, PLUGIN_ID
 
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = REPO / "claude_code_sessions"
@@ -97,4 +97,4 @@ def test_always_in_the_dialog_does_not_approve_the_next_confirm(serve):
     res = case(serve, "always")
     assert len(res["approvals"]) == 2, "the second preview+confirm must ask again after an 'always'"
     assert saved(res, "sx") and saved(res, "sy")
-    assert len(serve["allowlist"]) == 1 and serve["allowlist"][0].startswith("plugin_rule:claude_code_sessions")
+    assert len(serve["allowlist"]) == 1 and serve["allowlist"][0].startswith("plugin_rule:" + PLUGIN_ID)

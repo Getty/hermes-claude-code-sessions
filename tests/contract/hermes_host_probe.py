@@ -31,6 +31,9 @@ import sys
 import threading
 import traceback
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from fakes import PLUGIN_ID  # noqa: E402
 from types import SimpleNamespace
 
 home = Path(os.environ["HERMES_HOME"]).resolve()
@@ -57,7 +60,7 @@ def check(name):
 
 manager = get_plugin_manager()
 manager.discover_and_load()
-loaded = manager._plugins.get("claude_code_sessions")
+loaded = manager._plugins.get(PLUGIN_ID)
 out["loaded"] = loaded is not None and bool(getattr(loaded, "enabled", False)) and not getattr(loaded, "error", None)
 
 llm_calls = []
@@ -170,7 +173,7 @@ if host is not None:
             def register_like():
                 return module.HermesHost(ctx_b), in_plugin_load_worker(), str(ctx_b.state.path)
 
-            host_b, marked, caller = run_with_load_deadline("claude_code_sessions", ctx_b, register_like)
+            host_b, marked, caller = run_with_load_deadline(PLUGIN_ID, ctx_b, register_like)
         finally:
             reset_hermes_home_override(token)
 
@@ -203,7 +206,7 @@ if host is not None:
 
     @check("unload")
     def _unload():
-        found = manager.unload("claude_code_sessions")
+        found = manager.unload(PLUGIN_ID)
         if thread is not None:
             thread.join(10)
         return {"found": found, "thread_alive": thread.is_alive() if thread is not None else None,

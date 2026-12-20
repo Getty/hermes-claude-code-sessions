@@ -90,7 +90,7 @@ class FakeLlm:
 
 
 class FakeCtx:
-    plugin_id = "claude_code_sessions"
+    plugin_id = "claude-code-sessions"
 
     def __init__(self, settings=None, inject=True):
         self.settings = settings or {}
@@ -285,6 +285,7 @@ def test_notify_doubt_wakes_with_one_line(make_ctx):
     assert "rm -rf build" in line
     assert "allow" in line and "deny" in line
     assert "claude_inbox answer" in line
+    assert line.startswith("[claude-code-sessions] "), "the header follows the plugin id (k129): %r" % line[:60]
 
 
 def test_notify_doubt_reports_refusal(make_ctx):
@@ -447,7 +448,7 @@ EXIT_PROBE = textwrap.dedent("""
     from claude_code_sessions.hermes_host import HermesHost
 
     class Ctx:
-        plugin_id = "claude_code_sessions"
+        plugin_id = "claude-code-sessions"
         def get_config(self, key, default=None): return default
         def on_unload(self, callback): pass
         def register_auxiliary_task(self, key, **kw): pass

@@ -23,7 +23,7 @@ from pathlib import Path
 
 import pytest
 
-from fakes import hermes_cwd, hermes_missing_reason, hermes_python, link_package
+from fakes import hermes_cwd, hermes_missing_reason, hermes_python, link_package, PLUGIN_ID, PLUGINS_ENABLED
 
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = REPO / "claude_code_sessions"
@@ -40,9 +40,9 @@ def run_probe(mode: str) -> dict:
     home = Path(tempfile.mkdtemp(prefix=f"gate-{mode}-", dir=DEV / "test-homes"))
     try:
         (home / "plugins").mkdir()
-        link_package(home / "plugins" / "claude_code_sessions", PACKAGE)
+        link_package(home / "plugins" / PLUGIN_ID, PACKAGE)
         (home / "config.yaml").write_text(
-            'plugins:\n  enabled: ["claude_code_sessions"]\napprovals:\n  mode: %s\n  timeout: 20\n' % mode,
+            PLUGINS_ENABLED + 'approvals:\n  mode: %s\n  timeout: 20\n' % mode,
             encoding="utf-8")
         result_file = home / "result.json"
         env = {**os.environ, "HERMES_HOME": str(home)}
@@ -149,7 +149,7 @@ def test_always_never_approves_a_later_call(manual):
     step = value(manual, "always")
     assert len(step["first"]["asked"]) == 1 and saved(step["first"], "theta")
     new = [k for k in step["after_first"] if k not in step["before"]]
-    assert len(new) == 1 and new[0].startswith("plugin_rule:claude_code_sessions"), new
+    assert len(new) == 1 and new[0].startswith("plugin_rule:" + PLUGIN_ID), new
     assert "call_0" in new[0], "the rule key does not carry the tool_call_id"
     # same tool_call_id ("call_0") again, a new preview: Hermes must ask again
     second = step["second"]
@@ -162,7 +162,7 @@ def test_always_never_approves_a_later_call(manual):
 def test_the_hook_reads_the_arguments_before_hermes_repairs_them(manual):
     out = value(manual, "string_confirm_and_json_entries")
     assert out["action"] == "approve", "confirm 'true' and entries as JSON text must still find the preview"
-    assert out["rule_key"].startswith("claude_code_sessions") and "call_s" in out["rule_key"]
+    assert out["rule_key"].startswith(PLUGIN_ID) and "call_s" in out["rule_key"]
 
 
 def test_a_confirmed_call_that_skipped_the_hook_does_nothing(manual):
@@ -178,7 +178,7 @@ def test_a_string_confirm_goes_through_the_dialog(manual):
 
 
 def test_nothing_else_reached_the_allowlist(manual):
-    assert all(k.startswith("plugin_rule:claude_code_sessions") for k in manual["allowlist"]), manual["allowlist"]
+    assert all(k.startswith("plugin_rule:" + PLUGIN_ID) for k in manual["allowlist"]), manual["allowlist"]
     assert len(manual["allowlist"]) == 1, "only the one 'always' may persist"
 
 

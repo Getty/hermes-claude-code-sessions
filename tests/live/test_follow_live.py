@@ -118,7 +118,7 @@ class TripwireLlm:
 
 
 class FakeCtx:
-    plugin_id = "claude_code_sessions"
+    plugin_id = "claude-code-sessions"
 
     def __init__(self):
         self.settings = {}
@@ -350,7 +350,7 @@ def test_follow_a_foreign_session_linux(monkeypatch, capsys):
         done = finish_wakes()
         assert len(done) == 1 and done[0]["session_key"] == KEY, done
         assert "followed" in done[0]["content"], done[0]
-        assert done[0]["content"].startswith("[claude_code_sessions]")
+        assert done[0]["content"].startswith("[claude-code-sessions]")
         step("d_finished", {"first_line": done[0]["content"].split("\n", 1)[0].replace(s, "<id>")})
         assert ctx.llm.prompts == [] and not ctx.state.get("judge_decisions")
 

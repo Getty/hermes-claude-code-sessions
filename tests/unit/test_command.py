@@ -216,7 +216,7 @@ def line_of(block, needle):
 
 class RecordingCtx:
     """What `register` needs from Hermes' PluginContext; records the command registrations."""
-    plugin_id = "claude_code_sessions"
+    plugin_id = "claude-code-sessions"
 
     def __init__(self):
         self.commands = []

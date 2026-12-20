@@ -18,6 +18,9 @@ import sys
 import traceback
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from fakes import PLUGIN_ID  # noqa: E402
+
 home = Path(os.environ["HERMES_HOME"]).resolve()
 assert ".dev/test-homes/" in home.as_posix(), f"refusing to run against {home}"
 
@@ -61,7 +64,7 @@ def call(name, args):
 
 manager = get_plugin_manager()
 manager.discover_and_load()
-loaded = manager._plugins.get("claude_code_sessions")
+loaded = manager._plugins.get(PLUGIN_ID)
 out["loaded"] = loaded is not None and bool(getattr(loaded, "enabled", False)) and not getattr(loaded, "error", None)
 registry_file = home / "claude-code-sessions.yaml"
 

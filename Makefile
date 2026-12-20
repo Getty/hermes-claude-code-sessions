@@ -4,7 +4,7 @@
 #   make test       unit and contract tests (pytest; tests/unit, tests/contract), then the Desktop
 #                   page's tests (node --test tests/desktop; skipped, and said so, without node)
 #   make test-live  tests that start real Claude Code sessions (HCCS_LIVE=1; tests/live)
-#   make dev-link   symlink the package into the throwaway home .dev/home
+#   make dev-link   symlink the package into the throwaway home .dev/home, as plugins/claude-code-sessions
 #   make doctor     hermes plugins doctor on the package
 #
 # Every target that runs Hermes sets HERMES_HOME to .dev/home: a Hermes call without HERMES_HOME
@@ -18,17 +18,22 @@ HERMES_REPO ?= https://github.com/NousResearch/hermes-agent.git
 # >=3.11 only lets old installs update, its core deps are marked python_version >= '3.14'.
 PY_VERSION  := 3.14
 
+# The repository's package folder keeps its Python name; Hermes knows the plugin by its manifest name
+# (plugin.yaml `name`, k129), which names its folder under <HERMES_HOME>/plugins/ and its plugins.enabled
+# entry.
 PKG      := claude_code_sessions
+NAME     := claude-code-sessions
 DEV      := $(CURDIR)/.dev
 VENV     := $(DEV)/venv
 PYTHON   := $(VENV)/bin/python
 HERMES   := $(DEV)/hermes-agent
 DEV_HOME := $(DEV)/home
-TARGET   := $(DEV_HOME)/plugins/$(PKG)
+TARGET   := $(DEV_HOME)/plugins/$(NAME)
+OLD_LINK := $(DEV_HOME)/plugins/$(PKG)
 
 # A config.yaml that enables the package and carries the pinned Hermes' config version (no
 # migration notice).
-WRITE_CONFIG = printf 'plugins:\n  enabled: ["$(PKG)"]\n_config_version: %s\n' \
+WRITE_CONFIG = printf 'plugins:\n  enabled: ["$(NAME)"]\n_config_version: %s\n' \
   "$$(cd "$(HERMES)" && "$(PYTHON)" -c 'from hermes_cli.config_defaults import DEFAULT_CONFIG; print(DEFAULT_CONFIG["_config_version"])')"
 
 .PHONY: dev-env test test-desktop test-live dev-link doctor
@@ -73,7 +78,13 @@ $(DEV_HOME)/config.yaml:
 	mkdir -p "$(DEV_HOME)"
 	$(WRITE_CONFIG) > "$@"
 
+# A home linked before k129 has the package as plugins/claude_code_sessions and enables that name:
+# that link goes only when it is a symlink to this package (the one this target made), and only the
+# enabled line WRITE_CONFIG wrote is changed; everything else in config.yaml stays.
 dev-link: $(DEV_HOME)/config.yaml
+	if [ -L "$(OLD_LINK)" ] && [ "$$(readlink "$(OLD_LINK)")" = "$(CURDIR)/$(PKG)" ]; then rm "$(OLD_LINK)"; fi
+	sed -i.bak 's/^  enabled: \["$(PKG)"\]$$/  enabled: ["$(NAME)"]/' "$(DEV_HOME)/config.yaml"
+	rm -f "$(DEV_HOME)/config.yaml.bak"
 	rm -rf "$(TARGET)"
 	mkdir -p "$(dir $(TARGET))"
 	ln -s "$(CURDIR)/$(PKG)" "$(TARGET)"

@@ -1,4 +1,5 @@
-name: claude_code_sessions
+name: claude-code-sessions
+label: Claude Code Sessions
 version: 0.1.0
 description: "Start, list, address and stop Claude Code sessions from Hermes, here or over ssh."
 kind: standalone

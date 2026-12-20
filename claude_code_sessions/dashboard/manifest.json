@@ -1,6 +1,6 @@
 {
-  "name": "claude_code_sessions",
-  "label": "Claude sessions",
+  "name": "claude-code-sessions",
+  "label": "Claude Code Sessions",
   "description": "Backend of the Claude sessions page: every Claude Code session on every registered host.",
   "api": "plugin_api.py",
   "tab": {

@@ -18,6 +18,9 @@ import threading
 import traceback
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from fakes import PLUGIN_ID  # noqa: E402
+
 root = Path(sys.argv[2]).resolve()
 assert ".dev/test-homes/" in root.as_posix(), f"refusing to run in {root}"
 
@@ -100,10 +103,10 @@ def drive(be, script, case):
 out: dict = {}
 script = Script()
 be = Backend(root, script, extra_config=(
-    "plugins:\n  enabled: [claude_code_sessions]\n"
+    "plugins:\n  enabled: [claude-code-sessions]\n"
     "approvals:\n  mode: manual\n  timeout: 60\n"))
 (be.hermes_home / "plugins").mkdir(parents=True)
-(be.hermes_home / "plugins" / "claude_code_sessions").symlink_to(PACKAGE)
+(be.hermes_home / "plugins" / PLUGIN_ID).symlink_to(PACKAGE)
 (be.hermes_home / "claude-code-sessions.yaml").write_text(REGISTRY, encoding="utf-8")
 be.start()
 try:

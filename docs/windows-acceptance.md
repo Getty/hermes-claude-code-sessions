@@ -97,10 +97,12 @@ if (Test-Path "$T\src") { git -C "$T\src" fetch origin } else {
 git -C "$T\src" cat-file -e "${sha}^{commit}"                     # Fehler: SHA nicht auf GitHub -> Stopp
 git -C "$T\src" cat-file -e "${sha}:docs/windows-acceptance.md"   # Fehler: Stand ohne dieses Handbuch -> Stopp
 git -C "$T\src" log -1 --format='%H %s' $sha                      # festhalten
-git -C "$T\src" archive --format=zip --prefix=claude_code_sessions/ -o "$T\pkg\hccs.zip" "${sha}:claude_code_sessions"
+git -C "$T\src" archive --format=zip --prefix=claude-code-sessions/ -o "$T\pkg\hccs.zip" "${sha}:claude_code_sessions"
 ```
 
-Die Zip enthält genau den Ordner `claude_code_sessions\` des Commits (unter Linux so geprüft, k103).
+Die Zip enthält genau den Ordner `claude_code_sessions\` des Commits (unter Linux so geprüft, k103), seit
+k129 unter dem Namen des Plugins, `claude-code-sessions\`. Der Ordner im Repository heißt weiter
+`claude_code_sessions`; Hermes liest den Namen aus `plugin.yaml` (`docs/hermes-interfaces.md` §8g).
 
 ## 3 Wegwerf-Home
 
@@ -194,7 +196,7 @@ In beiden Varianten wird ausgepackt, nicht über `hermes plugins install` oder d
 
 ```powershell
 Expand-Archive "$T\pkg\hccs.zip" -DestinationPath "$env:HERMES_HOME\plugins" -Force
-Test-Path "$env:HERMES_HOME\plugins\claude_code_sessions\plugin.yaml"     # True
+Test-Path "$env:HERMES_HOME\plugins\claude-code-sessions\plugin.yaml"     # True
 ```
 
 ### 3.4 `config.yaml` schreiben
@@ -206,9 +208,9 @@ die Datei unlesbar):
 $cfg = @'
 _config_version: 59
 plugins:
-  enabled: [claude_code_sessions]
+  enabled: [claude-code-sessions]
   entries:
-    claude_code_sessions:
+    claude-code-sessions:
       allow_gateway_injection: true
       settings:
         ssh_command: ["C:/Windows/System32/OpenSSH/ssh.exe"]
@@ -244,13 +246,13 @@ Get-ChildItem $env:HERMES_HOME                         # logs\ u. a. sind entsta
 Select-String "$env:HERMES_HOME\logs\desktop.log" -Pattern 'Using Hermes install at' | Select-Object -Last 1
 (Get-Item "$Real\logs\agent.log" -ErrorAction SilentlyContinue).LastWriteTime -eq $RealLog   # True: echtes Home unberührt
 hermes --version                                        # v1.0.7 … 364f6582025d
-hermes plugins list                                     # claude_code_sessions: enabled
-Select-String "$env:HERMES_HOME\logs\errors.log" -Pattern 'claude_code_sessions' -ErrorAction SilentlyContinue
+hermes plugins list                                     # claude-code-sessions: enabled
+Select-String "$env:HERMES_HOME\logs\errors.log" -Pattern 'claude-code-sessions','claude_code_sessions' -ErrorAction SilentlyContinue
 ```
 
 Settings → About muss das Wegwerf-Home `…\hccs-abnahme\home` zeigen. Zeigt es das echte Home oder ist
 `agent.log` des echten Homes neuer geworden: sofort Desktop beenden, Stopp. Die letzte `Select-String`-Zeile
-muss leer sein; `Plugin 'claude_code_sessions' skipped: requires hermes …` heißt: falsche Hermes-Version.
+muss leer sein; `Plugin 'claude-code-sessions' skipped: requires hermes …` heißt: falsche Hermes-Version.
 
 **Neu starten nach einer Änderung an `config.yaml`:** Desktop ganz beenden (Tray), `hermes gateway stop -y`
 in dieser Shell, Desktop wie oben wieder starten (`hermes_cli/gateway.py:5122-5169`, gelesen). Das Gateway
@@ -367,7 +369,7 @@ Linux-Gegenstück: `tests/live/test_acceptance.py` Schritte 2a/2b; `tests/unit/t
    Dann `ok` mit kurzer id und Name `hermes-probe-<hex>`.
 2. Die Datei-Anlage kann eine Freigabe auslösen (Schreiben im Projekt). Kommt ein Wecken mit einer
    Frage oder einem Zweifel: festhalten und „erlauben“ sagen.
-3. **Erwartet ohne Zutun**, binnen etwa einer Minute: eine Nachricht im selben Chat „`[claude_code_sessions]
+3. **Erwartet ohne Zutun**, binnen etwa einer Minute: eine Nachricht im selben Chat „`[claude-code-sessions]
    Session … has finished (done)`“ (Wecken einer lebenden Desktop-Unterhaltung).
 4. „Wie steht die Sitzung?“ → `claude_sessions result`, letzte Antworten der Sitzung, nichts gesendet.
 5. **k88-Diagnose:** „Schicke der Sitzung: Antworte nur mit PONG.“ Zeit vom Absenden bis zur Antwort
@@ -405,7 +407,7 @@ Nachricht).
 2. **Erwartet:** Die Sitzung fragt nach `touch` (Regel aus §3.7); das Plugin lässt die Abfrage vom Modell
    beurteilen (Hilfsaufgabe), Urteil `allow`, **kein** Wecken dafür; danach „has finished (done)“.
 3. Prüfen: `OnHost '<linux-host-1>' 'ls ~/hccs-abnahme/probe/erlaubt.txt'` findet die Datei. Im
-   Zustand des Plugins (`"$env:HERMES_HOME\plugin-data\agent-plugin-claude_code_sessions-*\state.json"`,
+   Zustand des Plugins (`"$env:HERMES_HOME\plugin-data\agent-plugin-claude-code-sessions-*\state.json"`,
    Schlüssel `judge_decisions`) steht die Entscheidung; festhalten (nur die Felder `decision`, Werkzeug,
    Befehl).
 4. Stoppen und entfernen wie E6.
@@ -483,7 +485,7 @@ gefahren.
    `Get-CimInstance Win32_Process -Filter "Name='ssh.exe'" | Select-Object ProcessId, ParentProcessId, CreationDate`.
    Neue `CreationDate`-Werte heißen: der Watcher fragt ab. Die `ParentProcessId` ist das Python des Gateways
    (`Get-CimInstance Win32_Process -Filter "ProcessId=<id>"` zeigt dessen Befehlszeile; festhalten).
-3. **Entladen im laufenden Gateway** (beobachten): `claude_code_sessions` aus `plugins.enabled` in
+3. **Entladen im laufenden Gateway** (beobachten): `claude-code-sessions` aus `plugins.enabled` in
    `"$env:HERMES_HOME\config.yaml"` nehmen, dann im Desktop Capabilities → Plugins → Menü „⋯“ → „Reload
    local plugins“. Eine erzwungene Neuerkennung im Gateway (`reload-plugins`) entlädt ein nicht mehr
    eingeschaltetes Plugin (`gateway/run_plugin_rewire.py:121-160`; gelesen). Dieser Menüpunkt holt aber
@@ -494,7 +496,7 @@ gefahren.
 4. **Ende des Gateways** (das ist die Prüfung): `hermes gateway stop -y` in der Test-Shell. **Erwartet:** die
    Meldung „Stopped gateway for this profile“, der Gateway-Prozess aus Schritt 2 ist binnen 10 s weg, und
    kein `ssh.exe` mit ihm als Elternprozess bleibt übrig.
-5. `claude_code_sessions` wieder in `plugins.enabled` eintragen (nicht `hermes plugins enable`), Desktop
+5. `claude-code-sessions` wieder in `plugins.enabled` eintragen (nicht `hermes plugins enable`), Desktop
    neu starten (§3.5). „Zeig mir die Claude-Code-Sitzungen.“ nimmt die laufende Sitzung wieder auf (k37).
    Stoppen und entfernen.
 
@@ -525,7 +527,7 @@ Nur festhalten, nicht beheben:
 Nur im Wegwerf-Home, nach L. Bei der Quell-Installation mit `HERMES_INSTALL_STATE_DIR` scheitert die
 Installation erwartbar (§3.2 b); dann „nicht gefahren“ mit diesem Grund.
 
-1. `claude_code_sessions` aus `plugins.enabled` nehmen, `"$env:HERMES_HOME\plugins\claude_code_sessions"`
+1. `claude-code-sessions` aus `plugins.enabled` nehmen, `"$env:HERMES_HOME\plugins\claude-code-sessions"`
    in `…\plugins-aus` umbenennen, neu starten.
 2. Capabilities → Plugins → Install plugin, Quelle
    `https://github.com/Getty/hermes-claude-code-sessions.git#claude_code_sessions`, wenn möglich mit der
@@ -533,7 +535,7 @@ Installation erwartbar (§3.2 b); dann „nicht gefahren“ mit diesem Grund.
 3. Festhalten: steht dort „turns on right away“ (`plugin-install-modal.tsx:565`, gelesen)? Ist „Force
    reinstall“ unter Advanced sichtbar? Welches Scan-Urteil (erwartet: safe)? Erscheint ein Schritt „Python
    packages“ (erwartet: nein)? Ist das Plugin danach eingeschaltet?
-4. Zurück: über den Dialog entfernen oder `hermes plugins remove claude_code_sessions`, den umbenannten
+4. Zurück: über den Dialog entfernen oder `hermes plugins remove claude-code-sessions`, den umbenannten
    Ordner zurückbenennen, `plugins.enabled` wiederherstellen, neu starten.
 
 Linux-Gegenstück: Scan unter Linux `safe` (plugin-guard-v17, k103 ausgeführt); der Dialog selbst nie.
@@ -600,6 +602,7 @@ von einem Windows-Testrechner zu sich selbst, ohne Desktop; k80/k84/k85/k90 nur 
 
 ## 6 In den echten Hermes
 
+Steckt das Plugin dort schon unter dem alten Namen `claude_code_sessions`: §6.5 statt §6.1–§6.2.
 Erst wenn A–H im Wegwerf-Home bestanden haben. Eine **neue** PowerShell ohne die Variablen aus §3.2.
 
 ### 6.1 Sicherung
@@ -610,7 +613,8 @@ Get-Process Hermes -ErrorAction SilentlyContinue        # Desktop ganz beenden, 
 hermes gateway stop -y
 $stamp = Get-Date -Format yyyyMMdd-HHmm
 Copy-Item "$Real\config.yaml" "$Real\config.yaml.vor-hccs-$stamp"
-Test-Path "$Real\plugins\claude_code_sessions"           # False; True: Stopp (schon installiert, melden)
+Test-Path "$Real\plugins\claude-code-sessions"           # False; True: Stopp (schon installiert, melden)
+Test-Path "$Real\plugins\claude_code_sessions"           # False; True: alter Name installiert -> §6.5 statt §6.2
 ```
 
 ### 6.2 Plugin auspacken und einschalten
@@ -625,9 +629,9 @@ macht die ganze Datei unlesbar):
 
 ```yaml
 plugins:
-  enabled: [<vorhandene>, claude_code_sessions]
+  enabled: [<vorhandene>, claude-code-sessions]
   entries:
-    claude_code_sessions:
+    claude-code-sessions:
       allow_gateway_injection: true
       settings:
         ssh_command: ["C:/Windows/System32/OpenSSH/ssh.exe"]
@@ -638,8 +642,8 @@ Bestätigungen des Plugins nicht (festhalten, nicht ändern). Ausgepackt, nicht 
 `hermes plugins install` und nicht mit `hermes plugins enable`: kein Auflösen der Abhängigkeitsumgebung,
 kein Auto-Update (ein ausgepackter Ordner gilt als von Hand, hermes-interfaces §8d) [Vorschlag, k39].
 
-Desktop normal starten (Startmenü). Prüfen: `hermes plugins list` zeigt `claude_code_sessions` als
-enabled; `Select-String "$Real\logs\errors.log" -Pattern 'claude_code_sessions'` zeigt nichts Neues;
+Desktop normal starten (Startmenü). Prüfen: `hermes plugins list` zeigt `claude-code-sessions` als
+enabled; `Select-String "$Real\logs\errors.log" -Pattern 'claude-code-sessions','claude_code_sessions'` zeigt nichts Neues;
 in einem neuen Chat nennt Hermes die drei Werkzeuge (Szenario A).
 
 ### 6.3 Rechner-Einträge anlegen und Rauchtest
@@ -657,14 +661,16 @@ in einem neuen Chat nennt Hermes die drei Werkzeuge (Szenario A).
 ### 6.4 Zurückbauen, falls etwas schiefgeht
 
 1. Desktop ganz beenden, `hermes gateway stop -y`.
-2. In `"$Real\config.yaml"` `claude_code_sessions` aus `plugins.enabled` nehmen und den Block
-   `plugins.entries.claude_code_sessions` löschen. Ist die Datei unlesbar geworden (Hermes startet mit
+2. In `"$Real\config.yaml"` `claude-code-sessions` aus `plugins.enabled` nehmen und den Block
+   `plugins.entries.claude-code-sessions` löschen (nach einem Umzug §6.5 auch einen übrigen Block
+   `plugins.entries.claude_code_sessions`). Ist die Datei unlesbar geworden (Hermes startet mit
    Standardwerten, `errors.log` nennt `config.yaml`): die Sicherung `config.yaml.vor-hccs-<stamp>` zurück
    kopieren; Änderungen, die Hermes seitdem selbst schrieb, gehen dabei verloren (festhalten).
-3. Ordner `"$Real\plugins\claude_code_sessions"` löschen.
+3. Ordner `"$Real\plugins\claude-code-sessions"` löschen.
 4. Zustand des Plugins löschen: `"$Real\claude-code-sessions.yaml"` (Rechner, Einträge, Einstellungen) und
-   `"$Real\plugin-data\agent-plugin-claude_code_sessions-*"` (Eingang, Watcher, Entscheidungen). Steht in
-   `command_allowlist` von `config.yaml` eine Zeile `plugin_rule:claude_code_sessions:…`: löschen.
+   `"$Real\plugin-data\agent-plugin-claude-code-sessions-*"` und, nach einem Umzug, `"$Real\plugin-data\agent-plugin-claude_code_sessions-*"`
+   (Eingang, Watcher, Entscheidungen). Steht in `command_allowlist` von `config.yaml` eine Zeile
+   `plugin_rule:claude-code-sessions:…` oder `plugin_rule:claude_code_sessions:…`: löschen.
 5. Desktop normal starten; prüfen, dass Hermes ohne die drei Werkzeuge läuft und `errors.log` nichts
    Neues zum Plugin zeigt.
 6. Auf den Linux-Rechnern: laufende Sitzungen, die dieses Hermes startete, stoppen und entfernen; den
@@ -673,6 +679,120 @@ in einem neuen Chat nennt Hermes die drei Werkzeuge (Szenario A).
 
 Mehr schreibt das Plugin nicht ins Home (k103, aus dem Code gelesen; `hermes plugins remove` unter Linux
 ausgeführt: es lässt `claude-code-sessions.yaml`, `plugin-data\…` und Freigabelisten-Zeilen liegen).
+
+### 6.5 Umzug vom alten Namen `claude_code_sessions` (k128, k129)
+
+Für ein Hermes, in dem das Plugin noch unter dem alten Namen steckt (ausgepackt nach §6.2 vor k129,
+Ordner `plugins\claude_code_sessions`). Seit k129 heißt das Plugin `claude-code-sessions` (Anzeige
+„Claude Code Sessions“); Hermes liest den Namen aus `plugin.yaml` und führt Einschalten, Einstellungen,
+Route, Desktop-Schalter und Zustand unter diesem Namen (`docs/hermes-interfaces.md` §8g). Was bleibt und
+was der Schritt tut:
+
+- **Rechner, Einträge, ihre Einstellungen** stehen in `"$Real\claude-code-sessions.yaml"`; der Pfad hängt
+  nicht am Plugin-Namen (`HermesHost.registry_path`, §8g). Der Schritt fasst die Datei nicht an.
+- **Zustand** (Eingang, verfolgte Sitzungen, Entscheidungen): Hermes legt ihn je Name ab,
+  `plugin-data\agent-plugin-<name>-<8 hex>\state.json`. Das Plugin kopiert beim ersten Laden unter dem
+  neuen Namen den alten `state.json` in den neuen Ordner, wenn dort noch keiner liegt; der alte bleibt
+  liegen, nichts wird gelöscht (k129).
+- **`config.yaml`:** `plugins.enabled` bekommt den neuen Namen statt des alten; `allow_gateway_injection`
+  und `settings.ssh_command` werden aus `plugins.entries.claude_code_sessions` nach
+  `plugins.entries.claude-code-sessions` kopiert. Der alte Block bleibt stehen (wirkungslos). Geschrieben
+  wird mit `hermes config get/set`, nicht von Hand: kein Risiko eines doppelten `plugins:`-Schlüssels.
+- **Desktop-Hälfte:** ihr Schalter hängt an der Plugin-ID (`apps/desktop/src/contrib/plugins-store.ts:49`,
+  `:76-80`, gelesen); unter dem neuen Namen ist sie wieder **aus** und wird einmal eingeschaltet.
+- **Bleibt alt und wirkungslos:** `plugin_rule:claude_code_sessions:…`-Zeilen in `command_allowlist`
+  (je Aufruf einmalig, §8c), der Desktop-Schalter des alten Namens. Werkzeugnamen, Toolset
+  `claude_code_sessions` und die Modellwahl der Hilfsaufgabe `claude_code_sessions_judge` heißen weiter so.
+
+Vorher: Zip des neuen Stands nach §2.2 bauen (Zip-Ordner `claude-code-sessions\`). Eine **neue**
+PowerShell ohne die Variablen aus §3.2:
+
+```powershell
+$Real = [Environment]::GetEnvironmentVariable('HERMES_HOME', 'User'); if (-not $Real) { $Real = "$env:LOCALAPPDATA\hermes" }
+$env:HERMES_HOME = $Real                                  # jeder hermes-Aufruf hier geht an dieses Home
+Get-Process Hermes -ErrorAction SilentlyContinue        # Desktop ganz beenden, bis nichts mehr kommt
+hermes gateway stop -y
+$stamp = Get-Date -Format yyyyMMdd-HHmm
+Copy-Item "$Real\config.yaml" "$Real\config.yaml.vor-k128-$stamp"
+Test-Path "$Real\plugins\claude_code_sessions\plugin.yaml"   # True; False: kein alter Stand, §6.2 statt §6.5
+Test-Path "$Real\plugins\claude-code-sessions"               # False; True: Stopp (schon umgezogen, melden)
+(Get-FileHash "$Real\claude-code-sessions.yaml").Hash        # festhalten: Rechnerdatei vorher
+
+# 1. Plugin-Ordner: alten aus plugins\ heraus (Sicherung, nicht löschen), neuen auspacken
+New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\hccs-abnahme\alt" | Out-Null
+Move-Item "$Real\plugins\claude_code_sessions" "$env:LOCALAPPDATA\hccs-abnahme\alt\claude_code_sessions-$stamp"
+Expand-Archive "$env:LOCALAPPDATA\hccs-abnahme\pkg\hccs.zip" -DestinationPath "$Real\plugins" -Force
+Test-Path "$Real\plugins\claude-code-sessions\plugin.yaml"   # True
+
+# 2. config.yaml: Eintrag kopieren, Namen in plugins.enabled tauschen
+$old = hermes config get plugins.entries.claude_code_sessions --json | ConvertFrom-Json
+if ($old.allow_gateway_injection -eq $true) {
+  hermes config set plugins.entries.claude-code-sessions.allow_gateway_injection true }
+if ($old.settings.ssh_command) {
+  hermes config set plugins.entries.claude-code-sessions.settings.ssh_command ('[' + (@($old.settings.ssh_command) -join ', ') + ']') }
+$en = foreach ($x in (hermes config get plugins.enabled --json | ConvertFrom-Json)) {
+  if ($x -eq 'claude_code_sessions') { 'claude-code-sessions' } else { $x } }
+$en = @($en | Select-Object -Unique)
+if ($en -notcontains 'claude-code-sessions') { $en += 'claude-code-sessions' }
+hermes config set plugins.enabled ('[' + ($en -join ', ') + ']')
+hermes config get plugins.enabled --json                          # der neue Name statt des alten, sonst wie vorher
+hermes config get plugins.entries.claude-code-sessions --json     # allow_gateway_injection, settings.ssh_command wie im alten Block
+Remove-Item Env:HERMES_HOME
+```
+
+- `foreach (… in (…))` statt einer Pipeline: Windows PowerShell 5.1 gibt ein JSON-Array aus
+  `ConvertFrom-Json` als **ein** Objekt weiter; in einer Pipeline verglich `-eq` dann die ganze Liste und
+  ließe die anderen Plugins fallen.
+- Fehlt der alte Block, meldet `hermes config get` „Config key not set: …“ auf stderr (Exit 1), `$old`
+  bleibt leer und die beiden `if` tun nichts; dann `allow_gateway_injection` und `ssh_command` wie in §6.2
+  setzen, falls gewünscht. Stand der alte Name nicht in `plugins.enabled`, wird der neue trotzdem
+  angehängt.
+- Der erste `hermes config set` kann bis zu 10 s warten und „dependency lock still held after 10.0s;
+  continuing without it“ melden (einmal unter Linux gesehen, Exit 0): kein Fehler.
+- `hermes config set` ändert nur die genannten Schlüssel; Kommentare, Reihenfolge und andere Schlüssel
+  bleiben (unter Linux mit `diff` geprüft). `ssh_command` steht danach als Blockliste statt in eckigen
+  Klammern; das ist dieselbe Liste.
+
+`ssh_command` geht als Liste ohne innere Anführungszeichen hinüber (`[C:/Windows/System32/OpenSSH/ssh.exe]`):
+Windows PowerShell 5.1 verliert innere Anführungszeichen beim Aufruf eines Programms, eine Liste ohne
+sie liest Hermes trotzdem als Liste. Ein Wort mit Komma darin geht so nicht; dann den Block in
+`config.yaml` von Hand nachtragen wie in §6.2.
+
+Dann:
+
+1. Desktop normal starten (Startmenü). `hermes plugins list` zeigt `claude-code-sessions` als enabled.
+2. **Capabilities → Plugins**: „Claude Code Sessions“ steht dort; die Desktop-Hälfte einschalten. In der
+   Leiste erscheint „Claude Code Sessions“; ein alter Knopf „Claude sessions“ ist weg.
+3. Prüfen:
+
+   ```powershell
+   (Get-FileHash "$Real\claude-code-sessions.yaml").Hash        # derselbe Wert wie vorher
+   Get-ChildItem "$Real\plugin-data" -Filter 'agent-plugin-claude*' | Select-Object Name   # ...claude_code_sessions-0c8b797d (alt) und ...claude-code-sessions-008f524a (neu)
+   Test-Path "$Real\plugin-data\agent-plugin-claude-code-sessions-008f524a\state.json"     # True, wenn der alte einen hatte
+   Select-String "$Real\logs\errors.log" -Pattern 'claude-code-sessions','claude_code_sessions' | Select-Object -Last 5   # nichts Neues
+   Select-String "$Real\logs\*.log" -Pattern 'took the state over' | Select-Object -Last 1   # eine Zeile, wenn ein alter state.json da war
+   ```
+
+   Die Übernahme steht als Info-Zeile im Log des Plugin-Ladens (unter Linux in `default-plugins.log`),
+   nicht in `errors.log`. Gleich ist der neue `state.json` dem alten nur bis zur ersten Arbeit des
+   Plugins: `claude_inbox list` etwa leert den Eingang und schreibt ihn neu.
+
+4. Im neuen Chat: „Welche Rechner sind für Claude-Code-Sitzungen aufgenommen?“ → dieselben Rechner wie
+   vorher. Die Seite „Claude Code Sessions“ zeigt sie (§9.1).
+
+**Zurück**, falls etwas schiefgeht: Desktop ganz beenden, `hermes gateway stop -y`,
+`"$Real\plugins\claude-code-sessions"` löschen, den Ordner aus `…\hccs-abnahme\alt\` als
+`"$Real\plugins\claude_code_sessions"` zurückschieben, `config.yaml.vor-k128-<stamp>` zurückkopieren
+(Änderungen, die Hermes seitdem selbst schrieb, gehen dabei verloren: festhalten), Desktop starten. Der
+neue Ordner `plugin-data\agent-plugin-claude-code-sessions-008f524a` darf bleiben; der alte war nie
+angefasst.
+
+Linux-Gegenstück: `tests/contract/test_state_takeover.py` (Zustand kopiert, alter unberührt),
+`tests/unit/test_plugin_id.py`; der Schritt selbst einmal unter Linux in einem Wegwerf-Home mit
+Stand `5f5d43f` durchgespielt, Zeile für Zeile mit den gleichen `hermes config`-Aufrufen aus bash
+(Rechner über das alte Plugin aufgenommen, umgezogen, Rechner noch da, Zustand kopiert, Seite unter
+`/api/plugins/claude-code-sessions/overview`, alter Pfad 404; auch der Rückweg; Protokoll auf k129).
+PowerShell selbst nie: die `foreach`-Zeile oben und `Expand-Archive`/`Get-FileHash` sind ungeprüft.
 
 ## 7 Logs
 
@@ -716,7 +836,7 @@ Claude Code auf `<linux-host-1>` / `<linux-host-2>`: ______ / ______ · Modell-A
 Befunde als Karte aufs Board dieses Repositorys (`karr create "…" --body '…'`), ohne Rechnernamen,
 Benutzer, Adressen und Schlüssel: das Board ist öffentlich.
 
-## 9 Seite „Claude sessions“ und `/claude-sessions` (k100)
+## 9 Seite „Claude Code Sessions“ und `/claude-sessions` (k100, k128)
 
 Nachtrag zu k100 (Teilkarten k106, k108–k111; Entwurf `docs/architecture.md` §6.9, Schnittstellen
 `docs/hermes-interfaces.md` §8f). §1–§8 bleiben, wie sie sind. **Wann fahren:** im Wegwerf-Home nach L
@@ -729,12 +849,19 @@ oder formatiert. Jede Stelle, wo das anders aussieht, ist ein Befund.
 
 ### 9.1 Seite einschalten und finden (k106)
 
-1. Desktop: **Capabilities → Plugins**: die Desktop-Hälfte von `claude_code_sessions` steht dort und ist
-   **aus** (opt-in am Pin, `desktop-plugin-sdk.md:2503-2509`, gelesen). Einschalten.
-2. **Erwartet:** In der Leiste links erscheint der Knopf „Claude sessions“; er öffnet die Seite
-   `/claude-sessions` mit der Überschrift „Claude sessions“, darunter kurz „Asking the hosts…“, dann je
-   Rechner eine Liste (`<linux-host-1>`, `<linux-host-2>` aus C/I). Ohne Rechner: „No hosts registered
-   yet; add one with claude_hosts add.“
+1. Desktop: **Capabilities → Plugins**: die Desktop-Hälfte „Claude Code Sessions“ (Plugin
+   `claude-code-sessions`) steht dort und ist **aus** (opt-in am Pin, `desktop-plugin-sdk.md:2503-2509`,
+   gelesen). Einschalten.
+2. **Erwartet:** In der Leiste links erscheint der Knopf „Claude Code Sessions“; er öffnet die Seite
+   `/claude-sessions` mit der Überschrift „Claude Code Sessions“, darunter kurz „Asking the hosts…“, dann
+   eine Tabelle aus zwei Spalten (k130): je Rechner ein Block, **links** der Rechner (Punkt, Name, Zahl der
+   Sitzungen oder „unreachable“), **rechts** je Sitzung eine eigene Zeile. Hat ein Rechner zwei oder mehr
+   Sitzungen, reicht seine linke Zelle über alle ihre Zeilen und der Name steht **hochkant** (von unten
+   nach oben zu lesen), ganz lesbar, nicht abgeschnitten; bei null oder einer Sitzung steht er waagerecht.
+   Ein Rechner ohne Sitzung zeigt rechts „No sessions.“, ein nicht erreichbarer rechts seinen Fehler und
+   „last answer … ago“. Ohne Rechner: „No hosts registered yet; add one with claude_hosts add.“
+   Bildschirmfoto im hellen und im dunklen Theme (Settings → Appearance): Trennlinien sichtbar, Text
+   lesbar, keine Farbe, die nicht zum Theme passt. Dasselbe in der Webapp (9.5).
 3. Ist die Seite eine Minute offen: **kein Konsolenfenster** blitzt auf (der Hintergrundfaden fragt alle
    10 s jeden Rechner per `ssh.exe` ab; jedes Fenster ist ein Befund, wie in A3/K).
 4. Seite verlassen (anderer Chat), nach zwei Minuten in einer zweiten PowerShell:
@@ -742,7 +869,8 @@ oder formatiert. Jede Stelle, wo das anders aussieht, ist ein Befund.
    `ssh`-Prozesse des Backends mehr (Besucher-Frist 60 s, §6.9). Läuft gleichzeitig eine Sitzung aus §4,
    die der Watcher verfolgt, fragt er weiter ab: dann nur festhalten.
 
-Linux-Gegenstück: `tests/desktop/plugin.test.mjs`, `tests/unit/test_overview.py`,
+Linux-Gegenstück: `tests/desktop/plugin.test.mjs`, `tests/desktop/overview-columns.test.mjs` (zwei
+Spalten, Name hochkant; nur die Eigenschaften, gerendert nie), `tests/unit/test_overview.py`,
 `tests/unit/test_overview_socket.py`, `tests/contract/test_overview_contract.py`,
 `tests/live/test_overview_live.py`; Route und Socket in einem echten Gateway mit Webapp unter Linux
 (k106, ausgeführt). Der Desktop selbst nie.
@@ -770,12 +898,35 @@ Linux-Gegenstück: `tests/unit/test_overview_socket.py` (Push, Wiederholung nach
    bis 20, je Zahl eine Zeile, und warte zwischen den Zahlen mit `sleep 2`.“ (Eintrag aus D; Freigaben
    in diesem Auftrag mit „Run“ beantworten.)
 2. Auf der Seite die neue Sitzung (`own`) anklicken. **Erwartet:** „Reading the transcript…“, dann die
-   Unterhaltung: „User“ mit dem Auftrag, „Claude“ mit den Antworten, Werkzeugaufrufe nur als „Tool“ mit
-   Namen. Solange sie arbeitet, kommen neue Zeilen ohne Klick dazu (etwa alle 5 s).
-3. „Back to all sessions“ führt zurück zur Liste.
+   Unterhaltung, **unten beginnend**: die letzte Nachricht ist ohne Scrollen im Bild (k131). „User“ mit
+   dem Auftrag, „Claude“ mit den Antworten als lesbarer Text. Werkzeugaufrufe stehen als eine eingeklappte
+   Zeile „▸ <Werkzeug> <Kurzbeschreibung>“ (bei Bash die Beschreibung oder der Befehl); ein Klick klappt
+   „Input“ und „Result“ auf (▾), ein weiterer wieder zu; ein fehlgeschlagener Aufruf trägt ein „error“.
+   Nirgends sichtbar: `<system-reminder>`, `<command-name>`, `<command-message>`, `<local-command-stdout>`,
+   `<task-notification>` oder anderes XML, Denk-Blöcke, rohe Werkzeugergebnisse. Ein Slash-Befehl steht
+   als „Command“ mit `/name args`, ein Hinweis (Hintergrundaufgabe fertig, „Conversation compacted“)
+   als kurze graue Zeile.
+3. Solange sie arbeitet, kommen neue Zeilen ohne Klick dazu (etwa alle 5 s), und die Ansicht bleibt
+   unten. Einmal nach oben scrollen: neue Zeilen kommen dazu, die Ansicht springt **nicht** nach unten.
+   Wieder ganz nach unten scrollen: sie folgt wieder. Wird es beim Mitlesen mehr als 300 Einträge, steht
+   oben „Older messages are left out: the view keeps the newest 300 entries.“
+4. Eine lange Sitzung öffnen (mehr als 100 Nachrichten, etwa eine des Maintainers, die seit Stunden
+   läuft; k132). **Erwartet:** oben der Hinweis „Older messages are left out: the view starts with the
+   last 100.“, die Seite öffnet in wenigen Sekunden, der Desktop bleibt bedienbar. Danach
+   `Select-String "$env:HERMES_HOME\logs\desktop.log" -Pattern 'event loop lagged' | Select-Object -Last 3`:
+   keine neuen Zeilen aus dieser Minute (festhalten, mit Uhrzeit). Ein Absturz oder Einfrieren ist ein
+   Befund. Optional: die Seite mit dieser Sitzung offen lassen, Rechner in den Ruhezustand, nach einer
+   Weile weiter: kamen inzwischen mehr als 100 Nachrichten dazu, springt die Ansicht auf die letzten 100
+   (mit dem Hinweis), statt alles Dazwischen zu laden; kamen weniger, werden sie einfach angehängt. Beides
+   ist richtig.
+5. „Back to all sessions“ führt zurück zur Liste.
 
-Linux-Gegenstück: `tests/unit/test_transcript_route.py`, `tests/desktop/transcript-view.test.mjs`,
-`tests/live/test_transcript_live.py`.
+Linux-Gegenstück: `tests/unit/test_transcript_messages.py` (Arten, Kappung auf 100 Nachrichten, lange
+Zeilen schon auf dem Rechner gekürzt), `tests/unit/test_transcript_entries.py`,
+`tests/unit/test_transcript_route.py`, `tests/contract/test_transcript_contract.py`,
+`tests/desktop/transcript-view.test.mjs` (Aufklappen, Hinweis, unten bleiben),
+`tests/live/test_transcript_live.py`. Die Arten im Transkript sind an echten Transkripten von Claude Code
+2.1.337–2.1.353 unter Linux erhoben (k131, nur gelesen).
 
 ### 9.4 Darin arbeiten: senden, Freigabe, stoppen (k109)
 
@@ -810,10 +961,10 @@ Einmal-Link auf `http://127.0.0.1:9120`; schreibt `webapp.enabled` ins Wegwerf-H
 **zweiten** PowerShell:
 
 ```powershell
-try { Invoke-WebRequest -UseBasicParsing http://127.0.0.1:9120/api/plugins/claude_code_sessions/overview } catch { $_.Exception.Response.StatusCode.value__ }
+try { Invoke-WebRequest -UseBasicParsing http://127.0.0.1:9120/api/plugins/claude-code-sessions/overview } catch { $_.Exception.Response.StatusCode.value__ }
 ```
 
-**Erwartet:** `401`. Im Browser derselben Webapp zeigt die Seite „Claude sessions“ dieselbe Übersicht wie
+**Erwartet:** `401`. Im Browser derselben Webapp zeigt die Seite „Claude Code Sessions“ dieselbe Übersicht wie
 der Desktop (Seite, Mitlesen, „Stop session“ mit Dialog genügen hier). Port anders als 9120: den aus der
 Adresszeile nehmen.
 
@@ -868,7 +1019,7 @@ Linux-Gegenstück: `tests/unit/test_command.py`, `tests/contract/test_command_co
 
 ### 9.8 Hermes Mobile (optional)
 
-Nur mit gekoppeltem Telefon (wie H7): Erscheint dort die Seite „Claude sessions“ oder der Befehl
+Nur mit gekoppeltem Telefon (wie H7): Erscheint dort die Seite „Claude Code Sessions“ oder der Befehl
 `/claude-sessions`? Was am Pin dazu im Code steht: nichts (§8f.5, Mobile nicht im Checkout). Ohne
 Telefon: „nicht gefahren“.
 
@@ -876,9 +1027,9 @@ Telefon: „nicht gefahren“.
 
 | Szenario | Linux-Gegenstück | Ergebnis auf Windows, Build `<sha>` | Notiz |
 |---|---|---|---|
-| 9.1 Seite einschalten, kein Konsolenfenster, ssh endet ohne Besucher | Node-, Unit-, Live-Tests; Webapp k106 | nicht gefahren | |
+| 9.1 Seite einschalten, zwei Spalten, kein Konsolenfenster, ssh endet ohne Besucher | Node-, Unit-, Live-Tests; Webapp k106 | nicht gefahren | |
 | 9.2 Übersicht ohne Neuladen; nicht erreichbarer Rechner | `test_overview_socket.py` | nicht gefahren | |
-| 9.3 Öffnen und mitlesen | `test_transcript_live.py` | nicht gefahren | |
+| 9.3 Öffnen unten, sauber, letzte 100, mitlesen | `test_transcript_*.py`, `transcript-view.test.mjs` | nicht gefahren | |
 | 9.4 Senden, Freigabe, Stoppen mit Dialog | `test_page_actions_live.py` | nicht gefahren | |
 | 9.5 Routen ohne Token `401`; Webapp | Gateway + Webapp unter Linux (k106) | nicht gefahren | |
 | 9.6 Attach-Befehl: Copy, Terminal (`pwsh`/5.1), Windows OpenSSH | `test_attach_*`, `fake_ssh` (k110) | nicht gefahren | |

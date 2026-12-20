@@ -233,3 +233,12 @@ Revision history for hermes-claude-code-sessions
   - Switching the plugin off ends the overview's background polling at its
     next tick, also while a page is still open; ssh is no longer asked
     every 10 s after that. Loading the plugin again lets it poll again.
+  - The plugin is called claude-code-sessions (shown as Claude Code
+    Sessions): its folder under plugins/, plugins.enabled, plugins.entries,
+    the route /api/plugins/claude-code-sessions/, the Desktop switch, the
+    skill id, the approval key and the [claude-code-sessions] wake header
+    use that name. The tools, the toolset and the hosts file keep theirs.
+    On its first load it copies the state of the old name over and leaves
+    the old copy; an install under the old name is moved, with its
+    plugins.entries, by the steps in docs/windows-acceptance.md 6.5. Not
+    exercised on Windows.

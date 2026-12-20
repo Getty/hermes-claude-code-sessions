@@ -42,7 +42,7 @@ from pathlib import Path
 
 import pytest
 
-from fakes import hermes_cwd, hermes_missing_reason, hermes_python, link_package
+from fakes import PLUGINS_ENABLED, PLUGINS_ENTRY, PLUGIN_ID, hermes_cwd, hermes_missing_reason, hermes_python, link_package
 
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = REPO / "claude_code_sessions"
@@ -51,14 +51,8 @@ VENV_PYTHON = hermes_python()
 PROBE = Path(__file__).with_name("hermes_host_probe.py")
 KEY = "agent:main:local:dm:4f1c"
 
-CONFIG = """\
-plugins:
-  enabled: ["claude_code_sessions"]
-  entries:
-    claude_code_sessions:
-      settings:
-        ssh_command: ["C:/Windows/System32/OpenSSH/ssh.exe", "-F", "cfg"]
-"""
+CONFIG = (PLUGINS_ENABLED + PLUGINS_ENTRY +
+          '      settings:\n        ssh_command: ["C:/Windows/System32/OpenSSH/ssh.exe", "-F", "cfg"]\n')
 
 
 @pytest.fixture(scope="module")
@@ -70,7 +64,7 @@ def probe():
     home = Path(tempfile.mkdtemp(prefix="hermes-host-", dir=DEV / "test-homes"))
     try:
         (home / "plugins").mkdir()
-        link_package(home / "plugins" / "claude_code_sessions", PACKAGE)
+        link_package(home / "plugins" / PLUGIN_ID, PACKAGE)
         (home / "config.yaml").write_text(CONFIG, encoding="utf-8")
         result_file = home / "result.json"
         env = {**os.environ, "HERMES_HOME": str(home)}
@@ -106,7 +100,7 @@ def test_watcher_intervals_are_fixed_constants_not_settings(probe):
 
 def test_ssh_command_reads_plugin_settings(probe):
     """k25: `HermesHost.ssh_command()` (tuple of strings) reads `ssh_command` from
-    plugins.entries.claude_code_sessions.settings of the throwaway home's config.yaml."""
+    plugins.entries.claude-code-sessions.settings of the throwaway home's config.yaml."""
     assert value(probe, "ssh_command") == ["C:/Windows/System32/OpenSSH/ssh.exe", "-F", "cfg"]
 
 

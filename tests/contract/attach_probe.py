@@ -2,7 +2,7 @@
 test_attach_contract.py. Writes one JSON object to the file named by argv[1]. Not a test module.
 
 Loads the plugin as Hermes does and drives the dashboard app of `hermes_cli.web_server` in-process (FastAPI
-TestClient, loopback peer) through `GET /api/plugins/claude_code_sessions/attach`. The home's registry
+TestClient, loopback peer) through `GET /api/plugins/claude-code-sessions/attach`. The home's registry
 names one host; its `ssh` is tests/fake_ssh and its `claude` a fake that prints a fixed
 `claude agents --json`; For every request the probe
 records the answer and the ssh calls (the lines tests/fake_ssh added to FAKE_SSH_LOG) it caused. No real
@@ -18,10 +18,13 @@ import time
 import traceback
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from fakes import PLUGIN_ID, ROUTE_PREFIX  # noqa: E402
+
 home = Path(os.environ["HERMES_HOME"]).resolve()
 assert ".dev/test-homes/" in home.as_posix(), "refusing to run against %s" % home
 
-PREFIX = "/api/plugins/claude_code_sessions"
+PREFIX = ROUTE_PREFIX
 SSH_LOG = Path(os.environ["FAKE_SSH_LOG"])
 out: dict = {}
 
@@ -59,7 +62,7 @@ from hermes_cli.plugins import get_plugin_manager  # noqa: E402
 
 manager = get_plugin_manager()
 manager.discover_and_load()
-loaded = manager._plugins.get("claude_code_sessions")
+loaded = manager._plugins.get(PLUGIN_ID)
 out["loaded"] = loaded is not None and bool(getattr(loaded, "enabled", False)) and not getattr(loaded, "error", None)
 
 from fastapi.testclient import TestClient  # noqa: E402

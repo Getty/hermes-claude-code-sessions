@@ -25,7 +25,7 @@ from pathlib import Path
 
 import pytest
 
-from fakes import hermes_cwd, hermes_missing_reason, hermes_python, link_package
+from fakes import hermes_cwd, hermes_missing_reason, hermes_python, link_package, PLUGIN_ID, PLUGINS_ENABLED
 
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = REPO / "claude_code_sessions"
@@ -50,8 +50,8 @@ def probe():
     home = Path(tempfile.mkdtemp(prefix="tools-", dir=DEV / "test-homes"))
     try:
         (home / "plugins").mkdir()
-        link_package(home / "plugins" / "claude_code_sessions", PACKAGE)
-        (home / "config.yaml").write_text('plugins:\n  enabled: ["claude_code_sessions"]\n', encoding="utf-8")
+        link_package(home / "plugins" / PLUGIN_ID, PACKAGE)
+        (home / "config.yaml").write_text(PLUGINS_ENABLED, encoding="utf-8")
         result_file = home / "result.json"
         env = {**os.environ, "HERMES_HOME": str(home)}
         run = subprocess.run([str(VENV_PYTHON), str(PROBE), str(result_file)], env=env, cwd=hermes_cwd(),

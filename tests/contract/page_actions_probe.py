@@ -2,7 +2,7 @@
 test_page_actions_contract.py. Writes one JSON object to the file named by argv[1]. Not a test module.
 
 Loads the plugin as Hermes does and drives the dashboard app of `hermes_cli.web_server` in-process (FastAPI
-TestClient, loopback peer) through the action routes of `/api/plugins/claude_code_sessions/`: `POST /send`,
+TestClient, loopback peer) through the action routes of `/api/plugins/claude-code-sessions/`: `POST /send`,
 `POST /stop`, `GET /permissions`, `POST /answer`. The home's registry names one host; its `ssh` is
 tests/fake_ssh and its `claude` a fake (written by the test): `agents --json` prints a fixed list, `stop`
 records the id and drops it from the list, `-p ...` (the messenger) records what it was told to send and
@@ -20,10 +20,13 @@ import threading
 import traceback
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from fakes import PLUGIN_ID, ROUTE_PREFIX  # noqa: E402
+
 home = Path(os.environ["HERMES_HOME"]).resolve()
 assert ".dev/test-homes/" in home.as_posix(), "refusing to run against %s" % home
 
-PREFIX = "/api/plugins/claude_code_sessions"
+PREFIX = ROUTE_PREFIX
 SSH_LOG = Path(os.environ["FAKE_SSH_LOG"])
 SENT = Path(os.environ["FAKE_SENT"])
 STOPS = Path(os.environ["FAKE_STOPS"])
@@ -68,7 +71,7 @@ from hermes_cli.plugins import get_plugin_manager  # noqa: E402
 
 manager = get_plugin_manager()
 manager.discover_and_load()
-loaded = manager._plugins.get("claude_code_sessions")
+loaded = manager._plugins.get(PLUGIN_ID)
 out["loaded"] = loaded is not None and bool(getattr(loaded, "enabled", False)) and not getattr(loaded, "error", None)
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -78,7 +81,7 @@ from hermes_cli.plugins_state import PluginState  # noqa: E402
 ws_mod.app.state.bound_host = "127.0.0.1"
 client = TestClient(ws_mod.app, base_url="http://127.0.0.1", client=("127.0.0.1", 50000))
 AUTH = {"X-Hermes-Session-Token": ws_mod._SESSION_TOKEN}
-state = PluginState("claude_code_sessions")
+state = PluginState(PLUGIN_ID)
 
 
 def lines(path: Path) -> list[str]:

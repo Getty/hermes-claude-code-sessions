@@ -29,6 +29,7 @@ import asyncio
 import concurrent.futures
 import contextvars
 import logging
+import os
 import re
 import threading
 from pathlib import Path
@@ -43,8 +44,14 @@ JUDGE_TASK = "claude_code_sessions_judge"
 
 SSH_COMMAND_DEFAULT = ("ssh",)
 
-# The plugin's id: plugin.yaml `name`, the dashboard manifest's `name`, the Desktop half's `id`.
-PLUGIN_ID = "claude_code_sessions"
+# The plugin's id: plugin.yaml `name`, the dashboard manifest's `name`, the Desktop half's `id` (k129).
+# Hermes keys the plugin on it (pinned Hermes v1.0.7 `hermes_cli/plugins_manifest.py:604-605`): config
+# `plugins.enabled` and `plugins.entries.<id>`, the route `/api/plugins/<id>/`, the plugin-data directory.
+# The import name stays `hermes_plugins.claude_code_sessions` (`-` -> `_`, `plugins_loader.py:927`).
+PLUGIN_ID = "claude-code-sessions"
+
+# The id up to k129; its plugin-data directory holds the state a first load under the new id takes over.
+OLD_PLUGIN_ID = "claude_code_sessions"
 
 # The registry file of hosts and entries, in the profile's Hermes home (architecture 5.2).
 REGISTRY_FILE = "claude-code-sessions.yaml"
@@ -155,6 +162,10 @@ class HermesHost:
         # In `register` Hermes has bound the profile's home; background work keeps that, nothing else.
         from hermes_constants import get_hermes_home
         self._home = str(get_hermes_home())
+        try:
+            _take_over_state(ctx.state)
+        except Exception:  # the plugin starts with the state it has
+            log.warning("claude_code_sessions: taking over the state of %s failed", OLD_PLUGIN_ID, exc_info=True)
         try:
             ctx.register_auxiliary_task(
                 JUDGE_TASK, display_name="Claude Code sessions: permission judge",
@@ -275,14 +286,47 @@ class HermesHost:
             return False
         what = _one_line(text)
         options = " | ".join(_one_line(c) for c in choices)
-        line = ("[claude_code_sessions] A permission request waits for the maintainer: %s -- choices: %s; "
-                "the maintainer answers with claude_inbox answer." % (what, options))
+        line = ("[%s] A permission request waits for the maintainer: %s -- choices: %s; "
+                "the maintainer answers with claude_inbox answer." % (PLUGIN_ID, what, options))
         return self.wake(session_key, line)
 
     def ask_model(self, prompt: str) -> str:
         """One completion on the judge's auxiliary task (blocking; call it off the loop)."""
         result = self._ctx.llm.complete([{"role": "user", "content": prompt}], task=self._judge_task)
         return result.text
+
+
+def _take_over_state(state) -> None:
+    """Copy the state of the old id into the new id's plugin-data directory, once (card k129).
+
+    Hermes keeps `ctx.state` in `<HERMES_HOME>/plugin-data/agent-plugin-<slug>-<sha256(id)[:8]>/state.json`
+    (pinned Hermes v1.0.7 `hermes_cli/plugins_state.py:93-101,140-147`, `plugins_manifest.py:60-69`), so the
+    rename moved it; the old path comes from Hermes' own `PluginState`. Acts only when the new `state.json`
+    is missing and the old one exists: the old file is copied byte for byte and stays where it was, and the
+    new file is created exclusively, never overwritten. Call it where Hermes has bound the profile's home
+    (`register`). A `state` without a `path` is no file Hermes keeps: nothing to do.
+    """
+    new = getattr(state, "path", None)
+    if new is None or Path(new).exists():
+        return
+    from hermes_cli.plugins_state import PluginState
+    old = PluginState(OLD_PLUGIN_ID).path
+    if not old.is_file():
+        return
+    content = old.read_bytes()
+    new = Path(new)
+    new.parent.mkdir(parents=True, exist_ok=True)
+    try:  # owner-only, as Hermes writes it (plugins_state.py:195)
+        handle = open(new, "xb", opener=lambda path, flags: os.open(path, flags, 0o600))
+    except FileExistsError:  # written meanwhile: that one stays
+        return
+    try:
+        with handle:
+            handle.write(content)
+    except BaseException:
+        new.unlink(missing_ok=True)  # our own half-written copy: the next load tries again
+        raise
+    log.info("claude_code_sessions: took the state over from %s (%s); the old file stays", OLD_PLUGIN_ID, old)
 
 
 def _ssh_words(value) -> tuple[str, ...]:
@@ -300,7 +344,9 @@ class PageHost:
     bound the calling profile's home; it keeps that home and reads state and settings in it, also
     from the poll thread: `PluginState` (what `ctx.state` builds) and `load_config_readonly()` (what
     `ctx.get_config` reads) resolve the home on every call. Offers what the overview and
-    `tools.remote_factory` use: `registry_path`, `state`, `ssh_command()`."""
+    `tools.remote_factory` use: `registry_path`, `state`, `ssh_command()`. Its first `state.get` or
+    `state.set` takes the old id's state over first, as `HermesHost` does on load (k129, k131): the page
+    backend may run in a home the plugin was not loaded in under the new id yet."""
 
     def __init__(self):
         from hermes_cli.plugins_state import PluginState
@@ -328,16 +374,29 @@ class PageHost:
 
 
 class _HomeState:
-    """`PluginState` read and written in one profile's home."""
+    """`PluginState` read and written in one profile's home; the old id's state is taken over once, before
+    the first access."""
 
     def __init__(self, state, in_home):
         self._state = state
         self._in_home = in_home
+        self._taken_over = False
+
+    def _take_over(self) -> None:
+        if self._taken_over:
+            return
+        self._taken_over = True   # tried once per PageHost; a failure leaves the state it has
+        try:
+            self._in_home(_take_over_state, self._state)
+        except Exception:
+            log.warning("claude_code_sessions: taking over the state of %s failed", OLD_PLUGIN_ID, exc_info=True)
 
     def get(self, key: str, default: Any = None) -> Any:
+        self._take_over()
         return self._in_home(self._state.get, key, default)
 
     def set(self, key: str, value: Any) -> None:
+        self._take_over()
         self._in_home(self._state.set, key, value)
 
 

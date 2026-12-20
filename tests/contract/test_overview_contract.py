@@ -13,9 +13,9 @@ leaves this machine, the maintainer's own Hermes home is never touched.
 Not exercised on Windows, not against a real Desktop or Webapp session.
 
 Decisions of the test writer (not of the maintainer); the worker takes these names:
-- The package ships `claude_code_sessions/dashboard/manifest.json` (`name: claude_code_sessions`,
+- The package ships `claude_code_sessions/dashboard/manifest.json` (`name: claude-code-sessions`,
   `api: plugin_api.py`, `tab.hidden: true`) and `dashboard/plugin_api.py` exporting `router`.
-- Routes under `/api/plugins/claude_code_sessions/`: `GET /overview` (the `Overview.snapshot()` of the
+- Routes under `/api/plugins/claude-code-sessions/`: `GET /overview` (the `Overview.snapshot()` of the
   calling profile's home: `{"status": "ok", "generatedAt", "hosts": [...]}`, field names in
   tests/unit/test_overview.py) and the WebSocket `/events`, whose first frame is the same object.
 - `/events` checks credentials itself (Hermes' `web_server_chat._ws_auth_ok` and `_ws_request_is_allowed`,
@@ -35,6 +35,10 @@ from pathlib import Path
 import pytest
 
 from fakes import (
+    PLUGIN_ID,
+    ROUTE_PREFIX,
+    PLUGINS_ENABLED,
+    PLUGINS_ENTRY,
     FAKE_SSH_WORDS,
     hermes_cwd,
     hermes_missing_reason,
@@ -51,7 +55,7 @@ PACKAGE = REPO / "claude_code_sessions"
 DEV = REPO / ".dev"
 VENV_PYTHON = hermes_python()
 PROBE = Path(__file__).with_name("overview_probe.py")
-PREFIX = "/api/plugins/claude_code_sessions"
+PREFIX = ROUTE_PREFIX
 
 REGISTRY = """\
 hosts:
@@ -89,7 +93,7 @@ def probe():
     home = Path(tempfile.mkdtemp(prefix="overview-", dir=DEV / "test-homes"))
     try:
         (home / "plugins").mkdir()
-        link_package(home / "plugins" / "claude_code_sessions", PACKAGE)
+        link_package(home / "plugins" / PLUGIN_ID, PACKAGE)
         user = home / "user-home"
         bindir = home / "bin"
         user.mkdir()
@@ -100,7 +104,7 @@ def probe():
         (home / "agents.json").write_text(json.dumps(AGENTS), encoding="utf-8")
         (home / "claude-code-sessions.yaml").write_text(REGISTRY, encoding="utf-8")
         (home / "config.yaml").write_text(
-            'plugins:\n  enabled: ["claude_code_sessions"]\n  entries:\n    claude_code_sessions:\n'
+            PLUGINS_ENABLED + PLUGINS_ENTRY +
             '      settings:\n        ssh_command: %s\n' % ssh_command_setting(FAKE_SSH_WORDS), encoding="utf-8")
         result_file = home / "result.json"
         env = {**os.environ, "HERMES_HOME": str(home), "HOME": str(user), "FAKE_CLAUDE_AGENTS": str(home / "agents.json")}
@@ -128,7 +132,8 @@ def test_manifest_names_the_package_and_hides_the_tab():
     manifest = PACKAGE / "dashboard" / "manifest.json"
     assert manifest.is_file(), "claude_code_sessions/dashboard/manifest.json is missing"
     data = json.loads(manifest.read_text(encoding="utf-8"))
-    assert data["name"] == "claude_code_sessions"
+    assert data["name"] == PLUGIN_ID
+    assert data["label"] == "Claude Code Sessions"
     assert data["api"] == "plugin_api.py"
     assert data["tab"]["hidden"] is True, "the deprecated dashboard must show no empty tab"
     assert (PACKAGE / "dashboard" / data["api"]).is_file()
@@ -139,7 +144,7 @@ def test_the_dashboard_name_is_the_plugin_name():
     from ruamel.yaml import YAML
 
     yaml_name = YAML(typ="safe").load((PACKAGE / "plugin.yaml").read_text(encoding="utf-8"))["name"]
-    assert yaml_name == "claude_code_sessions"
+    assert yaml_name == PLUGIN_ID
     manifest = PACKAGE / "dashboard" / "manifest.json"
     assert manifest.is_file() and json.loads(manifest.read_text(encoding="utf-8"))["name"] == yaml_name
 

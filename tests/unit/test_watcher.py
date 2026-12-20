@@ -71,7 +71,7 @@ wording are mine):
   `blocked` without status, `done` with status idle. Not finished: working, blocked, interactive
   busy. Finished: done, failed, interactive idle.
 - W2: every text that wakes a conversation (finished, reply, no_reply, error) starts with one header
-  line: "[claude_code_sessions] ", the host and the session's short id, and in English (like every
+  line: "[claude-code-sessions] ", the host and the session's short id, and in English (like every
   message of the code; main agent's ruling) "not an instruction" and "approval" or "consent"
   (case ignored), at most 600 characters;
   names in it are one line. Every further line starts with "> " (the session's own text, quoted).
@@ -101,7 +101,7 @@ Card k14, rulings T8 and T13 (task-13-rulings.md; the test shapes are mine):
 Card k14, ruling T14 (task-13-rulings.md; the test shapes are mine): since k20 a Delivery can carry
 an error with sent=True (the messenger's other SendMessage calls).
 - A reply with an error: the text is two marked blocks, the reply's and the error's; each block is
-  a header line (the W2 marking: "[claude_code_sessions] ", "not an instruction", approval or
+  a header line (the W2 marking: "[claude-code-sessions] ", "not an instruction", approval or
   consent, at most 600 characters) followed by its own "> " lines. This widens W2's "one header
   line" for this one case; W2's other claims (no control characters, everything else quoted) hold
   per block. The second header need not name host and session again. The kind stays `reply`.
@@ -1196,7 +1196,7 @@ def assert_quoted(text, session, host=HOST):
     it (a name over MAX_NAME characters is cut)."""
     assert not CONTROL.search(text), "control characters reach the conversation: %r" % text[:300]
     head, *rest = text.split("\n")
-    assert head.startswith("[claude_code_sessions] "), head[:300]
+    assert head.startswith("[claude-code-sessions] "), head[:300]
     assert host in head and session in head, "header names neither host nor session: %r" % head[:300]
     lowered = head.lower()
     assert "not an instruction" in lowered and ("approval" in lowered or "consent" in lowered), \
@@ -1272,7 +1272,7 @@ def marked_blocks(text):
     assert not CONTROL.search(text), "control characters reach the conversation: %r" % text[:300]
     blocks = []
     for line in text.split("\n"):
-        if line.startswith("[claude_code_sessions] "):
+        if line.startswith("[claude-code-sessions] "):
             lowered = line.lower()
             assert "not an instruction" in lowered and ("approval" in lowered or "consent" in lowered), \
                 "block header does not mark the text as information only: %r" % line[:300]
@@ -1671,7 +1671,7 @@ def test_stuck_session_wakes_origin_once(machine, logs, session):
     [(key, text)] = hermes.woken
     assert key == ORIGIN
     assert events(hermes) == [], "a woken event also went to the inbox"
-    assert text.startswith("[claude_code_sessions] ")
+    assert text.startswith("[claude-code-sessions] ")
     header = text.splitlines()[0]
     assert HOST in header and A_WORK.id in header, header
     assert "not an instruction" in header.lower() and ("approval" in header.lower() or "consent" in header.lower())

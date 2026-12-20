@@ -1,5 +1,5 @@
 """Backend of the Claude sessions page (card k106, docs/architecture.md 6.9): routes under
-`/api/plugins/claude_code_sessions/` in the gateway's dashboard app (docs/hermes-interfaces.md 8f).
+`/api/plugins/claude-code-sessions/` in the gateway's dashboard app (docs/hermes-interfaces.md 8f).
 
 - `GET /overview`: the overview of the calling profile's hosts (`overview.Overview.snapshot`); it
   keeps the background poll going for `VIEWER_LEASE_S` (the page's polling fallback).
@@ -21,10 +21,11 @@
   the page can tell a quiet socket from a dead one. A connected socket is a viewer: the poll runs while
   it is open.
 
-Hermes imports this file as the lone module `hermes_dashboard_plugin_claude_code_sessions` (no
-package, so no relative imports, 8f.3). It reaches the plugin package through the agent plugin
-Hermes loaded into this process when that is this folder (then the tools and the page share one
-overview), else it imports this folder itself under a private name. Handlers run on the gateway's
+Hermes imports this file as the lone module `hermes_dashboard_plugin_claude-code-sessions` (after
+the manifest name, `web_server_dashboard.py:1518`; no package, so no relative imports, 8f.3). It
+reaches the plugin package through the agent plugin Hermes loaded into this process when that is
+this folder (then the tools and the page share one overview), else it imports this folder itself
+under a private name. Handlers run on the gateway's
 loop: everything that reads files or runs ssh goes through `asyncio.to_thread`.
 
 Hermes checks no credential on a plugin WebSocket without its sign-in gate (8f.2), so `/events`

@@ -27,6 +27,9 @@ from pathlib import Path
 import pytest
 
 from fakes import (
+    PLUGIN_ID,
+    PLUGINS_ENABLED,
+    PLUGINS_ENTRY,
     FAKE_SSH_WORDS,
     hermes_cwd,
     hermes_missing_reason,
@@ -89,7 +92,7 @@ def run_probe(mode):
     home = Path(tempfile.mkdtemp(prefix="command-", dir=DEV / "test-homes"))
     try:
         (home / "plugins").mkdir()
-        link_package(home / "plugins" / "claude_code_sessions", PACKAGE)
+        link_package(home / "plugins" / PLUGIN_ID, PACKAGE)
         user = home / "user-home"
         bindir = home / "bin"
         user.mkdir()
@@ -100,7 +103,7 @@ def run_probe(mode):
         (home / "agents.json").write_text(json.dumps(AGENTS), encoding="utf-8")
         (home / "claude-code-sessions.yaml").write_text(REGISTRY, encoding="utf-8")
         (home / "config.yaml").write_text(
-            'plugins:\n  enabled: ["claude_code_sessions"]\n  entries:\n    claude_code_sessions:\n'
+            PLUGINS_ENABLED + PLUGINS_ENTRY +
             '      settings:\n        ssh_command: %s\n' % ssh_command_setting(FAKE_SSH_WORDS), encoding="utf-8")
         result_file = home / "result.json"
         env = {**os.environ, "HERMES_HOME": str(home), "HOME": str(user), "FAKE_CLAUDE_AGENTS": str(home / "agents.json")}
@@ -153,7 +156,7 @@ def unfenced_lines(text):
 
 def test_hermes_lists_the_command_for_the_plugin(probe):
     entry = value(probe, "registry")
-    assert entry["plugin"] == "claude_code_sessions"
+    assert entry["plugin"] == PLUGIN_ID
     assert entry["description"].strip() and entry["description"] != "Plugin command"
     assert entry["args_hint"] == "[host]"
     assert entry["busy_policy"] is None, "the command asks hosts over ssh: it waits for the turn like any other"

@@ -20,7 +20,7 @@ Decisions of the test writer (not of the maintainer); the worker takes these (th
 tests/unit/test_page_actions.py, which also names the work functions):
 - The routes are `POST /send {host, session, text}`, `POST /stop {host, session, confirm}`,
   `GET /permissions`, `POST /answer {request_id, decision, message?, confirm?}` under
-  `/api/plugins/claude_code_sessions/`, JSON bodies. Hermes' gate applies: no token is `401` and nothing runs.
+  `/api/plugins/claude-code-sessions/`, JSON bodies. Hermes' gate applies: no token is `401` and nothing runs.
   A GET on a POST route is `404` or `405` and nothing runs.
 - `host` must be an alias of the profile's registry, else `404`, no ssh at all; `session` is a short id,
   name or UUID the host lists, else `404`, nothing sent or stopped. A host that does not answer is `502`.
@@ -53,6 +53,10 @@ from pathlib import Path
 import pytest
 
 from fakes import (
+    PLUGIN_ID,
+    ROUTE_PREFIX,
+    PLUGINS_ENABLED,
+    PLUGINS_ENTRY,
     FAKE_SSH_WORDS,
     hermes_cwd,
     hermes_missing_reason,
@@ -69,7 +73,7 @@ PACKAGE = REPO / "claude_code_sessions"
 DEV = REPO / ".dev"
 VENV_PYTHON = hermes_python()
 PROBE = Path(__file__).with_name("page_actions_probe.py")
-PREFIX = "/api/plugins/claude_code_sessions"
+PREFIX = ROUTE_PREFIX
 
 UUID_OWN = "0b6f2d1e-7a34-4c58-9e21-5d8a3c7f1b90"
 UUID_FOLLOWED = "7e1d94a3-2b6c-4f08-a5d7-91c4e0b83f26"
@@ -144,7 +148,7 @@ def probe():
     home = Path(tempfile.mkdtemp(prefix="page-actions-", dir=DEV / "test-homes"))
     try:
         (home / "plugins").mkdir()
-        link_package(home / "plugins" / "claude_code_sessions", PACKAGE)
+        link_package(home / "plugins" / PLUGIN_ID, PACKAGE)
         user = home / "user-home"
         bindir = home / "bin"
         user.mkdir()
@@ -156,7 +160,7 @@ def probe():
         (home / "agents-all.json").write_text(json.dumps(AGENTS), encoding="utf-8")
         (home / "claude-code-sessions.yaml").write_text(REGISTRY, encoding="utf-8")
         (home / "config.yaml").write_text(
-            'plugins:\n  enabled: ["claude_code_sessions"]\n  entries:\n    claude_code_sessions:\n'
+            PLUGINS_ENABLED + PLUGINS_ENTRY +
             '      settings:\n        ssh_command: %s\n' % ssh_command_setting(FAKE_SSH_WORDS), encoding="utf-8")
         result_file = home / "result.json"
         env = {**os.environ, "HERMES_HOME": str(home), "HOME": str(user),

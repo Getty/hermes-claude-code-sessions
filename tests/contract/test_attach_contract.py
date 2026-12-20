@@ -10,7 +10,7 @@ Not exercised on Windows (the backend here is Linux: the POSIX quoting is what t
 form and the Windows host kind are in tests/unit/test_attach_command.py), not against a real Desktop or Webapp.
 
 Decisions of the test writer (not of the maintainer); the worker takes these (see tests/unit/test_attach_route.py):
-- `GET /api/plugins/claude_code_sessions/attach?host=<alias>&session=<wanted>` answers `{"status": "ok",
+- `GET /api/plugins/claude-code-sessions/attach?host=<alias>&session=<wanted>` answers `{"status": "ok",
   "host": <alias>, "session": <the listed short id>, "command": <str>}`. `command` is
   `attach.attach_command(<the setting ssh_command>, <alias>, <the registry host's os>, <short id>,
   backend_os=attach.backend_os())`: here the fake ssh path, `-t box1 --`, and one login-shell word.
@@ -37,6 +37,10 @@ from pathlib import Path
 import pytest
 
 from fakes import (
+    PLUGIN_ID,
+    ROUTE_PREFIX,
+    PLUGINS_ENABLED,
+    PLUGINS_ENTRY,
     FAKE_SSH_WORDS,
     hermes_cwd,
     hermes_missing_reason,
@@ -53,7 +57,7 @@ PACKAGE = REPO / "claude_code_sessions"
 DEV = REPO / ".dev"
 VENV_PYTHON = hermes_python()
 PROBE = Path(__file__).with_name("attach_probe.py")
-PREFIX = "/api/plugins/claude_code_sessions"
+PREFIX = ROUTE_PREFIX
 
 UUID_ALPHA = "0b6f2d1e-7a34-4c58-9e21-5d8a3c7f1b90"
 UUID_SCRATCH = "7e1d94a3-2b6c-4f08-a5d7-91c4e0b83f26"
@@ -93,7 +97,7 @@ def probe():
     home = Path(tempfile.mkdtemp(prefix="attach-", dir=DEV / "test-homes"))
     try:
         (home / "plugins").mkdir()
-        link_package(home / "plugins" / "claude_code_sessions", PACKAGE)
+        link_package(home / "plugins" / PLUGIN_ID, PACKAGE)
         user = home / "user-home"
         bindir = home / "bin"
         user.mkdir()
@@ -104,7 +108,7 @@ def probe():
         (home / "agents.json").write_text(json.dumps(AGENTS), encoding="utf-8")
         (home / "claude-code-sessions.yaml").write_text(REGISTRY, encoding="utf-8")
         (home / "config.yaml").write_text(
-            'plugins:\n  enabled: ["claude_code_sessions"]\n  entries:\n    claude_code_sessions:\n'
+            PLUGINS_ENABLED + PLUGINS_ENTRY +
             '      settings:\n        ssh_command: %s\n' % ssh_command_setting(FAKE_SSH_WORDS), encoding="utf-8")
         result_file = home / "result.json"
         env = {**os.environ, "HERMES_HOME": str(home), "HOME": str(user), "FAKE_CLAUDE_AGENTS": str(home / "agents.json"),

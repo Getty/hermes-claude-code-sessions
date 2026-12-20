@@ -31,7 +31,7 @@ Steps (A3), each checked on its JSON answer:
 Measurements (A4, recorded, not asserted): is the session listed by `claude agents --json` the
 moment `claude --bg` has returned (k13 G11)? Does a finished/stopped session stay listed until
 `remove` (k15)? Does the finish reach the conversation as a wake text whose header starts with
-`[claude_code_sessions]`? They go, with step timings, to .dev/acceptance-measure/ (git-ignored;
+`[claude-code-sessions]`? They go, with step timings, to .dev/acceptance-measure/ (git-ignored;
 real ids stay there) and are printed (`-s`).
 
 Clean-up (A5), in `finally`, also on failure: every session the test started is stopped and
@@ -186,7 +186,7 @@ class FakeLlm:
 
 
 class FakeCtx:
-    plugin_id = "claude_code_sessions"
+    plugin_id = "claude-code-sessions"
 
     def __init__(self, project):
         self.settings = {}
@@ -478,7 +478,7 @@ def test_acceptance_linux(monkeypatch, capsys):
         measure["a4"]["finished_wake"] = {
             "woken": bool(wake), "count": len(wake),
             "session_key_is_origin": bool(wake) and all(m["session_key"] == KEY for m in wake),
-            "header_starts_with_tag": bool(wake) and all(m["content"].startswith("[claude_code_sessions]")
+            "header_starts_with_tag": bool(wake) and all(m["content"].startswith("[claude-code-sessions]")
                                                          for m in wake),
             "first_line": wake[0]["content"].split("\n", 1)[0].replace(session, "<id>") if wake else None,
             "in_inbox_instead": len(inbox_finished)}

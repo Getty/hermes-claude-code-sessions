@@ -6,7 +6,7 @@ Hermes home), everything under .dev/. One session is started BY HAND with `claud
 project (Haiku, a short `sleep`), never through the plugin. A subprocess runs the pinned Hermes
 (.dev/venv) against the throwaway home (`plugins.enabled` in its config.yaml, registry file with one host
 and one entry for the project), loads the plugin and reads, from the mounted dashboard app,
-`GET /api/plugins/claude_code_sessions/overview` and the first frame of the WebSocket `/events`.
+`GET /api/plugins/claude-code-sessions/overview` and the first frame of the WebSocket `/events`.
 
 Checked: the session is in both, with its short id, name, folder, `entry` (the project's), `state` one of
 Claude Code's, `tracking: foreign` (nobody asked the plugin to track it), `kind: claude`, and the host row
@@ -30,6 +30,8 @@ import uuid
 from pathlib import Path
 
 import pytest
+
+from fakes import PLUGIN_ID, PLUGINS_ENABLED, PLUGINS_ENTRY
 
 pytestmark = [
     pytest.mark.live,
@@ -70,13 +72,13 @@ def test_a_real_session_is_in_the_overview_and_in_the_first_frame(capsys):
                                        "overview check; it is removed after the run.\n", encoding="utf-8")
     (project / ".claude" / "settings.json").write_text(
         json.dumps({"permissions": {"allow": ["Bash(sleep *)"]}}, indent=2) + "\n", encoding="utf-8")
-    (hermes_home / "plugins" / "claude_code_sessions").symlink_to(ROOT / "claude_code_sessions")
+    (hermes_home / "plugins" / PLUGIN_ID).symlink_to(ROOT / "claude_code_sessions")
     (hermes_home / "claude-code-sessions.yaml").write_text(
         "hosts:\n  %s:\n    search_roots: [\"%s\"]\n    commands: [claude]\nentries:\n  live:\n    host: %s\n"
         "    path: %s\n    description: Throwaway project of the overview live check\n"
         % (ALIAS, project.parent, ALIAS, project), encoding="utf-8")
     (hermes_home / "config.yaml").write_text(
-        'plugins:\n  enabled: ["claude_code_sessions"]\n  entries:\n    claude_code_sessions:\n'
+        PLUGINS_ENABLED + PLUGINS_ENTRY +
         '      settings:\n        ssh_command: ["%s"]\n' % FAKE_SSH, encoding="utf-8")
 
     started = []

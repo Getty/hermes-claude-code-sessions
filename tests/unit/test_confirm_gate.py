@@ -26,7 +26,7 @@ Decisions of the test writer (not of the maintainer); the worker takes these nam
   result["description"])`; with `confirm: true` on an action of 11 it takes the approval mark
   (session_id, tool, canonical args) and without one answers `confirm_needed` and does nothing.
 - The hook's `block` message is German, says to call without `confirm` first (text holds "confirm")
-  and the approve `rule_key` starts with `claude_code_sessions` (the plugin name) and holds the
+  and the approve `rule_key` starts with `claude-code-sessions` (the plugin id) and holds the
   `tool_call_id`; two previews with the same `tool_call_id` get different keys.
 """
 from __future__ import annotations
@@ -214,7 +214,7 @@ def test_confirm_with_the_matching_preview_approves_with_its_description(which):
     out = hook(tool, {**args, "confirm": True}, tool_call_id="call_77")
     assert out["action"] == "approve", out
     assert out["message"] == "Dialogtext " + which
-    assert out["rule_key"].startswith("claude_code_sessions"), out["rule_key"]
+    assert out["rule_key"].startswith("claude-code-sessions"), out["rule_key"]
     assert "call_77" in out["rule_key"]
 
 
@@ -351,7 +351,7 @@ def test_rule_key_differs_between_two_previews_with_the_same_tool_call_id(call_i
         keys.append(hook(tool, {**args, "confirm": True}, tool_call_id=call_id)["rule_key"])
     assert keys[0] != keys[1], keys
     for key in keys:
-        assert key.startswith("claude_code_sessions"), key
+        assert key.startswith("claude-code-sessions"), key
         assert call_id in key
 
 

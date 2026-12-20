@@ -191,7 +191,7 @@ Nichts davon wurde unter Windows ausgeführt.
 - **Schlüssel der aufrufenden Unterhaltung:** `gateway.session_context.bound_session_key()` im Handler, nicht als kwarg (§3).
 - **`ctx.llm`:** synchron `complete`/`complete_structured`, async `acomplete`/`acomplete_structured`. Das Modell ist das Hauptmodell oder ein eigener `register_auxiliary_task`-Schlüssel (§4).
 - **`spawn_task`:** nimmt eine Coroutine, kein Callable, und braucht eine laufende Schleife. Aus einem Werkzeug-Handler ist es nicht nutzbar (§2).
-- **Skill:** `ctx.register_skill(name, path, description="", frontmatter=None)` mit `path` auf die `SKILL.md`; heißt danach `claude_code_sessions:<name>` (§1).
+- **Skill:** `ctx.register_skill(name, path, description="", frontmatter=None)` mit `path` auf die `SKILL.md`; heißt danach `<Manifest-name>:<name>`, seit k129 `claude-code-sessions:claude-code-sessions` (§1, §8g).
 - **k13, `HermesHost` (`claude_code_sessions/hermes_host.py`):** benutzt genau `get_config`,
   `state`, `on_unload`, `inject_message(text, role="user", session_key=…)`, `llm.complete(…, task=…)`
   mit `.text` und `register_auxiliary_task` (Schlüssel `claude_code_sessions_judge`), Belege in §1, §3
@@ -335,7 +335,8 @@ dieselbe Probe erneut unter `.dev/scratch/k101-probe/` (alle Fälle der Spalte "
     ohne confirm aufrufen, die Beschreibung dem Nutzer zeigen, dann mit confirm: true und denselben Argumenten."}`;
   - sonst die Vorschau **entnehmen** (einmal gültig), eine Freigabe-Marke für denselben Schlüssel ablegen und
     `{"action": "approve", "message": <gespeicherte description>, "rule_key":
-    "claude_code_sessions:<tool>:<action>:<tool_call_id>:<nonce>"}` zurückgeben; `nonce` ist eine Zufallszahl der
+    "claude-code-sessions:<tool>:<action>:<tool_call_id>:<nonce>"}` zurückgeben (Präfix = Plugin-Kennung, bis k129
+    `claude_code_sessions`, §8g); `nonce` ist eine Zufallszahl der
     Vorschau (`secrets.token_hex(8)`), weil `tool_call_id` nicht einmalig ist (s. o.).
 - Handler: liefert er `confirm_needed`, legt er die Vorschau unter dem Schlüssel ab (überschreibt eine ältere). Mit
   `confirm: true` auf einer Aktion aus §11 nimmt er die Freigabe-Marke desselben Schlüssels; fehlt sie (kein Hook
@@ -504,17 +505,20 @@ sind nur gelesen. Nicht unter Windows ausgeführt.
 
 | Stelle | Woher die Kennung kommt | Beleg | Wie |
 |---|---|---|---|
-| Route `/api/plugins/<id>/` | `name` aus `dashboard/manifest.json`, sonst der Ordnername (`wsd:797`); Präfix `f"/api/plugins/{plugin['name']}"` (`wsd:1525-1529`). Gesucht wird `<plugins>/*/dashboard/manifest.json` im Prozess-Home und in der Hermes-Wurzel (`wsd:569-609`, `:766-814`); `child.is_dir()` folgt einem Symlink. | `wsd:766-814`, `:1525-1529` | gelesen; ausgeführt: vier Routen unter `/api/plugins/claude_code_sessions/` über das verlinkte Paket |
+| Route `/api/plugins/<id>/` | `name` aus `dashboard/manifest.json`, sonst der Ordnername (`wsd:797`); Präfix `f"/api/plugins/{plugin['name']}"` (`wsd:1525-1529`). Gesucht wird `<plugins>/*/dashboard/manifest.json` im Prozess-Home und in der Hermes-Wurzel (`wsd:569-609`, `:766-814`); `child.is_dir()` folgt einem Symlink. | `wsd:766-814`, `:1525-1529` | gelesen; ausgeführt: vier Routen unter `/api/plugins/claude_code_sessions/` über das verlinkte Paket (bis k129; seit k129 `/api/plugins/claude-code-sessions/`, §8g) |
 | Freigabe der Route | Nur ein Nutzer-Plugin in `plugins.enabled` (über seine Schreibweisen: Ordner, Schlüssel, `plugin.yaml`-Name, `_owned`) und nicht in `plugins.disabled` wird importiert (`wsd:1018-1038`, `:1468-1483`); jede Anfrage prüft das erneut (`wsd:1087-1101`, Middleware `ws:429-456`, WebSocket `wsd:1122-1180`). | ebd. | gelesen; ausgeführt: nach Entfernen aus `plugins.enabled` antwortet dieselbe Route `404` |
-| `broadcast_plugin_event` | erstes Argument, `^[a-z0-9_-]{1,64}$`, Draht-Name `plugin.<id>.<event>` | `hermes_cli/plugin_events.py:45`, `:55-68` | ausgeführt: `plugin.claude_code_sessions.sessions.changed`; `claude.code` → `ValueError` |
+| `broadcast_plugin_event` | erstes Argument, `^[a-z0-9_-]{1,64}$`, Draht-Name `plugin.<id>.<event>` | `hermes_cli/plugin_events.py:45`, `:55-68` | ausgeführt: `plugin.claude_code_sessions.sessions.changed` (alter Name; die Regex nimmt auch `claude-code-sessions`); `claude.code` → `ValueError` |
 | Desktop-Hälfte `HermesPlugin.id` | frei im Modul; der Lader prüft nur, dass `id` gesetzt ist und `register` eine Funktion (`D/contrib/runtime-loader.ts:436-438`). Die Doku verlangt Ordnername = `id` (`SDK-Doku:135`, `:2856-2858`); `ctx.rest` hängt `id` an `/api/plugins/` (`D/api/plugins.ts:106-124`), also muss `id` = Manifest-`name` sein, sonst `404`. | ebd. | gelesen |
 | Kopie und `.hermes-package.json` | Electron kopiert `<home>/plugins/<ordner>/` (Wurzel-`plugin.js` vor `desktop/plugin.js`, `E/desktop-plugins-root.ts:325`) nach `<Wurzel-Home>/desktop-plugins/<ordner>/`; der Marker trägt `package` = Ordnername, `source`, `linked`, Herkunft, `version` (`:31-50`, `:429`, `:443-450`). Gesucht wird im Wurzel-Home und in jedem `profiles/*` (`:186-196`, `:755-765`). | ebd. | gelesen |
 | Agent-Modul | `hermes_plugins.<slug>` für den ersten Scope, sonst `…__home_<digest>` (`hermes_cli/plugins_loader.py:924-933`) | ebd. | ausgeführt: `hermes_plugins.claude_code_sessions` |
 
-**`claude_code_sessions` (Unterstrich) ist überall gültig:** Event-Regex oben, Plugin-Socket-Ticket
-`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$` (`hermes_cli/web_session_sockets.py:63`), Electron
-`PLUGIN_ID_RE` (`E/plugin-files-guards.ts:17`), Routenpfad (gelesen; Route und Event ausgeführt). Empfehlung (meine):
-Ordner, `plugin.yaml`-`name`, Manifest-`name` und `HermesPlugin.id` alle `claude_code_sessions`.
+**`claude_code_sessions` (Unterstrich) und `claude-code-sessions` (Bindestrich) sind beide überall gültig:**
+Event-Regex oben, Plugin-Socket-Ticket `^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$` (`hermes_cli/web_session_sockets.py:63`),
+Electron `PLUGIN_ID_RE` (`E/plugin-files-guards.ts:17`), Routenpfad (gelesen; Route und Event mit dem Unterstrich
+ausgeführt, die Route mit dem Bindestrich seit k129 in den Contract-Tests). Bis k129 hießen Ordner, `plugin.yaml`-`name`,
+Manifest-`name` und `HermesPlugin.id` alle `claude_code_sessions`; seit k129 heißt das Plugin `claude-code-sessions`
+(Manifest-`name`, Manifest-`name` der Dashboard-Hälfte, `HermesPlugin.id`, `hermes_host.PLUGIN_ID`), der Paketordner
+im Repository bleibt `claude_code_sessions` (§8g).
 
 **Symlink (`make dev-link`):** Electron listet Paketordner mit `followLinks` (`E/desktop-plugins-root.ts:148-175`,
 `:762`), erkennt den Link (`:431`), vermerkt `linked: true` und kopiert die `desktop/`-Hälfte ohne die
@@ -614,14 +618,16 @@ Punkt 2 ist eine Frage an den Maintainer (siehe unten).
   `plugins.entries.<id>.settings.<key>` (`hermes_cli/plugins_context.py:80-90`). Im Handler geht dasselbe mit
   `hermes_cli.config.load_config_readonly()` (ausgeführt: `ssh_command` = `probe-ssh`, derselbe Wert wie
   `ctx.get_config` in `register`).
-- **`ctx.state` ohne `PluginContext`:** `hermes_cli.plugins_state.PluginState("claude_code_sessions")`
+- **`ctx.state` ohne `PluginContext`:** `hermes_cli.plugins_state.PluginState(<Plugin-Kennung>)`
   (`plugins_state.py:134-147`; `ctx.state` baut dieselbe Klasse mit `manifest.data_namespace`,
-  `plugins_context.py:96-99`). Ausgeführt: gleicher Pfad
+  `plugins_context.py:96-99`). Ausgeführt (unter dem alten Namen): gleicher Pfad
   `plugin-data/agent-plugin-claude_code_sessions-0c8b797d/state.json`, und der Wert, den `register` gesetzt hatte,
-  ist lesbar.
-- **Modulzustand:** `plugin_api.py` wird als eigenes Modul `hermes_dashboard_plugin_claude_code_sessions` importiert
-  (`wsd:1518`, `hermes_cli/plugin_isolation.py:276-295`). Das ist ein Einzeldatei-Spec ohne Paket, also gehen keine
-  relativen Importe (gelesen). Das Agent-Plugin ist ein anderes Modulobjekt,
+  ist lesbar. Seit k129 `PluginState("claude-code-sessions")`, Ordner `agent-plugin-claude-code-sessions-<8hex>`
+  (§8g).
+- **Modulzustand:** `plugin_api.py` wird als eigenes Modul `hermes_dashboard_plugin_<Manifest-name>` importiert, seit
+  k129 `hermes_dashboard_plugin_claude-code-sessions` (`wsd:1518`,
+  `hermes_cli/plugin_isolation.py:276-295`). Das ist ein Einzeldatei-Spec ohne Paket, also gehen keine relativen
+  Importe (gelesen). Das Agent-Plugin ist ein anderes Modulobjekt,
   `hermes_plugins.claude_code_sessions` (§8f.1). Sie teilen sich **keinen** `sys.modules`-Eintrag. Im selben Prozess
   (Startprofil, `in_process`) sieht der Handler das geladene Agent-Modul samt Zustand über `sys.modules`
   (ausgeführt: `MARK` aus `register` gelesen). Für ein anderes Profil (Plugin-Host, anderer Prozess; das Agent-Modul
@@ -860,6 +866,42 @@ offenstehen, der dieses Hermes benutzen kann? Das sind jeder angemeldete Webapp-
 des Gateways, und sie erreichen jede Sitzung auf jedem Host. Oder braucht es eine eigene Schranke, etwa nur das
 Profil, das die Sitzung gestartet hat, oder eine Bestätigung im Dialog? Hermes bietet dafür keine Rechte pro Route
 (gelesen).
+
+## 8g. Umbenennung in `claude-code-sessions` (k129, Teil 1 von k128)
+
+Am Pin v1.0.7 (`364f6582`) gelesen; "ausgeführt" heißt hier: die Contract-Tests unter `tests/contract/` liefen mit dem
+neuen Namen (Wegwerf-Homes in `.dev/test-homes/`, Paket als `plugins/claude-code-sessions` verlinkt). Kein echter
+Desktop-, Webapp- oder Gateway-Lauf. Nicht unter Windows ausgeführt.
+
+| Was | Woran es hängt | Beleg | Wie |
+|---|---|---|---|
+| Schlüssel des Plugins | Manifest-`name` (außerhalb eines Kategorie-Ordners), nicht der Ordnername; daran hängen `plugins.enabled`, `plugins.entries.<id>` (`get_config`, `allow_gateway_injection`) und `ctx.plugin_id` | `hermes_cli/plugins_manifest.py:604-605`, `hermes_cli/plugin_identity.py:48-50`; `plugins_context.py:84`, `:526` | gelesen; ausgeführt (Laden, Einstellungen) |
+| Agent-Modul | `hermes_plugins.<slug>`, der Slug ersetzt `-` durch `_`: bleibt `hermes_plugins.claude_code_sessions` | `hermes_cli/plugins_loader.py:927` | gelesen; ausgeführt |
+| Route und Dashboard-Modul | `/api/plugins/<Manifest-name der Dashboard-Hälfte>/`, Modul `hermes_dashboard_plugin_<name>` (Bindestrich im `sys.modules`-Namen, kein Import über Punkte) | `wsd:1518`, `:1525-1529` | gelesen; ausgeführt (`/api/plugins/claude-code-sessions/…`) |
+| Desktop-Hälfte | `ctx.rest` baut den Pfad aus der JS-`id`; die Ein/Aus-Entscheidung des Nutzers ist unter der `id` gespeichert, ein Paket mit Marker ist standardmäßig aus; angezeigt wird `name`, sonst `id` | `D/api/plugins.ts:115`; `D/contrib/plugins-store.ts:49`, `:76-80`; `D/contrib/runtime-loader.ts:686`, `:476` | gelesen; die Seitenmodule mit Node-Tests (`tests/desktop/`) |
+| `label:` in `plugin.yaml` | angenommen (bekanntes Feld), am Pin nirgends angezeigt | `hermes_cli/plugins_manifest.py:35` | gelesen |
+| Skill | `<Manifest-name>:<name>`, also `claude-code-sessions:claude-code-sessions` | `hermes_cli/plugins_content.py:53-54` | gelesen; ausgeführt |
+| Zustand | `<HERMES_HOME>/plugin-data/agent-plugin-<slug>-<sha256(id)[:8]>/state.json`: alt `agent-plugin-claude_code_sessions-0c8b797d`, neu `agent-plugin-claude-code-sessions-008f524a` | `plugins_state.py:93-101`, `:140-147`; `hermes_cli/plugins_manifest.py:60-69` | gelesen; ausgeführt (`tests/contract/test_state_takeover.py` vergleicht mit Hermes' `PluginState`) |
+| Installation | `hermes plugins install …/claude_code_sessions` legt den Ordner nach dem Manifest-`name` an: `plugins/claude-code-sessions`; die Frage `Enable '<name>' now?` nennt denselben Namen | `hermes_cli/plugins_cmd_install.py:542-557`, `:826`, `:956` | gelesen |
+| Hosts-Datei | fester Name im Home, hängt nicht am Plugin-Namen: `<HERMES_HOME>/claude-code-sessions.yaml` | `claude_code_sessions/hermes_host.py` (`REGISTRY_FILE`) | gelesen |
+
+**Was mitzieht, was bleibt (Vorschlag auf k128, umgesetzt in k129):** Mit der Kennung ziehen Manifest-`name` in
+`plugin.yaml` und `dashboard/manifest.json`, die `id` der Desktop-Hälfte, `hermes_host.PLUGIN_ID`, das Präfix des
+`rule_key` der Freigabe (`confirm_gate.PLUGIN`, §8c) und der Kopf jedes Wecktexts (`[claude-code-sessions]`). Anzeigename
+`Claude Code Sessions` in `plugin.yaml` (`label`), `manifest.json` (`label`), `name` der Desktop-Hälfte, Seitenleiste
+und Seitenüberschrift. Es bleiben: der Paketordner `claude_code_sessions/` im Repository, das Werkzeugset
+`claude_code_sessions`, der Hilfsaufgaben-Schlüssel `claude_code_sessions_judge` (gespeicherte Werkzeugwahl und
+Modellwahl überleben), die Werkzeugnamen, Logger- und Thread-Namen.
+
+**Übernahme des Zustands:** `HermesHost` kopiert beim Laden (in `register`, mit gebundenem Home) die alte
+`state.json` in den neuen Ordner, wenn dort keine liegt (`hermes_host._take_over_state`). Der alte Pfad kommt aus
+Hermes' eigenem `PluginState("claude_code_sessions")`; die neue Datei wird exklusiv angelegt (`open(…, "xb")`, Modus
+0o600 wie `plugins_state.py:195`), nie überschrieben; die alte bleibt. Ein Fehler wird geloggt und kostet das Plugin
+sonst nichts. Nicht abgedeckt (gelesen, meine Einschätzung): ein `PluginState.set` unter der neuen Kennung aus einem
+anderen Prozess genau zwischen seinem Lesen und seinem atomaren Ersetzen (`plugins_state.py:179-195`) würde die Kopie
+ersetzen; Hermes' Sperre (`_locked_plugin_state`) ist privat und wird nicht benutzt. Konfiguration
+(`plugins.enabled`, `plugins.entries.<id>`), Plugin-Ordner und Desktop-Schalter zieht der Handbuch-Schritt um
+(`docs/windows-acceptance.md` §6.5).
 
 ## 9. Gate
 

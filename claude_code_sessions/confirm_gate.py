@@ -29,9 +29,11 @@ import time
 import unicodedata
 from typing import Any
 
+from .hermes_host import PLUGIN_ID
+
 log = logging.getLogger(__name__)
 
-PLUGIN = "claude_code_sessions"
+PLUGIN = PLUGIN_ID  # the first part of every approval rule_key (k129: follows the id)
 CONFIRMING = {"claude_hosts": frozenset({"add", "accept_entries"}),
               "claude_sessions": frozenset({"start", "stop", "remove"})}
 PREVIEW_TTL_S = 30 * 60

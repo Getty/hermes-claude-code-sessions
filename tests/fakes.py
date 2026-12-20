@@ -19,6 +19,10 @@ platform itself.
   only (a `\\r` ends up in the shell's words), scripts get their interpreter in a form Git-Bash can start,
   and a directory is put on a login shell's PATH in the form Git-Bash reads.
 * `hermes_python()`, `hermes_cwd()`, `link_package()`: how the contract tests start the pinned Hermes.
+* `PLUGIN_ID`, `ROUTE_PREFIX`, `PLUGINS_ENABLED`, `PLUGINS_ENTRY`: the plugin's id (k129: `claude-code-sessions`,
+  the manifest name Hermes keys the plugin on), the dashboard route prefix under it, and the two config.yaml
+  fragments that enable it and open its `plugins.entries.<id>` block. The repo's package folder keeps its
+  Python name `claude_code_sessions`, as does the toolset (`PACKAGE_NAME`).
 
 Not exercised on Windows: everything under `if _windows()` was reasoned from the code and from the
 failures of the Windows run of card k107, never run there. Every platform decision reads `sys.platform`
@@ -34,6 +38,11 @@ from pathlib import Path
 
 TESTS = Path(__file__).resolve().parent
 REPO = TESTS.parent
+PLUGIN_ID = "claude-code-sessions"
+PACKAGE_NAME = "claude_code_sessions"
+ROUTE_PREFIX = "/api/plugins/" + PLUGIN_ID
+PLUGINS_ENABLED = 'plugins:\n  enabled: ["%s"]\n' % PLUGIN_ID
+PLUGINS_ENTRY = '  entries:\n    %s:\n' % PLUGIN_ID
 FAKE_SSH = TESTS / "fake_ssh"
 FAKE_SSH_WINDOWS = TESTS / "fake_ssh_windows"
 NO_BASH_REASON = "needs Git for Windows bash for the fake remote"

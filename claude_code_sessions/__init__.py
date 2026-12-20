@@ -61,7 +61,8 @@ def _handler(entry, deps):
 
 
 def _register_skill(ctx) -> None:
-    """The bundled Hermes skill, served as ``claude_code_sessions:claude-code-sessions``.
+    """The bundled Hermes skill, served as ``claude-code-sessions:claude-code-sessions``: Hermes puts the
+    plugin's manifest name before it (k129; pinned Hermes ``hermes_cli/plugins_content.py:53-54``).
 
     A native plugin's skills/ folder is not discovered by itself at the pinned Hermes; only
     ``ctx.register_skill`` lists it. A broken or missing SKILL.md is logged and costs the plugin

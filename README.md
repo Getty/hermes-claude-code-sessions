@@ -74,6 +74,9 @@ the install command:
 hermes plugins install Getty/hermes-claude-code-sessions/claude_code_sessions
 ```
 
+Hermes installs it under the name from its manifest, `claude-code-sessions`: into
+`plugins/claude-code-sessions` in the profile's Hermes home, the folder name above notwithstanding.
+
 Hermes scans every plugin before installing it. Hermes 1.0.7 rates this plugin safe. At
 medium, which leaves the verdict as it is, it notes the ssh calls through `subprocess`, an
 escape-sequence pattern (`hex_encoded_string`) and, in the Windows-host guide, the key files
@@ -83,18 +86,28 @@ shows the findings and asks `Install anyway? Only continue if you trust the sour
 answer `y` after reading them, or pass `--force` where no terminal can ask.
 A DANGEROUS verdict is always blocked.
 
-Hermes then asks `Enable 'claude_code_sessions' now? [y/N]` (or pass `--enable`). Enabling
-later: `hermes plugins enable claude_code_sessions`, which adds the plugin to `plugins.enabled`
+Hermes then asks `Enable 'claude-code-sessions' now? [y/N]` (or pass `--enable`). Enabling
+later: `hermes plugins enable claude-code-sessions`, which adds the plugin to `plugins.enabled`
 in the profile's `config.yaml`.
+
+### Moving from the old name
+
+Earlier builds of the plugin were called `claude_code_sessions` and installed into
+`plugins/claude_code_sessions`. An install under that name is moved by hand: plugin folder,
+`plugins.enabled`, `plugins.entries.claude_code_sessions` and the Desktop switch; the steps are
+in `docs/windows-acceptance.md` section 6.5. The hosts file
+`<HERMES_HOME>/claude-code-sessions.yaml` stays where it is. What the plugin keeps of its
+sessions (its state) it copies over by itself on its first load under the new name, as long as
+the new name has none yet; the old copy is left alone.
 
 ## Settings
 
 `ssh_command`: the ssh program and its fixed arguments as a list, default `["ssh"]` (for
-example Windows' own OpenSSH); edit it with `hermes plugins config claude_code_sessions`.
+example Windows' own OpenSSH); edit it with `hermes plugins config claude-code-sessions`.
 
 ## Sessions page
 
-Hermes Desktop and the Webapp get a page, **Claude sessions** in the sidebar (route
+Hermes Desktop and the Webapp get a page, **Claude Code Sessions** in the sidebar (route
 `/claude-sessions`): every Claude Code session on every host of the profile, grouped by host, with
 its name, folder, entry, state, what it waits for, its age, and whether Hermes started it, follows
 it or neither. A host that does not answer is shown as unreachable with its error; the others are

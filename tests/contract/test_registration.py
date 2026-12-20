@@ -16,14 +16,14 @@ from pathlib import Path
 
 import pytest
 
-from fakes import hermes_cwd, hermes_missing_reason, hermes_python, link_package
+from fakes import hermes_cwd, hermes_missing_reason, hermes_python, link_package, PLUGIN_ID, PLUGINS_ENABLED
 
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = REPO / "claude_code_sessions"
 DEV = REPO / ".dev"
 VENV_PYTHON = hermes_python()
 PROBE = Path(__file__).with_name("hermes_registration_probe.py")
-SKILL = "claude_code_sessions:claude-code-sessions"
+SKILL = PLUGIN_ID + ":claude-code-sessions"
 
 
 @pytest.fixture
@@ -35,8 +35,8 @@ def throwaway_home():
     home = Path(tempfile.mkdtemp(prefix="registration-", dir=DEV / "test-homes"))
     try:
         (home / "plugins").mkdir()
-        link_package(home / "plugins" / "claude_code_sessions", PACKAGE)
-        (home / "config.yaml").write_text('plugins:\n  enabled: ["claude_code_sessions"]\n', encoding="utf-8")
+        link_package(home / "plugins" / PLUGIN_ID, PACKAGE)
+        (home / "config.yaml").write_text(PLUGINS_ENABLED, encoding="utf-8")
         yield home
     finally:
         shutil.rmtree(home, ignore_errors=True)

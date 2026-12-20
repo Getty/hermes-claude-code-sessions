@@ -34,6 +34,8 @@ from pathlib import Path
 
 import pytest
 
+from fakes import PLUGIN_ID, PLUGINS_ENABLED, PLUGINS_ENTRY
+
 pytestmark = [
     pytest.mark.live,
     pytest.mark.skipif(os.environ.get("HCCS_LIVE") != "1", reason="set HCCS_LIVE=1 to start real Claude Code sessions"),
@@ -84,14 +86,14 @@ def test_send_gets_a_reply_and_stop_needs_the_confirm(capsys, tmp_path):
     wrapper = tmp_path / "claude-bote"
     wrapper.write_text("#!/bin/sh\necho $$ >> %s\nexec %s \"$@\"\n" % (shlex.quote(str(pidfile)), shlex.quote(claude)))
     wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
-    (hermes_home / "plugins" / "claude_code_sessions").symlink_to(ROOT / "claude_code_sessions")
+    (hermes_home / "plugins" / PLUGIN_ID).symlink_to(ROOT / "claude_code_sessions")
     (hermes_home / "claude-code-sessions.yaml").write_text(
         "hosts:\n  %s:\n    search_roots: [\"%s\"]\n    commands: [claude, \"%s\"]\n    messenger_command: \"%s\"\n"
         "entries:\n  live:\n    host: %s\n    path: %s\n    description: Throwaway project of the page-actions live check\n"
         "settings:\n  reply_wait_s: 90\n  messenger_timeout_s: 120\n"
         % (ALIAS, project.parent, wrapper, wrapper, ALIAS, project), encoding="utf-8")
     (hermes_home / "config.yaml").write_text(
-        'plugins:\n  enabled: ["claude_code_sessions"]\n  entries:\n    claude_code_sessions:\n'
+        PLUGINS_ENABLED + PLUGINS_ENTRY +
         '      settings:\n        ssh_command: ["%s"]\n' % FAKE_SSH, encoding="utf-8")
 
     started, leftovers, failure = [], [], None

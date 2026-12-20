@@ -46,7 +46,7 @@ class Store:
 
 class Ctx:
     """The part of Hermes' plugin context a HermesHost needs to load and unload."""
-    plugin_id = "claude_code_sessions"
+    plugin_id = "claude-code-sessions"
 
     def __init__(self):
         self.state = Store()

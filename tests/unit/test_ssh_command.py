@@ -32,7 +32,7 @@ ON_PATH = posix_only("a symlink named ssh to the shebang script found on the PAT
 
 class Ctx:
     """The ctx surface `register` and HermesHost use; records tools and the settings read."""
-    plugin_id = "claude_code_sessions"
+    plugin_id = "claude-code-sessions"
 
     def __init__(self, settings=None):
         self.settings = settings or {}

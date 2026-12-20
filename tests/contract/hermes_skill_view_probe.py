@@ -8,6 +8,9 @@ import os
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from fakes import PLUGIN_ID  # noqa: E402
+
 home = Path(os.environ["HERMES_HOME"]).resolve()
 assert ".dev/test-homes/" in home.as_posix(), f"refusing to run against {home}"
 
@@ -15,7 +18,7 @@ from hermes_cli.plugins import get_plugin_manager  # noqa: E402
 from tools.skills_tool import skill_view  # noqa: E402
 
 get_plugin_manager().discover_and_load()
-name = "claude_code_sessions:claude-code-sessions"
+name = PLUGIN_ID + ":claude-code-sessions"
 out = {
     "plain": json.loads(skill_view(name)),
     "guide": json.loads(skill_view(name, file_path="references/windows-host.md")),

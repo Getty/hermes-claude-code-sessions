@@ -53,6 +53,7 @@ from typing import Any
 
 from . import judge as _judge
 from . import permissions, sessions, transcript
+from .hermes_host import PLUGIN_ID
 from .registry import Entry
 from .remote import Remote
 
@@ -160,7 +161,7 @@ def _quote(text, tail: bool = False) -> str:
 
 def _marked(header: str, quoted: str = "") -> str:
     """The header line (one line, ends with the marking), then the quoted session text."""
-    head = "[claude_code_sessions] %s %s" % (header, _MARK)
+    head = "[%s] %s %s" % (PLUGIN_ID, header, _MARK)
     return head + ("\n" + quoted if quoted else "")
 
 
