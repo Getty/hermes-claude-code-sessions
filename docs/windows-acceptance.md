@@ -715,3 +715,169 @@ Claude Code auf `<linux-host-1>` / `<linux-host-2>`: ______ / ______ · Modell-A
 
 Befunde als Karte aufs Board dieses Repositorys (`karr create "…" --body '…'`), ohne Rechnernamen,
 Benutzer, Adressen und Schlüssel: das Board ist öffentlich.
+
+## 9 Seite „Claude sessions“ und `/claude-sessions` (k100)
+
+Nachtrag zu k100 (Teilkarten k106, k108–k111; Entwurf `docs/architecture.md` §6.9, Schnittstellen
+`docs/hermes-interfaces.md` §8f). §1–§8 bleiben, wie sie sind. **Wann fahren:** im Wegwerf-Home nach L
+(und nach M/W, falls gefahren), vor §5, in derselben Test-Shell. Ergebnis in die Tabelle §9.9, auf der
+Hub-Karte zusammen mit §8. Ein Scheitern hier hält §6 nicht auf, solange A–H bestanden haben; es wird
+gemeldet. Wie in §4.0 festhalten, dazu Bildschirmfotos der Seite.
+
+Die Seite zeigt nur Text: Namen, Ordner, Transkript und Freigabe-Texte erscheinen nie als Link, Bild
+oder formatiert. Jede Stelle, wo das anders aussieht, ist ein Befund.
+
+### 9.1 Seite einschalten und finden (k106)
+
+1. Desktop: **Capabilities → Plugins**: die Desktop-Hälfte von `claude_code_sessions` steht dort und ist
+   **aus** (opt-in am Pin, `desktop-plugin-sdk.md:2503-2509`, gelesen). Einschalten.
+2. **Erwartet:** In der Leiste links erscheint der Knopf „Claude sessions“; er öffnet die Seite
+   `/claude-sessions` mit der Überschrift „Claude sessions“, darunter kurz „Asking the hosts…“, dann je
+   Rechner eine Liste (`<linux-host-1>`, `<linux-host-2>` aus C/I). Ohne Rechner: „No hosts registered
+   yet; add one with claude_hosts add.“
+3. Ist die Seite eine Minute offen: **kein Konsolenfenster** blitzt auf (der Hintergrundfaden fragt alle
+   10 s jeden Rechner per `ssh.exe` ab; jedes Fenster ist ein Befund, wie in A3/K).
+4. Seite verlassen (anderer Chat), nach zwei Minuten in einer zweiten PowerShell:
+   `Get-Process ssh -ErrorAction SilentlyContinue` dreimal im Abstand von 15 s. **Erwartet:** keine
+   `ssh`-Prozesse des Backends mehr (Besucher-Frist 60 s, §6.9). Läuft gleichzeitig eine Sitzung aus §4,
+   die der Watcher verfolgt, fragt er weiter ab: dann nur festhalten.
+
+Linux-Gegenstück: `tests/desktop/plugin.test.mjs`, `tests/unit/test_overview.py`,
+`tests/unit/test_overview_socket.py`, `tests/contract/test_overview_contract.py`,
+`tests/live/test_overview_live.py`; Route und Socket in einem echten Gateway mit Webapp unter Linux
+(k106, ausgeführt). Der Desktop selbst nie.
+
+### 9.2 Übersicht ändert sich ohne Neuladen (k106)
+
+1. Seite offen lassen. In der Test-Shell eine fremde Sitzung starten:
+
+   ```powershell
+   OnHost '<linux-host-1>' 'cd ~/hccs-abnahme/probe && claude --bg -n seite --model haiku --permission-mode default -- "Run: sleep 60. Then say done." < /dev/null'
+   ```
+
+2. **Erwartet:** innerhalb von etwa 20 s erscheint `seite` unter `<linux-host-1>`, Kennzeichen `foreign`,
+   mit Zustand und Alter; nach dem Ende wechselt der Zustand ohne Klick. Uhrzeiten festhalten.
+3. Optional, nur wenn ein Rechner sich gefahrlos vom Netz nehmen lässt (ausschalten, WLAN aus): Er
+   erscheint mit Fehler als nicht erreichbar, der andere Rechner bleibt aktuell. Danach wieder ans Netz.
+4. Sitzung `seite` stehen lassen (9.6 braucht eine fremde Sitzung nicht, 9.4 räumt sie weg).
+
+Linux-Gegenstück: `tests/unit/test_overview_socket.py` (Push, Wiederholung nach 10 s Stille, Rückfall),
+`tests/desktop/plugin.test.mjs` (Seite pollt, wenn der Socket schweigt).
+
+### 9.3 Öffnen und mitlesen (k108)
+
+1. Neuer Chat: „Starte im Eintrag `probe` eine Claude-Code-Sitzung mit dem Auftrag: Zähle langsam von 1
+   bis 20, je Zahl eine Zeile, und warte zwischen den Zahlen mit `sleep 2`.“ (Eintrag aus D; Freigaben
+   in diesem Auftrag mit „Run“ beantworten.)
+2. Auf der Seite die neue Sitzung (`own`) anklicken. **Erwartet:** „Reading the transcript…“, dann die
+   Unterhaltung: „User“ mit dem Auftrag, „Claude“ mit den Antworten, Werkzeugaufrufe nur als „Tool“ mit
+   Namen. Solange sie arbeitet, kommen neue Zeilen ohne Klick dazu (etwa alle 5 s).
+3. „Back to all sessions“ führt zurück zur Liste.
+
+Linux-Gegenstück: `tests/unit/test_transcript_route.py`, `tests/desktop/transcript-view.test.mjs`,
+`tests/live/test_transcript_live.py`.
+
+### 9.4 Darin arbeiten: senden, Freigabe, stoppen (k109)
+
+1. Die Sitzung aus 9.3 öffnen (oder neu starten), Feld „Message to this session …“: „Sag nur: angekommen.“
+   → „Send“. **Erwartet:** „Sending…“, dann unter „Reply“ die Antwort, oder „Sent.“, wenn die Antwort
+   länger braucht (sie steht dann im Transkript). Nie „Sent.“ ohne dass die Nachricht im Transkript als
+   „User“ erscheint.
+2. Freigabe einer eigenen Sitzung: neuer Chat, „Starte im Eintrag `probe` eine Claude-Code-Sitzung mit dem
+   Auftrag: Run exactly: touch seite.txt“. Bleibt die Abfrage bei Hermes (Modus `manual`), zeigt die Seite
+   bei dieser Sitzung „Waiting for your permission“ mit Werkzeug und Eingabe als Text, Knöpfe „Allow…“
+   und „Deny“. „Allow…“ → Dialog „Allow Bash?“ → „Allow“. **Erwartet:** die Sitzung läuft weiter,
+   `OnHost '<linux-host-1>' 'ls ~/hccs-abnahme/probe/seite.txt'` findet die Datei. Dieselbe Abfrage in
+   `claude_inbox list` ist danach erledigt.
+3. Bei einer fremden oder verfolgten Sitzung (`seite` aus 9.2, falls noch da, oder `haenger` aus 9.6)
+   gibt es **keine** „Allow…“/„Deny“-Knöpfe.
+4. Stoppen: in einer eigenen Sitzung „Stop session“ → Dialog „Stop this Claude session?“ mit Kennung, Name
+   und Ordner → erst „Abbrechen“ (Sitzung läuft weiter), dann noch einmal → „Stop“. **Erwartet:** Zustand
+   wechselt, die Sitzung ist auf dem Rechner gestoppt (`OnHost '<linux-host-1>' 'claude agents --json'`).
+5. Optional: eine Sitzung, die eine Frage stellt (`AskUserQuestion`): die Seite zeigt die Frage mit
+   Antwortfeld und „Answer“, kein „Allow…“.
+6. Aufräumen: alle Sitzungen dieses Abschnitts stoppen und entfernen (Chat oder `OnHost … 'claude stop
+   <id>; claude rm <id>'`), auch `seite`.
+
+Linux-Gegenstück: `tests/unit/test_page_actions.py`, `tests/contract/test_page_actions_contract.py`,
+`tests/desktop/work-in-session.test.mjs`, `tests/live/test_page_actions_live.py` (k115: dort eine
+bekannte Wettlaufsituation im Test).
+
+### 9.5 Wer die Routen erreicht (k106, §8f.2)
+
+Ohne Token muss jede Route abweisen. Erst `hermes webapp` in der Test-Shell (öffnet den Browser mit einem
+Einmal-Link auf `http://127.0.0.1:9120`; schreibt `webapp.enabled` ins Wegwerf-Home), dann in einer
+**zweiten** PowerShell:
+
+```powershell
+try { Invoke-WebRequest -UseBasicParsing http://127.0.0.1:9120/api/plugins/claude_code_sessions/overview } catch { $_.Exception.Response.StatusCode.value__ }
+```
+
+**Erwartet:** `401`. Im Browser derselben Webapp zeigt die Seite „Claude sessions“ dieselbe Übersicht wie
+der Desktop (Seite, Mitlesen, „Stop session“ mit Dialog genügen hier). Port anders als 9120: den aus der
+Adresszeile nehmen.
+
+Linux-Gegenstück: unter Linux in einem Wegwerf-Home mit echtem Gateway und Webapp: `GET /overview` mit
+Token `200`, ohne `401`, Socket `/events` ohne Token abgewiesen (k106, ausgeführt).
+
+### 9.6 Fremde Sitzung wartet: Befehl kopieren und im Terminal anhängen (k110)
+
+1. Fremde Sitzung, die an einer Freigabe stehen bleibt:
+
+   ```powershell
+   OnHost '<linux-host-1>' 'cd ~/hccs-abnahme/probe && claude --bg -n haenger --model haiku --permission-mode default -- "Run exactly: touch haenger.txt" < /dev/null'
+   ```
+
+2. Auf der Seite `haenger` öffnen, sobald sie `blocked` ist. **Erwartet:** Abschnitt „Waiting at its own
+   terminal“ mit einem Befehl der Form
+   `C:/Windows/System32/OpenSSH/ssh.exe -t <linux-host-1> -- 'bash -lc ''claude attach <id>'''` (ein
+   Pfad mit Leerzeichen kommt als `& '<pfad>' …`; den Befehl im Wortlaut festhalten), Knopf „Copy“ und der Hinweis „Ctrl+` opens the terminal; paste it
+   there.“ Keine „Allow…“/„Deny“-Knöpfe.
+3. „Copy“ → „Copied“. **Ctrl+`** öffnet das Terminal des Desktops. Dort zuerst
+   `$PSVersionTable.PSVersion` (welche Shell: `pwsh` 7.x oder Windows PowerShell 5.1; festhalten), dann
+   einfügen und Enter. **Erwartet:** die Sitzung erscheint im Terminal mit ihrer Freigabe-Abfrage. Dort
+   ablehnen. Kein zweites Fenster, kein Passwort-Prompt außer dem, den ssh sonst auch zeigt.
+4. Dasselbe einmal in **Windows PowerShell 5.1** außerhalb des Desktops (`powershell.exe` aus dem
+   Startmenü): einfügen, Enter, gleiches Ergebnis. Dann `cmd.exe`: Hier ist der Befehl **nicht** gültig
+   (PowerShell-Form); festhalten, was passiert. Das Terminal des Desktops nimmt `cmd` nur, wenn weder
+   `pwsh` noch PowerShell da sind (`apps/desktop/electron/terminal-ipc.ts:124-131`, gelesen).
+5. Steht OpenSSH auch unter `C:/Program Files/OpenSSH/ssh.exe`: optional `ssh_command` in `config.yaml`
+   des Wegwerf-Homes darauf stellen, Desktop neu starten, Schritte 2–3 wiederholen (Leerzeichen im Pfad).
+   Danach zurückstellen und neu starten.
+6. Aufräumen: `OnHost '<linux-host-1>' 'claude agents --json'`, dann `claude stop <id>; claude rm <id>` für
+   `haenger`.
+
+Linux-Gegenstück: `tests/unit/test_attach_command.py` (beide Quotierungen, auch PowerShell als Text),
+`tests/unit/test_attach_route.py`, `tests/contract/test_attach_contract.py`,
+`tests/desktop/attach-command.test.mjs`; der POSIX-Befehl hängte sich unter Linux über `tests/fake_ssh`
+an eine echte `claude --bg`-Sitzung an (k110). Die PowerShell-Form ist unter Linux nie gelaufen.
+
+### 9.7 `/claude-sessions` im Chat (k111)
+
+1. Neuer Desktop-Chat: `/claude-sessions`. **Erwartet:** die Antwort kommt vom Plugin selbst, ohne Werkzeugaufruf im Chat; als Text ein Block je
+   Rechner mit den Sitzungen (oder dem Fehler des Rechners).
+2. `/claude-sessions <linux-host-2>`: nur dieser Rechner. `/claude-sessions gibtsnicht`: „unknown host
+   gibtsnicht; known hosts: …“.
+3. Optional, nur wenn ein Messenger am Gateway hängt: in Telegram `/claude_sessions` (mit Unterstrich).
+   Festhalten, ob Namen mit `_` oder `*` dort formatiert erscheinen (bekannt, k114).
+
+Linux-Gegenstück: `tests/unit/test_command.py`, `tests/contract/test_command_contract.py`.
+
+### 9.8 Hermes Mobile (optional)
+
+Nur mit gekoppeltem Telefon (wie H7): Erscheint dort die Seite „Claude sessions“ oder der Befehl
+`/claude-sessions`? Was am Pin dazu im Code steht: nichts (§8f.5, Mobile nicht im Checkout). Ohne
+Telefon: „nicht gefahren“.
+
+### 9.9 Ergebnisse
+
+| Szenario | Linux-Gegenstück | Ergebnis auf Windows, Build `<sha>` | Notiz |
+|---|---|---|---|
+| 9.1 Seite einschalten, kein Konsolenfenster, ssh endet ohne Besucher | Node-, Unit-, Live-Tests; Webapp k106 | nicht gefahren | |
+| 9.2 Übersicht ohne Neuladen; nicht erreichbarer Rechner | `test_overview_socket.py` | nicht gefahren | |
+| 9.3 Öffnen und mitlesen | `test_transcript_live.py` | nicht gefahren | |
+| 9.4 Senden, Freigabe, Stoppen mit Dialog | `test_page_actions_live.py` | nicht gefahren | |
+| 9.5 Routen ohne Token `401`; Webapp | Gateway + Webapp unter Linux (k106) | nicht gefahren | |
+| 9.6 Attach-Befehl: Copy, Terminal (`pwsh`/5.1), Windows OpenSSH | `test_attach_*`, `fake_ssh` (k110) | nicht gefahren | |
+| 9.7 `/claude-sessions` | `test_command*.py` | nicht gefahren | |
+| 9.8 Hermes Mobile, optional | — | nicht gefahren | |
