@@ -1,0 +1,36 @@
+---
+claimed_at: 2026-12-20T00:56:29Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-20T00:56:35Z
+created: 2026-12-09T05:51:16Z
+id: 90
+priority: low
+started: 2026-12-19T23:51:09Z
+status: done
+tags:
+- windows
+- docs
+title: 'Windows host guide: create the .ssh folder before appending a user key'
+updated: 2026-12-20T00:56:35Z
+---
+
+From the k89 work: for a non-admin account whose %USERPROFILE%\.ssh folder does not exist yet on the Windows host, the guide Add-Content line fails. Microsoft example creates the folder first (New-Item -Force -ItemType Directory). Add that line to the guide step for the user key file. Check: make test.
+
+2026-12-19 23:49 Triage for the Windows acceptance on Hermes Desktop v1.0.7 (hub card agentdev k39): (a) fix on Linux now. Doc line in references/windows-host.md (New-Item -Force -ItemType Directory before Add-Content for a non-admin account), with a guide test. Check: make test.
+
+2026-12-19 23:51 Step 1: red guide test (hccs-test-writer).
+
+2026-12-19 23:59 Step 1 done (hccs-test-writer): red test test_the_user_key_steps_create_the_ssh_folder_before_the_key_is_appended in tests/unit/test_windows_host_guide.py (fails: no code block with the user file creates .ssh first); guard test_the_admin_key_block_stays_as_it_is_without_a_folder_step stays green. Not exercised on Windows.
+
+2026-12-20 00:07 Step 1 done: red tests in tests/unit (test-writer). Step 2: fix to green (hccs-worker).
+
+2026-12-20 00:24 Step 2 done (hccs-worker): references/windows-host.md step 2 splits the key append into two blocks; the non-admin block runs New-Item -Force -ItemType Directory -Path "$env:USERPROFILE\.ssh" | Out-Null before $f/$k/Add-Content; the admin block is unchanged. Target tests 232 passed; make test 1902 passed (pinned Hermes v1.0.7). Not exercised on Windows. Next: review.
+
+Fix in references/windows-host.md (non-admin block with New-Item before Add-Content); test in tests/unit/test_windows_host_guide.py. Step 3: review.
+
+2026-12-20 00:40 Review (hccs-reviewer): PASS. Candidate: uncommitted tree on 54561ca. make test: 1902 passed in 265.55s (pinned Hermes v1.0.7 = 364f6582). Red without fix: in a detached worktree at 54561ca with only the test files copied, test_the_user_key_steps_create_the_ssh_folder_before_the_key_is_appended fails, the admin guard stays green. Guide step 2: New-Item -Force -ItemType Directory before Add-Content in the non-admin block, admin block unchanged; PowerShell correct. Commit split: windows-host.md hunk @@-34/-44 (step 2) + tests/unit/test_windows_host_guide.py; the other windows-host.md hunks belong to k85/k84. Not exercised on Windows.
+
+2026-12-20 00:53 Review passed (hccs-reviewer, make test 1902 passed on the candidate). Step 4: commit (hccs-release-manager).
+
+2026-12-20 00:56 Committed as 5a77abd.
