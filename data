@@ -1,0 +1,33 @@
+---
+class: standard
+completed: 2026-12-20T12:59:33Z
+created: 2026-12-20T10:06:43Z
+id: 114
+priority: medium
+started: 2026-12-20T12:19:35Z
+status: done
+tags:
+- commands
+- security
+title: '/claude-sessions: session names and folders reach chat Markdown unescaped
+  (Telegram renders [x](http://…) as a link)'
+updated: 2026-12-20T13:55:25Z
+---
+
+Found in the review of k111 (k100). claude_code_sessions/command.py prints session name, folder, entry and error text as they are. The Telegram adapter turns the reply into Telegram Markdown (plugins/platforms/telegram/adapter.py at the pin v1.0.7), so a foreign session named [docs](http://example.invalid) shows a clickable link in the chat. docs/architecture.md 6.9 treats session text as content, not instructions; for chat output that means escaping or code-quoting per platform (Telegram, Slack, Discord; Desktop/TUI to check). Decide the form, red test first, then fix. Check: make test.
+
+2026-12-20 12:19 [Vorschlag, k107] Decision (main agent): every answer of /claude-sessions is one fenced code block; inside a fence Telegram, Slack, Discord and Markdown renderers show text literally (no link, image, emphasis). Backticks in foreign text are replaced so a name cannot close the fence. To be confirmed at the pin v1.0.7 by the worker (Telegram adapter and how Hermes renders a command reply per platform); if a platform renders fences differently, escape for it instead. Step 1: red test (test-writer).
+
+2026-12-20 12:26 Step 1 done (test-writer): 6 new unit tests in tests/unit/test_command.py and 1 contract test, red: the answer is not fenced yet; layout tests read the inner text. Step 2: fix (worker), with the rendering checked at the pin.
+
+2026-12-20 12:33 Step 2 (worker): fence in command.py, backticks in foreign text become U+02CB; docs/hermes-interfaces.md 8f.5a. Pin findings: Telegram/Slack/Discord keep a fence literal, the fence also stops MEDIA/local-file attachments; but gateway extract_images (base.py MD_IMAGE_TAG_PATTERN, HTML_IMAGE_TAG_PATTERN) ignores fences, so ![x](http://…/a.png) inside the fence is still sent as an image; Desktop/TUI/CLI show command replies as plain text, so the fence lines are visible there. [Vorschlag, k107] revised decision: fence only where the reply is Markdown (messaging); plain lines on the local plain-text surfaces (Desktop, TUI, CLI), named by the platform value the pin gives the handler; unknown or missing platform -> fenced. On the whole answer, on every surface, the image tags are broken ("![" -> "! [", "<img" -> "< img"), since an image tag can span two fields. Also: the contract test for the unknown host still counts the fence lines. Step 3: tests adjusted (test-writer), then worker again.
+
+2026-12-20 12:42 Step 3 (test-writer): tests for plain on cli/tui/desktop, fenced elsewhere (unknown, empty, None, missing), no Hermes image-tag match on any surface (also across two fields), contract probe through invoke_plugin_command. Step 4 (worker): handler passes platform; plain on cli/tui/desktop, one fence elsewhere; "![" -> "! [", "<img" -> "< img" on the whole answer; 138 passed targeted. Open, own card: platform "local" (session-authority gateway) gets the fail-safe fence. Next: review.
+
+Ready for review (main agent).
+
+2026-12-20 12:55 Review passed (hccs-reviewer): make test on the combined tree of k114/k117/k118/k116/k119, 2493 passed + 109 node tests; mutation runs red. Next: commit (release-manager).
+
+2026-12-20 12:59 Committed as ea3cd25 (release-manager)
+
+2026-12-20 13:55 Windows guide hunk (9.7 expects the code block on Telegram) committed in 34fc37e
