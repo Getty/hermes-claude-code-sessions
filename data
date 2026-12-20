@@ -1,0 +1,30 @@
+---
+class: standard
+completed: 2026-12-20T12:58:57Z
+created: 2026-12-20T12:18:51Z
+id: 118
+priority: low
+started: 2026-12-20T12:19:52Z
+status: done
+tags:
+- desktop
+- windows
+title: 'Attach command: quote every word but program and options under a Windows backend'
+updated: 2026-12-20T13:00:35Z
+---
+
+Found in the hub review of the sessions page (k100, finding 2). claude_code_sessions/attach.py leaves the alias and (Windows host) the session id bare in the PowerShell line; PowerShell reads number-like words as numbers (12e45678, 1kb). No injection; not shown that the external program gets a changed form. Decision: under a Windows backend every word except the program and its options is single-quoted (alias, id, the command after --). Done together with k116 (a test that fails when the PowerShell 5.1 option-word guard is loosened). Red test first. Check: make test.
+
+2026-12-20 12:20 Done together with k116. Step 1: red tests (test-writer) for the quoting and for the PowerShell 5.1 option-word guard.
+
+2026-12-20 12:26 Step 1 done (test-writer): tests/unit/test_attach_command.py, 22 red (alias, id and words after -- not single-quoted on a Windows backend); the PowerShell reader now rejects bare option words 5.1 splits (k116; shown red against a loosened guard). Step 2: fix (worker).
+
+2026-12-20 12:33 Step 2 (worker): attach.py single-quotes every word but program and option words under PowerShell; 22 red tests green. One older test (test_attach_command.py:259) still expects a bare alias and the decision comment at :30 is outdated: back to the test-writer. docs/windows-acceptance.md 9.6 and docs/architecture.md 6.9: main agent.
+
+2026-12-20 12:42 Step 3 (test-writer): test_attach_command.py:259 and the decision comment updated; attach tests 173 passed; mutation check (k116) still red against a loosened guard. Docs (main): windows-acceptance 9.6 and architecture 6.9. Next: review.
+
+Ready for review (main agent).
+
+2026-12-20 12:55 Review passed (hccs-reviewer): make test on the combined tree of k114/k117/k118/k116/k119, 2493 passed + 109 node tests; mutation runs red. Next: commit (release-manager).
+
+2026-12-20 12:58 Committed as 65b9b4e (release-manager)
