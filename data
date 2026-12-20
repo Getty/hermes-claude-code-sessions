@@ -1,0 +1,26 @@
+---
+class: standard
+completed: 2026-12-20T12:58:39Z
+created: 2026-12-20T12:18:46Z
+id: 117
+priority: low
+started: 2026-12-20T12:19:47Z
+status: done
+tags:
+- desktop
+- overview
+title: 'Overview: the background poll keeps running after the plugin unloads'
+updated: 2026-12-20T13:00:29Z
+---
+
+Found in the hub review of the sessions page (k100, range e14171a..05b0552, finding 1). claude_code_sessions/overview.py starts a poll thread while a page is connected (viewer lease); no unload hook ends it. When the plugin is switched off at runtime while a page is still open, ssh keeps being asked every 10 s until the page closes. HermesHost._unload (hermes_host.py) should stop it (stop flag or the like). Whether Hermes closes open plugin sockets on unload is open. Done when a red test shows the thread still running after unload with a lease held, and the fix ends it. Check: make test.
+
+2026-12-20 12:26 Step 1 done (test-writer): tests/unit/test_overview_unload.py, 4 red: the poll thread still runs after _unload with a lease held; a fresh load must poll again. Step 2: fix (worker).
+
+2026-12-20 12:33 Step 2 done (worker): overview.stop_polls() from HermesHost._unload, allow_polls() on load; poll_loop ends before its next tick; reset() clears the flag. Targeted tests 92 passed. Noted: a socket left open across a reload does not restart the poll by itself (stale until the next GET or socket). Next: review.
+
+Ready for review (main agent).
+
+2026-12-20 12:55 Review passed (hccs-reviewer): make test on the combined tree of k114/k117/k118/k116/k119, 2493 passed + 109 node tests; mutation runs red. Next: commit (release-manager).
+
+2026-12-20 12:58 Committed as 5986667 (release-manager)
