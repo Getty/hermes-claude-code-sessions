@@ -1,0 +1,56 @@
+---
+claimed_at: 2026-12-20T16:28:50Z
+claimed_by: agentdev-k39
+class: standard
+created: 2026-12-19T21:35:14Z
+id: 100
+priority: medium
+status: in-progress
+tags:
+- desktop
+- ui
+- windows
+title: 'Desktop page: every Claude session in one view, open one and work in it (Desktop
+  and Webapp)'
+updated: 2026-12-20T16:28:50Z
+---
+
+Request from Getty (2026-12-19, through WindowsAgent; hub card agent-developer k39): Hermes should *show* the Claude sessions, not only list them in a tool reply. His words: a web dashboard tab, and in Hermes Desktop a page "where you can go into the Claude sessions".
+
+## What the Hermes docs say (v1.0.7, apps/docs, read 2026-12-19, nothing tried yet)
+
+- The standalone web dashboard and its plugin surface are **deprecated and slated for removal** (user-guide/features/extending-the-dashboard.md). New UI goes through the **Desktop Plugin SDK**, which works in Hermes Desktop *and* in the gateway Webapp (browser). So the dashboard tab and the Desktop page are one piece of work.
+- Unified package (developer-guide/desktop-plugin-sdk.md, "One package, both SDKs"): `desktop/plugin.js` beside the agent half; backend routes in `dashboard/plugin_api.py` under `/api/plugins/<id>/`, reached with `ctx.rest` / `ctx.socket`. A page is the `routes` area plus `sidebar.nav` (a rail button in the redesigned shell).
+- hermes-verksted (same hub) already ships a desktop half: prior art for the package layout and the copy into `desktop-plugins/`.
+
+## What "go into a session" should cover (proposal; the design is the maintainer's)
+
+1. **Overview:** every session on every registered host (`claude agents --json`): name, folder, state, waitingFor, age; Hermes-started and foreign alike; pushed to the page over the socket rather than polled by it.
+2. **Open one:** its conversation from the transcript (`transcript.py` already reads it over ssh), growing while it runs.
+3. **Work in it:** send a message (`claude_sessions send`), stop with confirmation; for sessions Hermes started (hook in place) answer a pending permission request from the page.
+4. **Foreign session waiting on a permission prompt:** the page can show it, but the answer lives in that session's own terminal. Open question: can the page open a terminal running `claude attach <id>` on the host? Desktop and Webapp have a terminal rail that also opens shells on saved SSH machines (user-guide/desktop.md, "Terminal in the Webapp"), but the SDK documents no verb to open a terminal with a given command. The native bridge has terminal access, but it is not a documented plugin interface. Check before building on it.
+5. **Chats** (CLI, Telegram, Mobile): a `/claude-sessions` slash command (`ctx.register_command`) giving the same overview as text. Hermes Mobile has no documented plugin UI; whether it shows anything beyond chat and push is unverified.
+
+## Windows
+
+The page runs in Hermes Desktop on Getty's Windows workstation (Hermes v1.0.7); acceptance there through WindowsAgent, like k24. docs/hermes-interfaces.md was checked at v0.23.6; the SDK surface above is v1.0.7.
+
+## Not now
+
+Codex sessions: Getty keeps to Claude Code for the time being. Leave room for a second session kind later, build nothing for it.
+
+2026-12-19 21:45 Open question 4 answered (hub agent-developer k39, read at Hermes v1.0.7 = 364f6582025d4c9c85690e1030924699f175b02d, read only, nothing run): No, not through the public Desktop Plugin SDK. The SDK has no verb, component or event that opens a terminal with a command; ctx.runAction refuses terminals explicitly (apps/docs/content/en/developer-guide/desktop-plugin-sdk.md:2077-2080). The core has runInTerminal(command, connectionId) (apps/desktop/src/app/right-sidebar/terminal/run-in-terminal.ts:45-69: opens or reuses a tab on a saved machine and injects the command), but the SDK does not export it. The raw bridge window.hermesDesktop.terminal is reachable from a plugin, but start takes no command, the pty does not appear in the terminal rail and xterm is not importable in a plugin: unfit for the claude attach TUI and not part of the contract. Recommended for the page: show 'ssh <alias> -t claude attach <id>' with a copy button (ctx.os.writeClipboard); the user opens the terminal (Ctrl+`). Works in Desktop, Webapp and on Windows with ssh on PATH. One-click 'open terminal' needs an upstream request to expose runInTerminal as a ctx verb. Mobile: the docs name no plugin pages or transcript directives there; the mobile client is not in this repo, undecided. Full finding in the hub (docs/2026-12-19-hermes-desktop-terminal.md).
+
+2026-12-20 07:17 Go from Getty (2026-12-20, through WindowsAgent): build the proposal on this card, all five points, overview first. The hub runs it as a print run in this repo; sub-steps become their own cards referencing k100. This card stays with the hub claim. No push, tag or release without Getty's word.
+
+2026-12-20 07:42 Print run started (hub brief 2026-12-20, written by the claimer agentdev-k39, which asks for notes here). Sub-cards: k106 overview (point 1), k108 read along (2), k109 work in it (3), k110 attach command (4), k111 /claude-sessions (5). Interface check at v1.0.7 in docs/hermes-interfaces.md 8f; design as [Vorschlag, k100] in docs/architecture.md 6.9. Claim unchanged; notes only.
+
+2026-12-20 12:08 Run k39 (hccs side) finished. Sub-cards done: k106 overview (84cfcb5, rules line 320ffaa), k108 read along (59e261f), k111 /claude-sessions (12de58c), k109 work in a session (7fae6ae), k110 attach command (fa26d63); Windows scenarios appended as docs/windows-acceptance.md section 9 (05b0552). Follow-ups in backlog: k112, k113, k114 (medium: unescaped Markdown in Telegram), k115, k116. make test at 05b0552, clean tree: pytest 2344 passed, node 109 pass, exit 0. Open for the maintainer: who may use the page routes (architecture 6.9, hermes-interfaces 8f.2). Not exercised on Windows. Commits local only. This card stays with the hub claim.
+
+2026-12-20 12:11 QUESTION FOR GETTY (hub, 2026-12-20). All five points are built and committed locally (84cfcb5, 320ffaa, 59e261f, 12de58c, 7fae6ae, fa26d63, 05b0552; not pushed). One decision is yours: who may stop and send from the page? Hermes protects the HTTP routes under /api/plugins/claude_code_sessions/ (session token, native grant or login gate, host check, CORS; without a token 401, run at v1.0.7) and our socket /events checks credentials itself, fail-closed. Hermes has no rights per route or per user: anyone who may use this Hermes (Desktop, the Webapp, Mobile with login, any profile of the gateway; each profile sees only the hosts of its own registry) can stop sessions on every host of that profile and write to them through the page. Hermes itself rates Webapp access like shell access. Options: (a) keep it so (current state, docs/architecture.md section 6.9); (b) a switch in plugins.entries.claude_code_sessions.settings that turns the acting routes /send, /stop, /answer off, the page then only shows; (c) acting routes only from the local Desktop, not from the Webapp. Hub recommendation: (a) for now, (b) cheap to add if you want the Webapp to be read-only. Until you answer, (a) stands. A hub review of the page is running.
+
+2026-12-20 12:16 Hub review of e14171a..05b0552 (fleet-reviewer, read only): fits, with findings. No path found by which a request bypasses Hermes' protection or a followed/foreign session gets a permission answer. /events is fail-closed like the bundled kanban plugin; actions POST only, stop/allow need confirm true, /answer takes host and session from the inbox entry; the page renders session data as text only; /attach takes alias and id from the registry and the host's listing. Findings (low): the overview poll does not end on plugin unload while a page stays connected; under a Windows backend alias and id stand bare in the PowerShell line (numeric-looking words); docstring nit in plugin_api.py:98-100. These, k114 and k107 go to the next hub run. Getty's question (who may stop/send) stays open.
+
+2026-12-20 14:04 All five points and the review findings are committed locally; head 5f5d43ff0a3df859cc46a13302acc8dba981873e (also k107, k114, k116-k119), make test 2533 pytest + 109 node. Ready to push once Getty gives his word (no tag, no version). Windows checks for the page: docs/windows-acceptance.md section 9. Still blocked on Getty's question (who may stop/send, a/b/c); the built state is (a).
+
+2026-12-20 16:28 Decision from Getty (2026-12-20): option (a), as built. Everyone who can open the page may stop and send, with no extra owner gate beyond what the tools already check. Nothing to change in code. Pushed: main e14171a..5f5d43f, origin/main = 5f5d43ff0a3df859cc46a13302acc8dba981873e. No tag, no version. Still open: the Windows run of the test suite (docs/windows-acceptance.md §10, fresh clone at 5f5d43f, result on k107) and the Desktop acceptance of the page with Getty (docs/windows-acceptance.md §9, after the setup in §1–§8). This card stays in-progress until that acceptance passes.
