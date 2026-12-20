@@ -1,0 +1,36 @@
+---
+claimed_at: 2026-12-20T00:56:41Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-20T00:56:47Z
+created: 2026-12-09T02:16:24Z
+id: 85
+priority: medium
+started: 2026-12-19T23:51:15Z
+status: done
+tags:
+- windows
+- start
+title: 'Windows: start a claude.cmd install (npm) or name claude.exe as a requirement'
+updated: 2026-12-20T00:56:47Z
+---
+
+Since k77 the session start on a Windows host runs `claude` natively (CreateProcess), which finds only claude.exe. An npm install puts a claude.cmd shim on PATH; Git-Bash finds it, so `add` lists claude, but start fails with rc 127. Options: resolve the program with `where claude` first and run a .cmd via cmd.exe /d /s /c (quoting!), or name the native installer (claude.exe) as a requirement in docs and in the `add` check. Not exercised on Windows; the VM has claude.exe. Found in k77 review round 2.
+
+2026-12-19 23:50 Triage (agentdev k39): (a) fix on Linux now. [Vorschlag, k39] Name claude.exe from the native installer as the requirement and make claude_hosts add on a Windows host refuse a host where claude resolves only to an npm claude.cmd (error, host not saved, message names the native installer), instead of starting claude.cmd via cmd.exe: cmd.exe interprets & | ^ %VAR% in the prompt, the same quoting trap that keeps claude_with_* off Windows hosts (k83). A host with claude.exe and claude.cmd stays fine (CreateProcess finds claude.exe). Check: make test.
+
+2026-12-19 23:51 Step 1: red tests (hccs-test-writer).
+
+2026-12-19 23:59 Step 1 done (hccs-test-writer): tests/unit/test_claude_exe.py, 4 red of 8 (npm-only Windows host is accepted today; must be error, not saved, message names claude.exe/claude.cmd/npm/native installer). Seam: end-to-end claude_hosts add over fake_ssh_windows, claude.exe present or absent on Git-Bash PATH. Not exercised on Windows.
+
+2026-12-20 00:07 Step 1 done: red tests in tests/unit (test-writer). Step 2: fix to green (hccs-worker).
+
+2026-12-20 00:24 Step 2 done (hccs-worker): discovery.discover_commands asks Git-Bash for claude.exe as well on a Windows host (same command -v call, no extra round trip) and raises the new discovery.NativeClaudeMissing when claude is found but claude.exe is not; tools._ERRORS takes it, so claude_hosts add answers status error and saves nothing (German message names claude.exe, the native installer, npm and claude.cmd). Sentences updated: windows-host.md step 4 and a new bullet in step 6, README Windows step 4. Why discover_commands rather than a separate probe: test_tools.py's fake env stubs discover_commands; a new seam would have needed a test change. Target tests 232 passed; make test 1902 passed (v1.0.7). Not exercised on Windows. Next: review.
+
+Fix: discovery.discover_commands checks claude.exe on Windows hosts, NativeClaudeMissing -> add error; README, windows-host.md, architecture 7.2. Tests tests/unit/test_claude_exe.py. Step 3: review.
+
+2026-12-20 00:40 Review (hccs-reviewer): PASS. make test: 1902 passed (Hermes v1.0.7 = 364f6582). Red without fix at 54561ca: 4 of 8 in test_claude_exe.py fail (npm-only host accepted), the 4 guards green. claude.exe is asked only when remote.os == windows, appended to the same command -v call (no extra ssh round trip); NativeClaudeMissing is raised before permissions.install and save_host, and is in tools._ERRORS, so add answers error and saves nothing. German message names claude.exe, native installer, npm, claude.cmd. Unverified (reasoned only): Git-Bash command -v claude.exe finds the native installer's claude.exe on the inherited Windows PATH, and npm's sh shim 'claude' is what command -v claude finds on an npm-only host. Commit split: discovery.py hunks @@-81 and @@-175/-186, tools.py @@-90, README, test_claude_exe.py are clean; docs/architecture.md (one hunk, 7.2 points 3+4) and windows-host.md @@-108 (step 6, k85 bullet + k84 skipped_roots sentence) are shared with k84. Not exercised on Windows.
+
+2026-12-20 00:54 Review passed (hccs-reviewer, make test 1902 passed on the candidate). Step 4: commit (hccs-release-manager).
+
+2026-12-20 00:56 Committed as 8ac1d87.
