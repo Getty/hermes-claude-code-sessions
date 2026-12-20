@@ -96,7 +96,11 @@ def _overview():
 
 
 def _deps():
-    """The `tools.Deps` of the calling profile: the overview's own, with a `PageHost` behind it."""
+    """The `tools.Deps` of the calling profile's overview: those that first reached `overview.for_deps`
+    for its registry path in this process. With the agent plugin loaded from this folder, its tools or
+    `/claude-sessions` may have got there first, and then a `HermesHost` is behind them; otherwise a
+    `PageHost` an earlier page call built. The `PageHost` `_overview` builds on this call is used only
+    when no overview of that path exists yet."""
     return _overview().deps
 
 
