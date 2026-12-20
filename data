@@ -1,0 +1,37 @@
+---
+claimed_at: 2026-12-20T00:56:53Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-20T00:56:59Z
+created: 2026-12-09T02:06:28Z
+id: 84
+priority: medium
+started: 2026-12-19T23:51:21Z
+status: done
+tags:
+- windows
+- paths
+title: 'Windows: k68 home check, trust keys, scan dedupe and UNC messages for every
+  spelling'
+updated: 2026-12-20T00:56:59Z
+---
+
+Follow-ups from the k77 review (not blocking). B the k68 home/parent rejection on Windows is bypassed by 8.3 short names (C:/Users/JOEXAM~1), a trailing dot or space (Win32 strips them), the junction C:/Documents and Settings/<user>, ::$INDEX_ALLOCATION; text rules close dot/space, short names and junctions need resolving on the host (cygpath -l or comparing the resolved folder). C trusted_in treats a c:/ key as covering C:/ while Claude Code likely looks keys up exactly: verify and align. D scan dedupe is text-exact: C:/Src vs c:/src, ~/dev vs C:/users/<u>/dev give the same folder twice. E a UNC entry gets "not an absolute Windows folder" without naming UNC; a UNC search root is skipped silently. F ~\x is rejected, only ~/x works. Check: make test, live on the Windows test VM for B.
+
+2026-12-19 23:50 Triage (agentdev k39): split. (a) fix on Linux now, the text rules: B trailing dot or space and ':' streams in a component (the k68 home/parent check), D scan dedupe without regard to case (C:/Src vs c:/src, ~/dev vs its C:/Users/<u>/dev spelling), E a UNC entry is rejected with a message naming UNC and a UNC search root is reported instead of skipped silently, F ~\x taken as ~/x. (b) only checkable on Windows, moved to a new card with a handbook step: 8.3 short names and junctions (resolve on the host), and C how Claude Code looks up trust keys (c:/ vs C:/). Check: make test.
+
+2026-12-19 23:51 Step 1: red tests (hccs-test-writer).
+
+2026-12-19 23:59 Step 1 done (hccs-test-writer): red tests in tests/unit/test_windows_paths.py (k84 section: trailing dot/space/colon components, UNC message, ~\x, registry, sessions_for no raise) and new tests/unit/test_windows_scan_k84.py (scan dedupe without case, ~\dev root, skipped_roots for UNC roots in claude_hosts scan, UNC and trimmed start paths rejected before the host is asked). 8.3 names, junctions, trusted_in case stay in k104. Not exercised on Windows.
+
+2026-12-20 00:07 Step 1 done: red tests in tests/unit (test-writer). Step 2: fix to green (hccs-worker).
+
+2026-12-20 00:24 Step 2 done (hccs-worker): paths.norm_windows rejects a component ending in a dot or a space and one holding a colon (reason in the message), says UNC for a //server path (and 'device path' for \\?\ and \\.\), takes ~\x as ~/x. discovery.scan_projects dedupes by casefold on Windows only. tools: new _skipped_roots gives skipped_roots [{root, reason}] in the scan answer and in the add answer too (my decision, same scan). registry, sessions_for and start needed no change: they already go through norm_windows and catch its ValueError. 8.3 names, junctions, trust-key case stay in k104. Target tests 232 passed; make test 1902 passed (v1.0.7). Not exercised on Windows. Next: review.
+
+Fix: paths.norm_windows (trailing dot/space, colon, UNC message, ~\x), discovery scan dedupe on Windows, tools skipped_roots; windows-host.md, architecture 7.2. Tests test_windows_paths.py, test_windows_scan_k84.py. Step 3: review.
+
+2026-12-20 00:41 Review (hccs-reviewer): PASS, with non-blocking notes. make test: 1902 passed (Hermes v1.0.7 = 364f6582). Red without fix at 54561ca: test_windows_scan_k84.py and the k84 section of test_windows_paths.py fail (50 tests), guards green. Host-reported paths: every caller catches the new ValueError (claude_config._norm falls back, sessions._windows_folder gives None, remote_home gives SessionError, scan skips via _placed, permissions.install path is the hook dir), so trust keys, session matching and the hook settings path are not broken; a Win32 path cannot end in dot/space or hold a colon anyway. skipped_roots is sound for add: same norm_windows as the scan, added after a scan_error too. Notes (non-blocking): (1) registry.load now raises for a saved Windows entry whose path ends in dot/space or holds a colon (registry.py:260 via _entry_path), so such an old hosts file is unloadable until edited; fail-loud with entry and line, worth a Changes line. (2) norm_windows does not apply the new component rules to ~/ paths (paths.py:31); start still rejects them after expanding the home (tools.py:557-559), so k68 is not bypassed, but after one ssh call. (3) skipped_roots in the add answer has no test. Commit split: paths.py, discovery.py @@-194/-210, tools.py @@-320/-358/-365, both test files are clean; architecture.md and windows-host.md @@-108 are shared with k85. Not exercised on Windows.
+
+2026-12-20 00:54 Review passed (hccs-reviewer, make test 1902 passed on the candidate). Step 4: commit (hccs-release-manager).
+
+2026-12-20 00:56 Committed as 93d5218.
