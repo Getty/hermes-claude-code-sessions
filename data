@@ -1,0 +1,42 @@
+---
+claimed_at: 2026-12-20T21:58:28Z
+claimed_by: agentdev-k39
+class: standard
+created: 2026-12-20T19:19:57Z
+id: 128
+priority: high
+status: in-progress
+tags:
+- desktop
+- webapp
+- ui
+title: 'Sessions page: name claude-code-sessions, hosts as a column beside their agents,
+  a session opens on its last 100 messages'
+updated: 2026-12-20T21:58:28Z
+---
+
+Getty's wish (2026-12-20, on his own Windows Hermes Desktop after k100 went live there), verbatim:
+
+"also erstmal sollten wir schauen das wir es als claude-code-sessions hinkriegen die anderen haben auch alle :D die ansicht der agent sollte bissel cooler sein, vielleicht so 2 spalten links halt der host und rechts dann die agenten als eigene zeilen. und wenn mehr agenten da sind auch immer schön hochkant der hostname. dann in der ansicht beim agenten, vielleicht nicht ALLES auspacken sondern nur so die letzten 100 nachrichten und DIESE auch schöner darstellen ist ja alles XML so also ne menge da :D und dann halt auch direkt unten anfangen das der user direkt sdieht was das letzte problem war, aber dann ist das schon echt geil, kannste das anpassen? ich hab noch mehr quasi dann fürs handeln aber das ist schonmal erster schritt"
+
+Three parts, as read by WindowsAgent:
+
+1. Name claude-code-sessions. The other plugins on that Hermes carry hyphenated names (hermes-mobile-app-connector, offline-mail, skilletor); this one is claude_code_sessions, and it sticks out in Fähigkeiten -> Plugins. hermes-mobile-app-connector also sets a display label in plugin.yaml (label: Hermes Mobile). A rename touches the manifest name, the install directory, plugins.enabled and plugins.entries.<name> in config.yaml, the API route prefix /api/plugins/<name>/, the Desktop opt-in switch, the handbook (install, rollback, Desktop sections) and existing installs: the handbook needs the step that moves an install from the old name to the new one (config keys, plugin data, hosts file), so nothing registered is lost.
+
+2. Overview of the agents: two columns. Left the host, right its agents, one row each. A host with several agents spans their rows, its name written vertically along them.
+
+3. One agent's view: not the whole transcript, only the last 100 messages, and those rendered properly: today the raw transcript shows a lot of XML (system reminders, command tags, tool results). It opens at the bottom, so the latest message, the last problem, is in view first.
+
+Surfaces: the Desktop page and the Webapp tab, as k100 built them.
+
+Not in this card: Getty has more for acting from the page ("fürs Handeln"); that comes as the next step.
+
+Done when: the three parts work on the Desktop page and the Webapp tab, the suite is green, main is pushed, and the handbook says how an install moves to the new name. WindowsAgent then moves Getty's Windows install over and Getty looks at it.
+
+2026-12-20 19:20 Taken by the hub (agent-developer k39). One run in this repo builds all three parts plus the handbook step for moving an install to the new name; push to main after a green suite, no tag, no version.
+
+2026-12-20 19:23 Print run (hccs side) started from the hub brief 2026-12-20: sub-cards k129 (name claude-code-sessions + move step), k130 (overview in two columns), k131 (last 100 messages, clean, from the bottom). Claim unchanged; notes only.
+
+2026-12-20 21:49 Print run (hccs side) finished. Sub-cards done: k129 name claude-code-sessions + label + state takeover + move step docs/windows-acceptance.md 6.5 (3013a34), k130 overview in two columns and k131 session view, last 100 messages, clean, from the bottom, bounded read-along, with k132 (84236ed). Design docs/architecture.md 6.10 [Vorschlag, k128], pin findings docs/hermes-interfaces.md 8g (v1.0.7, 364f6582). Move step replayed once under Linux in a throwaway home (old 5f5d43f, host kept, state copied, new route answers); PowerShell itself not run. hccs-reviewer: two rounds, all pass; follow-ups k133 (open tool rows collapse past 300 entries, medium), k134, k135 (low). make test at 84236ed, clean tree: 2641 pytest passed, node 149 pass, exit 0. Not exercised on Windows. Commits local only, not pushed.
+
+2026-12-20 21:58 Pushed: main 5f5d43f..84236ed, origin/main = 84236ed42c57c82e068691d2a71f8fb3408de2a3. No tag, no version. Commits: 3013a34 rename to claude-code-sessions with display label 'Claude Code Sessions' and a one-time state takeover (k129), 84236ed overview in two columns with the host name upright from two agents on, session view on the last 100 messages, cleaned up, starting at the bottom, every response capped at 2 MiB (k130, k131, k132). make test re-run by the hub at 84236ed, clean tree: 2641 pytest + 149 node passed, exit 0. Diff checked for private names: none. Moving an install: docs/windows-acceptance.md 6.5 (PowerShell; the hosts file claude-code-sessions.yaml is not touched, the old plugin folder is moved aside, not deleted, rollback in the same section). Run through once on Linux in a scratch home from 5f5d43f; PowerShell itself never ran. After the move the Desktop half is off again and has to be switched on once. Then check per 9.1 and 9.3. Follow-ups in backlog: k133 (medium), k134, k135. Open question for Getty, not blocking: load older messages on request (named in k132)? Not built; the view says older messages are left out.
