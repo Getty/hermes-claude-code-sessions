@@ -1,0 +1,33 @@
+---
+class: standard
+completed: 2026-12-20T21:41:34Z
+created: 2026-12-20T19:23:28Z
+id: 131
+priority: high
+started: 2026-12-20T19:34:06Z
+status: done
+tags:
+- desktop
+- webapp
+- ui
+- transcript
+title: A session opens on its last 100 messages, rendered clean, starting at the bottom
+  (k128 part 3)
+updated: 2026-12-20T21:41:40Z
+---
+
+Part 3 of k128 (hub agentdev-k39). Only the last 100 messages, limited on the host/in the backend (not in the browser), with a note that older ones are left out. Clean: user and assistant text readable; slash commands short as a command; tool calls and results compact and collapsible; system reminders and similar noise hidden or folded. Kinds checked against real Claude Code 2.1.x transcripts on the dev machine (read only, nothing copied; test data synthetic). Session data stays plain text in the DOM (no innerHTML). The view starts at the bottom and stays there on new messages unless the user scrolled up. Red test first (limit, filtering). Check: make test.
+
+2026-12-20 19:27 From WindowsAgent: k132 is the Desktop crash this part fixes. Opening a long session sent its whole transcript and took Getty's Desktop app down (main process lagging 2 to 3 s every few seconds, then gone). So the 100 have to hold on the way in: the route sends only the tail, older messages on request, not a full transcript cut down in the page. Close k132 with this card.
+
+2026-12-20 19:34 Survey of real Claude Code 2.1.337-2.1.353 transcripts done (hccs-worker, read only, nothing copied). Message model [Vorschlag, k128]: one message is a user prompt (also a queued_command attachment from a human), a slash command (one line '/name args'), a bash-mode input, a peer message (isMeta with a cross-session-message tag, shown as 'from <name>'), one assistant text block, one tool call paired with its result by tool_use_id, or a notice (task-notification, interrupted, compact divider). Hidden: thinking, isMeta other than peer messages (skill bodies, system reminders, caveats), attachments except queued_command, system lines except compact_boundary, every non-conversation line type; a system-reminder block left inside shown text is stripped. Tool call collapsed to name plus a one-line summary (Bash description/command, file_path, Agent description, SendMessage to, Skill skill), expanded the shortened input and result, an error mark, [image] for image blocks. Backend: the last 100 messages, a flag that older ones are left out; tool input and result text cut in the backend before HTTP; overlong lines cut on the host into a placeholder that keeps the line number. View: plain text only (no innerHTML, no markdown), starts at the bottom, stays at the bottom on new entries unless the user scrolled up.
+
+2026-12-20 20:35 hccs-worker: red tests green. transcript.py: read_entries in the k131 message model (LAST_MESSAGES 100, TEXT_CAP 4000, SUMMARY_CAP 200, LINE_CAP 256 KiB cut on the host by awk into a numbered placeholder); first read widens 1000 lines, then only the earlier lines (x3, x4 total) until 101 messages or the file start. plugin.js: isEntry for all kinds, ToolCall row (click toggles input+result, error badge), omitted note, scroll box that starts and stays at the end. make test: pytest 2607 passed, node 146 pass.
+
+2026-12-20 20:35 Ready for review (not committed). Changed: claude_code_sessions/transcript.py (read_entries, _READ_LINES with host-side line cap, message model, window), claude_code_sessions/desktop/plugin.js (conversation part only: isEntry, isTranscript, ToolCall, Entry, Conversation scroll box, header comment). make test: pytest 2607 passed, node 146 pass, exit 0. Hermes v1.0.7 (364f658). Not exercised on Windows (Git-Bash awk path reasoned, the Windows fake passes), not in a real Desktop, themes not looked at.
+
+2026-12-20 21:09 Caps round: TALK_CAP 20000 for user/assistant/peer text, MAX_WINDOW 16000 lines for the first read (red tests, then build). Review (hccs-reviewer): back. High: a read from the mark has no limit (transcript.py read_entries after-branch; plugin.js appends forever) - a conversation left open overnight gets everything since the mark in one answer (3000 tool calls -> 6000 entries, ~24 MB), the k132 pattern again. Medium: the first answer is not bounded: command name/args, bash command, task-notice text, compact text and peer from are uncapped (19.5 MB measured with 100 lines of 200 KB), and TALK_CAP counts characters, not bytes (100 x 20000 CJK chars = 5.9 MB). Low: the result-drop rule in _last_messages and the reset-scroll rule in plugin.js have no test; PageHost does not take the old state over. Next: red tests, then build.
+
+Reviewed by hccs-reviewer (second round: all pass; make test on the exact tree 2641 pytest + 149 node, exit 0). Ready for the commit by hccs-release-manager.
+
+2026-12-20 21:41 Committed: 84236ed (release-manager); 3013a34 = rename and takeover (k129), 84236ed = overview columns and session view (k130-k132). Not pushed.
