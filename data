@@ -1,0 +1,31 @@
+---
+class: standard
+completed: 2026-12-20T10:07:27Z
+created: 2026-12-20T07:41:22Z
+depends_on:
+- 106
+id: 108
+priority: high
+started: 2026-12-20T09:03:30Z
+status: done
+tags:
+- desktop
+- ui
+title: 'Open a session on the page and read along: its conversation from the transcript,
+  growing while it runs (k100 point 2)'
+updated: 2026-12-20T10:07:32Z
+---
+
+Part of k100, point 2. Design: docs/architecture.md 6.9 (Mitlesen). A click on a session opens its conversation from the transcript (transcript.py over ssh): user and assistant text, tool calls by name only; last 200 entries, then only what was added (line mark); refetch on overview change and every 5 s while working. Session text is content, rendered as plain text (no Markdown, no HTML, no links or images). Check: make test.
+
+2026-12-20 09:29 Step 1 (failing tests) written, all red for the missing feature: tests/unit/test_transcript_entries.py (32), tests/unit/test_transcript_route.py (13), tests/contract/test_transcript_contract.py + transcript_probe.py (19), tests/desktop/transcript-view.test.mjs (20 of 21 red; the 21st guards 'nothing read before a click'), tests/live/test_transcript_live.py + transcript_live_probe.py (HCCS_LIVE=1, red: GET /transcript 404, session cleaned up). Names fixed by the tests: transcript.read_entries(remote, session, after=None) -> {entries, mark, reset}; plugin_api._read_transcript(host, session, after) behind GET /transcript; page: clickable row, back control (/back/i), ctx.rest('/transcript?host=&session=[&after=]'). Details in the test docstrings. Next step: worker. Card stays in-progress.
+
+2026-12-20 09:31 Step 2 (build) started by hccs-worker: transcript.read_entries (one ssh call: wc -l for the mark, then tail|head of only the lines after the mark; first read widens a tail window until 200 entries or the file start), GET /transcript in plugin_api via the overview's cached listing, in-page conversation view in plugin.js. Checked against Hermes pin 364f6582.
+
+2026-12-20 09:44 Step 2 (build) done by hccs-worker, Hermes pin 364f6582. Changed: transcript.py (read_entries; _transcript_path shared with read_result; one ssh call per read: wc -l gives the mark, tail|head sends only lines after it; first read widens a 1000-line tail x4 until 200 entries or file start), dashboard/plugin_api.py (GET /transcript -> _read_transcript via asyncio.to_thread; host checked against the registry before any ssh, session from the overview's listing reused while <5 s, 404/422/502), desktop/plugin.js (row is role=button, in-page conversation view, Back to all sessions, 5 s interval while working, read on frame change, one question at a time), README Sessions page. Checks: k108 pytest files 64 passed (32+13+19); node --test tests/desktop 47/47; make test 5 failed 2032 passed, the 5 all tests/unit/test_ssh_command.py, AttributeError Ctx has no register_command from k111's __init__.py (not k108). Live test red, not from this code: the bg session it starts blocks on Claude Code's 'new MCP servers found in this project' dialog and writes no transcript (seen in claude logs); with --strict-mcp-config a hand-run session replied and read_entries read its real transcript (user l.13, assistant PONG l.51, mark 63; from mark empty; past end reset). Test-writer fix suggested: add --strict-mcp-config to the live test's claude --bg. Own decisions: interactive session without state counts as working when busy; a frame change during a pending read is asked again after it. Not exercised on Windows.
+
+2026-12-20 09:55 Test fix: tests/live/test_transcript_live.py starts claude --bg with --strict-mcp-config --mcp-config '{"mcpServers":{}}' (as test_messenger_live.py does), so the MCP-servers dialog no longer blocks. HCCS_LIVE=1 run green (1 passed, 14.8s; 2 entries, mark 63); claude agents --json 16 listed / 9 background before and after, none left. Not exercised on Windows.
+
+2026-12-20 10:06 Review (hccs-reviewer, noted by main): PASS. make test 2037 pytest + 47 node green, exit 0; live transcript + overview tests green, no session left. Nits filed as k113.
+
+2026-12-20 10:07 Committed as 59e261f, local only (not pushed).
