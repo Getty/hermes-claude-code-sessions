@@ -90,7 +90,7 @@ _NOT_NAME_CHAR = re.compile(r"[^A-Za-z0-9._-]+")
 
 # Expected failures of the modules below: reported as `error` with their text.
 _ERRORS = (RemoteError, RegistryError, SessionError, HookError, TranscriptError, ValueError,
-           discovery.GitForWindowsMissing, discovery.LoginShellError)
+           discovery.GitForWindowsMissing, discovery.LoginShellError, discovery.NativeClaudeMissing)
 
 
 @dataclass(frozen=True)

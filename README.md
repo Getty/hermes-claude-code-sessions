@@ -117,7 +117,8 @@ up yourself, in an administrator PowerShell; Hermes runs no admin command:
    permission requests, long prompts and `localhost` were not yet run with it. PowerShell 7
    (pwsh) is untested.
 4. Git for Windows, and Claude Code from the native installer (`claude.exe`), run once by hand
-   to log in. An npm install (`claude.cmd`) cannot be started yet.
+   to log in. `claude.exe` is required: an npm install (`claude.cmd`) cannot be started
+   natively, and `add` refuses a host that has only that.
 5. Ask Hermes to take the host up: `claude_hosts` `add` checks all of this and says what is
    missing.
 

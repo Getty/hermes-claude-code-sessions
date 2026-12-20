@@ -81,6 +81,21 @@ class LoginShellError(Exception):
     """A posix host whose login shell bends the command line, or one without bash."""
 
 
+# A Windows host where Git-Bash finds claude only as npm's shims (k85): a session starts claude
+# natively there (k77), and CreateProcess runs only claude.exe; claude.cmd would need cmd.exe,
+# which reads & | ^ %VAR% in the prompt.
+NATIVE_CLAUDE_MESSAGE = (
+    "Auf %s findet Git-Bash claude, aber kein claude.exe auf dem PATH (etwa nur die npm-Installation mit "
+    "claude.cmd). Eine Sitzung startet claude dort nativ, und das geht nur mit claude.exe vom nativen "
+    "Installer (Schritt 4 der Windows-Anleitung); claude.cmd bräuchte cmd.exe, das & | ^ %%VAR%% im Auftrag "
+    "auswertet. Der Nutzer richtet Claude Code auf %s mit dem nativen Installer ein, dann erneut add; die "
+    "Installation ist nicht Teil dieses Werkzeugs.")
+
+
+class NativeClaudeMissing(Exception):
+    """A Windows host whose claude is not claude.exe (an npm install, `claude.cmd`)."""
+
+
 def check_login_shell(remote: Remote) -> None:
     """Raise LoginShellError unless SHELL_PROBE comes back byte for byte; ssh's own failures stay
     a RemoteError."""
@@ -175,7 +190,8 @@ def _bash(remote: Remote, script: str, *args: str, timeout: float = 30):
 
 
 def discover_commands(remote: Remote) -> list[str]:
-    """`claude` (if present) first, then the confirmed `claude_with_*` starters, sorted."""
+    """`claude` (if present) first, then the confirmed `claude_with_*` starters, sorted. A Windows
+    host where Git-Bash finds `claude` but no `claude.exe` raises NativeClaudeMissing (k85)."""
     candidates: set[str] = set()
 
     doctor = _bash(remote, 'command -v ack-doctor >/dev/null 2>&1 && exec ack-doctor; exit 0')
@@ -186,7 +202,10 @@ def discover_commands(remote: Remote) -> list[str]:
     candidates.update(parse_compgen(compgen.out))
 
     ordered = ["claude", *sorted(candidates)]
-    confirmed = set(_bash(remote, _CONFIRM, *ordered).out.splitlines())
+    windows = remote.os == "windows"
+    confirmed = set(_bash(remote, _CONFIRM, *ordered, *(["claude.exe"] if windows else [])).out.splitlines())
+    if windows and "claude" in confirmed and "claude.exe" not in confirmed:
+        raise NativeClaudeMissing(NATIVE_CLAUDE_MESSAGE % (remote.host, remote.host))
     return [c for c in ordered if c in confirmed]
 
 

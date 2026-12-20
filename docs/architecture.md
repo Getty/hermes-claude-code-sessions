@@ -640,8 +640,11 @@ Entscheidung (meine, vorläufig; Bericht „Offene Fragen"):
    Sitzungen sie geerbt hätten (gemessen). Der Bootstrap setzt deshalb nichts in der Umgebung eines
    Programms. Ein Auftrag ist durch die Windows-Befehlszeile begrenzt (32 767 Zeichen). Starter
    `claude_with_*` sind unter Windows ein Bash-Skript mit `.cmd`-Hülle und lassen sich nicht nativ
-   starten; ein Start damit wird auf einem Windows-Rechner abgelehnt (k83). Nur `reg query` beim
-   Erkennen läuft ebenfalls direkt über den Bootstrap.
+   starten; ein Start damit wird auf einem Windows-Rechner abgelehnt (k83). Aus demselben Grund
+   startet das Plugin keine npm-Installation (`claude.cmd`; `cmd.exe` deutet `& | ^ %VAR%` im
+   Auftrag): Vorausgesetzt ist `claude.exe` vom nativen Installer, und `add` lehnt einen
+   Windows-Rechner ab, auf dem Git-Bash `claude` findet, aber kein `claude.exe` (k85). Nur
+   `reg query` beim Erkennen läuft ebenfalls direkt über den Bootstrap.
 4. **Pfade.** Ein Eintrag auf einem Windows-Rechner wird als `C:/…` gespeichert (Laufwerk groß,
    Schrägstriche vorwärts; die Form der Schlüssel in `~/.claude.json`); `C:\…` und `/c/…` werden
    beim Aufnehmen und Vergleichen in diese Form gebracht. Sitzungen werden ihrem Eintrag über diese

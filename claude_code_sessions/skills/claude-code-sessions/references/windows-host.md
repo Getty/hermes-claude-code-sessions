@@ -84,8 +84,9 @@ prompts and `localhost`. PowerShell 7 (pwsh) is untested.
 - **Git for Windows** (gives Git-Bash). The plugin needs it: its scripts run in Git-Bash, and
   Claude Code uses it for its Bash tool.
 - **Claude Code from the native installer** (`irm https://claude.ai/install.ps1 | iex` in
-  PowerShell, no admin needed), so that `claude.exe` is on the PATH. An npm install (`claude.cmd`)
-  cannot be started yet: `add` accepts it, but a session start fails.
+  PowerShell, no admin needed), so that `claude.exe` is on the PATH. It is required: a session
+  starts `claude.exe` natively, and an npm install (`claude.cmd`) cannot be started that way, so
+  `add` refuses a host where it finds no `claude.exe`, only npm's `claude.cmd`.
 - **Claude Code logged in once**: the user runs `claude` by hand one time and logs in.
 
 ## 5. Hermes on the same Windows machine
@@ -118,6 +119,8 @@ profile (`%USERPROFILE%`) and saves the host. What it can report, and the fix:
   reinstall Git for Windows with its installer, then `add` again.
 - Claude Code missing on the host (`claude` not found): install it with the native installer
   (step 4); check with `ssh user@host claude --version`.
+- `claude` found, but no `claude.exe` on the PATH (only an npm install, `claude.cmd`): install
+  Claude Code with the native installer (step 4), then `add` again; the host is not saved until then.
 - `warning` that the messenger command does not answer: its test call (`claude -p --model haiku`)
   either ended with an error, most often because Claude Code is not logged in (the user runs
   `claude` by hand once and logs in), or gave no answer within 120 seconds (timeout: a slow
