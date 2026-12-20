@@ -1,0 +1,15 @@
+---
+class: standard
+created: 2026-12-20T12:55:37Z
+id: 123
+priority: low
+status: backlog
+tags:
+- commands
+- security
+title: '/claude-sessions on Slack: does Slack render <url|text> inside a code block
+  as a link'
+updated: 2026-12-20T12:55:37Z
+---
+
+Found in k114. Slack format_message at the pin v1.0.7 sets fenced blocks aside but leaves Slack link syntax <https://…|Text> raw inside them (docs/hermes-interfaces.md 8f.5a). If Slack shows it as a link inside a code block, a session name could carry a disguised link on Slack. Check against a real Slack workspace or Slack documentation; if it links, break "<http" in foreign text for slack. Check: make test.
