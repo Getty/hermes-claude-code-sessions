@@ -120,6 +120,11 @@ session Hermes follows or did not start gets no such buttons: its requests stay 
 started it. Nothing is sent, stopped or answered without your click. Anyone who may use this
 Hermes (locally, or through the Webapp with its sign-in) can do this.
 
+When such a followed or foreign session waits (`blocked`), its conversation shows the command that
+opens it in a terminal, `<ssh_command> -t <host> -- … claude attach <id>`, quoted for the shell of
+the machine Hermes runs on (PowerShell on Windows), with **Copy**; paste it into the terminal that
+Ctrl+` opens and answer there. The page itself opens no terminal.
+
 Both halves are opt-in, as Hermes intends: the page appears once you switch the plugin on in
 Desktop under **Capabilities → Plugins**, and it gets its data only while the plugin is in
 `plugins.enabled` of the profile's `config.yaml` (the same switch as the tools). The hosts are

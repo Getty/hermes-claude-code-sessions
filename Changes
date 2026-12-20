@@ -222,3 +222,7 @@ Revision history for hermes-claude-code-sessions
     or denied with a reason, and a question of the session is answered in
     a text field; followed and foreign sessions get no such buttons. Not
     exercised on Windows.
+  - Sessions page: a followed or foreign session that waits shows the
+    command to attach to it from a terminal (ssh -t, quoted for the shell
+    of the machine Hermes runs on) with a Copy button and the hint that
+    the terminal opens with Ctrl+`. Not exercised on Windows.

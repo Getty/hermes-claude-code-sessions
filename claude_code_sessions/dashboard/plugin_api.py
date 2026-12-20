@@ -6,6 +6,8 @@
 - `GET /transcript?host&session[&after]`: a session's conversation from its transcript (card k108,
   `transcript.read_entries`); `session` is a short id, name or UUID the host lists, and the transcript's
   cwd and UUID come from that listing, never from the query.
+- `GET /attach?host&session`: the command that leads into a listed session, for the page to show and
+  copy (card k110, `attach.attach_command`); session resolved as for `/transcript`, nothing is run.
 - `POST /send {host, session, text}`, `POST /stop {host, session, confirm}`, `GET /permissions`,
   `POST /answer {request_id, decision, message?, confirm?}`: working in a session (card k109,
   docs/architecture.md 6.9 "Darin arbeiten"), over the tools' code (`tools.page_*`). What is typed is the
@@ -118,16 +120,14 @@ async def get_overview():
         raise HTTPException(status_code=500, detail="%s: %s" % (type(exc).__name__, exc)) from None
 
 
-def _read_transcript(host: str, session: str, after: int | None) -> dict:
-    """The answer of `GET /transcript`: the host must be in the calling profile's registry (else 404, no
-    ssh), the session one the host lists (the overview's listing, reused while fresh; else 404). A host
-    that does not answer, or a transcript that cannot be read, is a 502."""
-    package = _package().__name__
-    registry = importlib.import_module(package + ".registry")
-    transcript = importlib.import_module(package + ".transcript")
-    remote = importlib.import_module(package + ".remote")
+def _listed(host: str, session: str):
+    """`(overview, registry host, SessionInfo)` of `session` (short id, name or UUID) on `host`: the host
+    must be in the calling profile's registry (else 404, no ssh), the session one the host lists (the
+    overview's listing, reused while fresh; else 404). A host that does not answer is a 502."""
+    registry = importlib.import_module(_package().__name__ + ".registry")
     found = _overview()
-    if host not in registry.load(found.deps.registry_path).hosts:
+    known = registry.load(found.deps.registry_path).hosts.get(host)
+    if known is None:
         raise HTTPException(status_code=404, detail="unknown host %r" % host)
     answer = found.hosts(host=host)[0]
     if answer.error is not None:
@@ -135,6 +135,16 @@ def _read_transcript(host: str, session: str, after: int | None) -> dict:
     info = next((i for i, _owner in answer.sessions if session in (i.id, i.name, i.session_id)), None)
     if not session or info is None:
         raise HTTPException(status_code=404, detail="%s lists no session %r" % (host, session))
+    return found, known, info
+
+
+def _read_transcript(host: str, session: str, after: int | None) -> dict:
+    """The answer of `GET /transcript` for a listed session (`_listed`); a transcript that cannot be read
+    is a 502."""
+    package = _package().__name__
+    transcript = importlib.import_module(package + ".transcript")
+    remote = importlib.import_module(package + ".remote")
+    found, _known, info = _listed(host, session)
     try:
         read = transcript.read_entries(found.deps.remote(host), info, after)
     except (remote.RemoteError, transcript.TranscriptError, ValueError) as exc:
@@ -150,6 +160,31 @@ async def get_transcript(host: str, session: str, after: int | None = Query(defa
         raise
     except Exception as exc:
         log.warning("claude_code_sessions: the transcript read failed", exc_info=True)
+        raise HTTPException(status_code=500, detail="%s: %s" % (type(exc).__name__, exc)) from None
+
+
+def _read_attach(host: str, session: str) -> dict:
+    """The answer of `GET /attach` (card k110): the command that attaches a listed session (`_listed`),
+    built from the setting `ssh_command`, the registry host's os and the listed short id, quoted for the
+    shell of the machine this backend runs on. Nothing runs it here."""
+    attach = importlib.import_module(_package().__name__ + ".attach")
+    found, known, info = _listed(host, session)
+    try:
+        command = attach.attach_command(found.deps.hermes.ssh_command(), host, known.os, info.id,
+                                        backend_os=attach.backend_os())
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail="%s: no attach command: %s" % (host, exc)) from None
+    return {"status": "ok", "host": host, "session": info.id, "command": command}
+
+
+@router.get("/attach")
+async def get_attach(host: str, session: str):
+    try:
+        return await asyncio.to_thread(_read_attach, host, session)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        log.warning("claude_code_sessions: building the attach command failed", exc_info=True)
         raise HTTPException(status_code=500, detail="%s: %s" % (type(exc).__name__, exc)) from None
 
 

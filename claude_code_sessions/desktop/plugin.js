@@ -24,6 +24,13 @@
 // offers Allow (through a ConfirmDialog showing tool and input) and Deny; followed and foreign sessions
 // get no answer controls, their requests stay with their starter (k46). Nothing is posted without a click.
 //
+// A followed or foreign session that is blocked waits on someone at its own terminal (card k110): its view
+// asks `ctx.rest('/attach?…')` once for the command that leads into it (`ssh -t <alias> -- … claude attach
+// <id>`, quoted by the backend for the shell of its machine) and shows it as text with a Copy button
+// (`ctx.os.writeClipboard`, nothing copied without a click) and the hint that Ctrl+` opens the terminal.
+// The page opens no terminal itself. The command goes when the session stops being blocked; a new block
+// asks again.
+//
 // Everything a session or a host reports (name, folder, state, waitingFor, errors, the transcript, a
 // reply, a permission request) is content, not markup: it is rendered as React text children or plain
 // string props only, never as HTML, Markdown, a link or an image.
@@ -597,6 +604,101 @@ function StopControl({ ctx, host, id, name, folder }) {
   })
 }
 
+/** Whether a session waits on someone at its own terminal: followed or foreign, and blocked (k110). */
+function waitsElsewhere(session) {
+  return !!session && (session.tracking === 'followed' || session.tracking === 'foreign') && session.state === 'blocked'
+}
+
+/** The command that leads into a waiting followed or foreign session, with Copy and the terminal hint. */
+function AttachCommand({ ctx, host, id, waitingFor }) {
+  const [got, setGot] = useState({ command: null, error: null })
+  const [copied, setCopied] = useState(null) // null: no click yet; true: copied; false: copy it by hand
+  const alive = useRef(true)
+
+  useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
+
+  useEffect(() => {
+    let gone = false
+    ctx.rest(`/attach?host=${encodeURIComponent(host)}&session=${encodeURIComponent(id)}`).then(
+      data => {
+        if (gone) return
+        const command = data !== null && typeof data === 'object' ? data.command : null
+        setGot(
+          typeof command === 'string' && command
+            ? { command, error: null }
+            : { command: null, error: 'The backend sent no command for this session.' }
+        )
+      },
+      err => {
+        if (!gone) setGot({ command: null, error: errorText(err) })
+      }
+    )
+    return () => {
+      gone = true
+    }
+  }, [ctx, host, id])
+
+  const copy = () => {
+    const command = got.command
+    if (!command) return
+    let written
+    try {
+      written = ctx.os.writeClipboard(command)
+    } catch (err) {
+      written = Promise.reject(err)
+    }
+    Promise.resolve(written).then(
+      ok => {
+        if (alive.current) setCopied(ok === true)
+      },
+      () => {
+        if (alive.current) setCopied(false)
+      }
+    )
+  }
+
+  const { command, error } = got
+  return jsxs('section', {
+    className: 'flex min-w-0 flex-col gap-2',
+    children: [
+      jsx('h2', { className: 'text-sm font-semibold', children: 'Waiting at its own terminal' }),
+      jsx('div', {
+        className: 'whitespace-pre-wrap break-words text-xs text-muted-foreground',
+        children: `It waits for ${text(waitingFor) || 'an answer'}, which only its own terminal can give. Open it there:`
+      }),
+      error ? jsx('div', { className: 'whitespace-pre-wrap break-words text-sm text-destructive', children: error }) : null,
+      !command && !error ? jsx('div', { className: 'text-sm text-muted-foreground', children: 'Building the command…' }) : null,
+      command ? jsx('div', { className: 'min-w-0 select-all break-all font-mono text-xs', children: command }) : null,
+      command
+        ? jsxs('div', {
+            className: 'flex flex-wrap items-center gap-2',
+            children: [
+              jsx(Button, { size: 'xs', variant: 'outline', onClick: copy, children: 'Copy' }),
+              copied === true ? jsx('span', { className: 'text-xs text-muted-foreground', children: 'Copied' }) : null,
+              copied === false
+                ? jsx('span', {
+                    className: 'text-xs text-destructive',
+                    children: 'The clipboard is not available here: select the command and take it by hand.'
+                  })
+                : null
+            ]
+          })
+        : null,
+      command
+        ? jsx('div', {
+            className: 'text-xs text-muted-foreground',
+            children: 'Ctrl+` opens the terminal; paste it there.'
+          })
+        : null
+    ]
+  })
+}
+
 function ConversationPage({ ctx, open, session, onBack }) {
   const shown = session || open
   const state = session ? [session.state, session.status].filter(Boolean).map(text).join(' · ') : 'no longer listed'
@@ -628,6 +730,9 @@ function ConversationPage({ ctx, open, session, onBack }) {
           )
         ]
       }),
+      waitsElsewhere(session)
+        ? jsx(AttachCommand, { ctx, host: open.host, id: open.id, waitingFor: session.waitingFor }, key)
+        : null,
       session && session.tracking === 'own' ? jsx(Requests, { ctx, host: open.host, id: open.id, session }, key) : null,
       jsx(Conversation, { ctx, host: open.host, id: open.id, session }, key),
       jsx(SendBox, { ctx, host: open.host, id: open.id }, key)

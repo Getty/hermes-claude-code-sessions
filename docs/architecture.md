@@ -621,11 +621,20 @@ sie `working` ist, alle 5 s. Kein Mitlesen ohne geöffnete Sitzung.
 
 **Fremde Sitzung wartet (k110).** Für eine verfolgte oder fremde Sitzung, die `blocked` ist, zeigt
 die Seite den Befehl, der in sie hineinführt, mit Kopier-Knopf (`ctx.os.writeClipboard`) und dem
-Hinweis, dass das Terminal mit Ctrl+` aufgeht: `<ssh_command> -t <alias> claude attach <id>`, die
+Hinweis, dass das Terminal mit Ctrl+` aufgeht: `<ssh_command> -t <alias> -- <befehl>`, die
 Wörter von `ssh_command` so gequotet, wie die Shell des Rechners, auf dem das Backend läuft, sie
 erwartet (unter Windows PowerShell, sonst POSIX); kein Terminal über die Rohbridge (Befund der
 Hub-Karte k39). Die Option `-t` steht vor dem Alias, weil Windows OpenSSH Optionen nach dem Ziel als
-Teil des Befehls nimmt.
+Teil des Befehls nimmt. `<befehl>` ist auf einem Linux-Rechner `bash -lc 'claude attach <id>'`, weil
+das Plugin selbst jeden Befehl so in der Login-Shell ausführt (`remote.py`) und `claude` oft erst über
+das Login-Profil im `PATH` steht; auf einem Windows-Rechner `claude attach <id>`. Das Terminal von
+Hermes Desktop startet unter Windows `pwsh`, sonst Windows PowerShell 5.1, `cmd` nur als Rückfall
+(`apps/desktop/electron/terminal-ipc.ts:124-131` am Pin); deshalb PowerShell-Quotierung. Grenze unter Windows PowerShell 5.1 (pwsh 7.3+ nicht): ein `"` in einem Wort von `ssh_command` oder
+ein gequotetes Wort, das auf `\` endet, kommt verstümmelt bei `ssh.exe` an; in üblichen Einstellungen kommt
+beides nicht vor (am ehesten ein `ProxyCommand` mit gequotetem Windows-Pfad). Die Seite
+holt den Befehl über `GET /attach?host&session`, nur für eine geöffnete, blockierte, verfolgte oder
+fremde Sitzung, nicht in jedem Frame der Übersicht; Kennung und Alias kommen aus der Liste des
+Rechners und dem Verzeichnis und werden vor dem Zusammensetzen geprüft.
 
 **`/claude-sessions` (k111).** Ein Slash-Befehl (`ctx.register_command`) gibt dieselbe Übersicht als
 Text, ein Block je Rechner, wahlweise mit einem Rechner als Argument. Er erscheint in CLI, Desktop/TUI
