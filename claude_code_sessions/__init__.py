@@ -13,10 +13,11 @@ log = logging.getLogger(__name__)
 
 def register(ctx) -> None:
     _register_skill(ctx)
-    _register_tools(ctx)
+    deps = _register_tools(ctx)
+    _register_command(ctx, deps)
 
 
-def _register_tools(ctx) -> None:
+def _register_tools(ctx):
     """The tools claude_hosts, claude_sessions, claude_inbox in the toolset claude_code_sessions.
 
     The HermesHost takes the profile's home while ``register`` runs with it bound
@@ -33,6 +34,22 @@ def _register_tools(ctx) -> None:
     for name, schema in tools.SCHEMAS.items():
         ctx.register_tool(name, tools.TOOLSET, schema, _handler(getattr(tools, name), deps),
                           is_async=False, description=schema["description"])
+    return deps
+
+
+def _register_command(ctx, deps) -> None:
+    """The slash command /claude-sessions [host] (docs/hermes-interfaces.md 8f.5).
+
+    Hermes passes raw_args and, to a handler with **kwargs, every context keyword; this one needs
+    none of them. The handler is synchronous: the gateway runs it in an executor, the hosts are
+    asked on threads.
+    """
+    from . import command
+
+    def handle(raw_args, **context):
+        return command.claude_sessions(raw_args, deps)
+
+    ctx.register_command(command.NAME, handle, description=command.DESCRIPTION, args_hint=command.ARGS_HINT)
 
 
 def _handler(entry, deps):

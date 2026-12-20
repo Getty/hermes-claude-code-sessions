@@ -113,6 +113,14 @@ asked only while the page is open: every 10 s while it is connected, and for a m
 last request; nothing runs when nobody looks. An edited `plugin.js` loads with
 **⌘K → Reload desktop plugins**.
 
+## Slash command
+
+`/claude-sessions` gives the same overview as text in a chat: one block per host, each session on
+one line with its id, name, state, age, whether Hermes started it (`own`), follows it (`followed`)
+or neither (`foreign`), its folder and entry. `/claude-sessions <host>` shows only that host. It
+works in the CLI, Desktop and the messaging gateway; Telegram lists it as `/claude_sessions`,
+Slack reaches it only as `/hermes claude-sessions`. Whether Hermes Mobile offers it is not known.
+
 ## Windows host
 
 A Windows machine can be a host too, also the one Hermes runs on (host `localhost`). You set it

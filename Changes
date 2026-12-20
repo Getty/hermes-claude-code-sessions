@@ -210,3 +210,7 @@ Revision history for hermes-claude-code-sessions
     session's transcript on its host. It shows the last 200 entries and
     reads on while the session works; only what was added crosses ssh.
     Everything is plain text.
+  - /claude-sessions in a chat shows the overview as text: one block per
+    host, each session on one line with id, name, state, age, own, followed
+    or foreign, folder and entry. /claude-sessions <host> shows only that
+    host. It works in the CLI, Desktop and the messaging gateway.

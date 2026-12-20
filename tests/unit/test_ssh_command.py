@@ -38,9 +38,13 @@ class Ctx:
         self.tools = {}
         self.unload = []
         self.hooks = {}   # k50: register() also registers the pre_tool_call hook of the confirmation gate
+        self.commands = {}   # k111: register() also registers the slash command (signature as at the Hermes pin)
 
     def register_hook(self, name, callback):
         self.hooks.setdefault(name, []).append(callback)
+
+    def register_command(self, name, handler, description="", args_hint="", argument_mode=None, busy_policy=None):
+        self.commands[name] = handler
 
     def get_config(self, key, default=None):
         self.read.append(key)
