@@ -1,0 +1,30 @@
+---
+class: standard
+completed: 2026-12-20T21:41:46Z
+created: 2026-12-20T19:27:01Z
+id: 132
+priority: high
+started: 2026-12-20T21:41:46Z
+status: done
+tags:
+- desktop
+- webapp
+- bug
+title: 'Sessions page: opening a long session sends its whole transcript and takes
+  the Desktop app down'
+updated: 2026-12-20T21:41:52Z
+---
+
+Crash on Getty's Windows Desktop, 2026-12-20, at 5f5d43f (k100 page): Getty opened a long running session on the page (one waiting on a permission prompt, which he wanted to answer from there). The page loaded the session's whole transcript into the window and the Desktop app went down. Getty: "das war einfach nur weil du den GESAMTEN chatlog vom claude code in das fenster gejagt hast".
+
+desktop.log: the Desktop main process reports "event loop lagged" 2.0 to 3.3 s every 5 to 10 s from 20:22:00 to 20:24:56 local time, then the app starts fresh at 20:25:20. agent.log shows no plugin error in that window; the one dispatch crash it counts is Hermes' own complete.path bug from 18:47, not this plugin.
+
+For k128 part 3 (last 100 messages) this means: the cap of 100 messages has to hold on the way in (the route sends only the tail, older messages on request), not only in what gets drawn. A poll that resends the transcript every few seconds multiplies the load; k113 already notes the transcript route running twice as often as its 10 s cadence.
+
+Getty also tried to answer the permission prompt from the page. That belongs to his next step ("fürs Handeln"), not to this card or k128.
+
+2026-12-20 21:09 Handled under k131 (k128 part 3): the backend answers the first read with the last 100 messages, lines over 256 KiB cut on the host, texts capped; the review found the read-along and some fields still unbounded, being fixed in k131 now. Older messages on request are not built (k128 brief asks only for the last 100 with a note).
+
+Fixed under k131: first read and read-along bounded (last 100 messages, 16000 lines, 2 MiB per answer, lines over 256 KiB cut on the host, view keeps 300 entries). Reviewed with k131 (pass). Older messages on request not built (open for the maintainer). Ready for the commit with k131.
+
+2026-12-20 21:41 Committed: 84236ed (release-manager); 3013a34 = rename and takeover (k129), 84236ed = overview columns and session view (k130-k132). Not pushed.
