@@ -1,0 +1,24 @@
+---
+class: standard
+completed: 2026-12-20T12:58:22Z
+created: 2026-12-20T12:18:57Z
+id: 119
+priority: low
+started: 2026-12-20T12:19:59Z
+status: done
+tags:
+- desktop
+- docs
+title: 'plugin_api.py: docstring says a PageHost is always behind the router'
+updated: 2026-12-20T13:00:41Z
+---
+
+Nit from the hub review of the sessions page (k100, finding 3). claude_code_sessions/plugin_api.py:98-100 says "with a PageHost behind it"; that does not always hold, since overview.for_deps remembers the first deps it sees. Functionally the same; fix the docstring so it says what happens. Check: make test.
+
+2026-12-20 12:26 Step 1 done (worker): the path is claude_code_sessions/dashboard/plugin_api.py (_deps docstring); docstring lines only, route tests 156 passed. Next: review.
+
+Ready for review (main agent).
+
+2026-12-20 12:56 Review passed (hccs-reviewer): make test on the combined tree of k114/k117/k118/k116/k119, 2493 passed + 109 node tests; mutation runs red. Next: commit (release-manager).
+
+2026-12-20 12:58 Committed as 06188e0 (release-manager)
