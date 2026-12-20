@@ -65,5 +65,7 @@ there; none is wired to the AI, the user brings single entries in as cards (`pub
   it, and name that revision in the report.
 - Never install into or test against the maintainer's own Hermes home: a throwaway home under
   `.dev/`, `plugins.enabled` in its `config.yaml` (`hermes plugins enable` fills ~500 MB of cache).
+  Every `hermes` call sets `HERMES_HOME` to such a home, `--help` included: without it Hermes runs
+  its home maintenance and installs default plugins into `~/.hermes` (k106).
 - Tests that start Claude Code sessions stop and remove them again; none is left running.
 - The repository is public: no host names, keys or personal paths in code, tests, cards or commits.
