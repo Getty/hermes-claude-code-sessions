@@ -18,11 +18,13 @@ import tempfile
 from pathlib import Path
 
 import pytest
+
+from fakes import hermes_cwd, hermes_missing_reason, hermes_python
 from ruamel.yaml import YAML
 
 REPO = Path(__file__).resolve().parents[2]
 DEV = REPO / ".dev"
-VENV_PYTHON = DEV / "venv" / "bin" / "python"
+VENV_PYTHON = hermes_python()
 SKILL_MD = REPO / "claude_code_sessions" / "skills" / "claude-code-sessions" / "SKILL.md"
 
 CODE = """
@@ -36,14 +38,15 @@ print(json.dumps({"limit": skill_utils.get_skill_desc_limit(),
 
 
 def test_description_is_not_cut_in_the_skill_index():
-    if not VENV_PYTHON.exists():
-        pytest.fail(f"pinned Hermes venv missing: run `make dev-env` ({VENV_PYTHON})")
+    reason = hermes_missing_reason()
+    if reason:
+        pytest.fail(reason)
     frontmatter = YAML(typ="safe", pure=True).load(SKILL_MD.read_text(encoding="utf-8").split("---", 2)[1])
     (DEV / "test-homes").mkdir(exist_ok=True)
     home = Path(tempfile.mkdtemp(prefix="hermes-skill-desc-", dir=DEV / "test-homes"))
     try:
         run = subprocess.run([str(VENV_PYTHON), "-c", CODE], input=json.dumps(frontmatter), text=True,
-                             env={**os.environ, "HERMES_HOME": str(home)}, cwd=DEV / "hermes-agent",
+                             env={**os.environ, "HERMES_HOME": str(home)}, cwd=hermes_cwd(),
                              capture_output=True, timeout=120)
         assert run.returncode == 0, run.stderr[-3000:]
     finally:

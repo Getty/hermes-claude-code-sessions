@@ -4,6 +4,7 @@ CLAUDE.md	main
 OWNERS	main
 .ack.md	main
 .gitignore	main
+.gitattributes	hccs-worker
 .worktreeinclude	main
 docs/	main
 docs/hermes-interfaces.md	hccs-worker

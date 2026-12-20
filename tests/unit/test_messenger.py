@@ -77,15 +77,15 @@ import copy
 import json
 import os
 import re
-import stat
 import sys
 import time
 from pathlib import Path
 
 import pytest
 
+from fakes import FAKE_SSH_WORDS, write_script
+
 HERE = Path(__file__).resolve().parent
-FAKE_SSH = str(HERE.parent / "fake_ssh")
 FIXTURE = HERE / "fixtures" / "messenger-stream.jsonl"
 HOST = "box1"
 
@@ -275,8 +275,7 @@ def fake_bote(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     bote = tmp_path / "bote"
-    bote.write_text(FAKE_BOTE % {"python": sys.executable})
-    bote.chmod(bote.stat().st_mode | stat.S_IXUSR)
+    write_script(bote, FAKE_BOTE % {"python": sys.executable})
     log = tmp_path / "bote.log"
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("FAKE_BOTE_LOG", str(log))
@@ -315,7 +314,7 @@ def gone_within(pid, seconds):
 
 
 def make_remote():
-    return remote_mod().Remote(host=HOST, ssh=(FAKE_SSH,))
+    return remote_mod().Remote(host=HOST, ssh=FAKE_SSH_WORDS)
 
 
 def test_delivery_reads_stderr_while_waiting(fake_bote, monkeypatch):

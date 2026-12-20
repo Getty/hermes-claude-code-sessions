@@ -25,16 +25,15 @@ Seam of the test writer's choice (the worker builds to it):
 """
 import json
 import os
-import stat
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from fakes import FAKE_SSH_WINDOWS_WORDS, FAKE_SSH_WORDS, msys_path, profile_path_line, write_lf, write_script
+
 TESTS = Path(__file__).resolve().parent.parent
-FAKE_SSH_WIN = str(TESTS / "fake_ssh_windows")
-FAKE_SSH = str(TESTS / "fake_ssh")
 HOST = "win1"
 
 GITBASH = """#!/bin/bash
@@ -55,8 +54,7 @@ SHIM = "#!/bin/sh\necho shim\n"
 
 
 def _exec(path: Path, text: str) -> None:
-    path.write_text(text)
-    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    write_script(path, text)
 
 
 @pytest.fixture
@@ -71,14 +69,14 @@ def host(tmp_path, monkeypatch):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("FAKE_REAL_HOME", str(home))
+    monkeypatch.setenv("FAKE_REAL_HOME", msys_path(home))
     monkeypatch.setenv("FAKE_WIN_HOME", "/c/Users/jo")
     monkeypatch.setenv("FAKE_WIN_SHELL", "cmd")
     for var in ("FAKE_SSH_MODE", "FAKE_SSH_COLLAPSE", "FAKE_GIT_HKLM", "FAKE_GIT_HKCU"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("FAKE_SSH_LOG", str(tmp_path / "ssh.log"))
-    monkeypatch.setenv("PATH", "%s:%s" % (bindir, os.environ["PATH"]))
-    (home / ".bash_profile").write_text('export PATH="%s:$PATH"\n' % bindir)
+    monkeypatch.setenv("PATH", str(bindir) + os.pathsep + os.environ["PATH"])
+    write_lf(home / ".bash_profile", profile_path_line(bindir))
     state = SimpleNamespace(bindir=bindir, home=home, gitbash=str(gitbash), os="windows")
     monkeypatch.setattr(discovery, "detect_os", lambda remote: discovery.HostOs(
         state.os, state.gitbash if state.os == "windows" else None))
@@ -105,7 +103,7 @@ def env(tmp_path, host):
     reg = tmp_path / "claude-code-sessions.yaml"
     reg.write_text("hosts: {}\nentries: {}\n", encoding="utf-8")
     deps = tools.Deps(hermes=SimpleNamespace(), registry_path=reg,
-                      remote=lambda alias: Remote(host=alias, ssh=(FAKE_SSH_WIN if host.os == "windows" else FAKE_SSH,)))
+                      remote=lambda alias: Remote(host=alias, ssh=FAKE_SSH_WINDOWS_WORDS if host.os == "windows" else FAKE_SSH_WORDS))
     return SimpleNamespace(deps=deps, reg=reg, tools=tools, registry=registry)
 
 

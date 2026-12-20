@@ -20,16 +20,15 @@ Decisions of the test writer (card k84 (a), [Vorschlag, k39]; the worker takes t
 """
 import json
 import os
-import stat
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from fakes import FAKE_SSH_WINDOWS_WORDS, FAKE_SSH_WORDS, colon_names, msys_path, write_script
+
 TESTS = Path(__file__).resolve().parent.parent
-FAKE_SSH_WIN = str(TESTS / "fake_ssh_windows")
-FAKE_SSH = str(TESTS / "fake_ssh")
 HOST = "win1"
 GIT_BASH_PATH = r"C:\Program Files\Git\bin\bash.exe"
 
@@ -46,10 +45,9 @@ def box(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     gitbash = tmp_path / "gitbash"
-    gitbash.write_text(GITBASH)
-    gitbash.chmod(gitbash.stat().st_mode | stat.S_IXUSR)
+    write_script(gitbash, GITBASH)
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("FAKE_REAL_HOME", str(home))
+    monkeypatch.setenv("FAKE_REAL_HOME", msys_path(home))
     monkeypatch.setenv("FAKE_WIN_HOME", "/c/Users/jo")
     monkeypatch.setenv("FAKE_WIN_SHELL", "cmd")
     for var in ("FAKE_SSH_MODE", "FAKE_SSH_COLLAPSE", "FAKE_GIT_HKLM", "FAKE_GIT_HKCU"):
@@ -62,7 +60,7 @@ def box(tmp_path, monkeypatch):
 def remote(box, tmp_path):
     from claude_code_sessions.remote import Remote
 
-    return Remote(host=HOST, ssh=(FAKE_SSH_WIN,), os="windows", bash=str(tmp_path / "gitbash"))
+    return Remote(host=HOST, ssh=FAKE_SSH_WINDOWS_WORDS, os="windows", bash=str(tmp_path / "gitbash"))
 
 
 def project(root, name, text="# Projekt\n"):
@@ -82,6 +80,7 @@ def folded(found):
 # --- D: scan results are one per folder, case aside, on a Windows host --------------------------
 
 
+@colon_names()
 def test_k84_two_roots_that_differ_in_case_list_a_folder_once(remote, box):
     from claude_code_sessions import discovery
 
@@ -91,6 +90,7 @@ def test_k84_two_roots_that_differ_in_case_list_a_folder_once(remote, box):
     assert folded(found) == ["c:/src/proj"], paths_of(found)
 
 
+@colon_names()
 def test_k84_a_tilde_root_and_its_drive_spelling_list_a_folder_once(remote, box):
     from claude_code_sessions import discovery
 
@@ -100,6 +100,7 @@ def test_k84_a_tilde_root_and_its_drive_spelling_list_a_folder_once(remote, box)
     assert folded(found) == ["c:/users/jo/dev/alpha"], paths_of(found)
 
 
+@colon_names()
 def test_k84_a_folder_found_twice_in_different_case_inside_one_root_is_listed_once(remote, box):
     from claude_code_sessions import discovery
 
@@ -109,6 +110,7 @@ def test_k84_a_folder_found_twice_in_different_case_inside_one_root_is_listed_on
     assert folded(found) == ["c:/src/proj"], paths_of(found)
 
 
+@colon_names()
 def test_k84_different_folders_are_still_different_on_a_windows_host(remote, box):
     from claude_code_sessions import discovery
 
@@ -119,6 +121,7 @@ def test_k84_different_folders_are_still_different_on_a_windows_host(remote, box
     assert paths_of(found) == ["C:/other/proj", "C:/src/proj", "C:/src/proj2"]
 
 
+@colon_names()
 def test_k84_the_kept_candidate_still_carries_its_claude_md_head(remote, box):
     from claude_code_sessions import discovery
 
@@ -133,7 +136,7 @@ def test_k84_a_posix_host_stays_case_sensitive(box):
     from claude_code_sessions import discovery
     from claude_code_sessions.remote import Remote
 
-    posix = Remote(host="box1", ssh=(FAKE_SSH,))
+    posix = Remote(host="box1", ssh=FAKE_SSH_WORDS)
     project(box / "Src", "proj")
     project(box / "src", "proj")
     found = discovery.scan_projects(posix, ["~/Src", "~/src"])
@@ -203,6 +206,7 @@ def test_k84_a_scan_without_a_unc_root_reports_no_skipped_roots(tools_on_windows
     assert not out.get("skipped_roots"), out
 
 
+@colon_names()
 def test_k84_a_scan_of_the_tool_lists_a_folder_once_whatever_the_case_of_the_roots(tools_on_windows, box):
     project(box / "C:" / "Src", "proj")
     project(box / "C:" / "src", "proj")

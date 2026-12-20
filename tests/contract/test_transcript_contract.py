@@ -29,19 +29,29 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import stat
 import subprocess
 import tempfile
 from pathlib import Path
 
 import pytest
 
+from fakes import (
+    FAKE_SSH_WORDS,
+    hermes_cwd,
+    hermes_missing_reason,
+    hermes_python,
+    link_package,
+    profile_path_line,
+    ssh_command_setting,
+    write_lf,
+    write_script,
+)
+
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = REPO / "claude_code_sessions"
 DEV = REPO / ".dev"
-VENV_PYTHON = DEV / "venv" / "bin" / "python"
+VENV_PYTHON = hermes_python()
 PROBE = Path(__file__).with_name("transcript_probe.py")
-FAKE_SSH = REPO / "tests" / "fake_ssh"
 PREFIX = "/api/plugins/claude_code_sessions"
 
 UUID_ALPHA = "0b6f2d1e-7a34-4c58-9e21-5d8a3c7f1b90"
@@ -101,21 +111,21 @@ SCRATCH = [msg("user", "scratch question"), msg("assistant", [{"type": "text", "
 
 @pytest.fixture(scope="module")
 def probe():
-    if not VENV_PYTHON.exists():
-        pytest.fail(f"pinned Hermes venv missing: run `make dev-env` ({VENV_PYTHON})")
+    reason = hermes_missing_reason()
+    if reason:
+        pytest.fail(reason)
     (DEV / "test-homes").mkdir(exist_ok=True)
     home = Path(tempfile.mkdtemp(prefix="transcript-", dir=DEV / "test-homes"))
     try:
         (home / "plugins").mkdir()
-        (home / "plugins" / "claude_code_sessions").symlink_to(PACKAGE)
+        link_package(home / "plugins" / "claude_code_sessions", PACKAGE)
         user = home / "user-home"
         bindir = home / "bin"
         user.mkdir()
         bindir.mkdir()
         claude = bindir / "claude"
-        claude.write_text(FAKE_CLAUDE, encoding="utf-8")
-        claude.chmod(claude.stat().st_mode | stat.S_IXUSR)
-        (user / ".bash_profile").write_text('export PATH="%s:$PATH"\n' % bindir, encoding="utf-8")
+        write_script(claude, FAKE_CLAUDE)
+        write_lf(user / ".bash_profile", profile_path_line(bindir))
         projects = user / ".claude" / "projects"
         for folder, sid, lines in (("-srv-dev-alpha", UUID_ALPHA, ALPHA), ("-srv-scratch", UUID_SCRATCH, SCRATCH)):
             (projects / folder).mkdir(parents=True)
@@ -125,14 +135,14 @@ def probe():
         (home / "claude-code-sessions.yaml").write_text(REGISTRY, encoding="utf-8")
         (home / "config.yaml").write_text(
             'plugins:\n  enabled: ["claude_code_sessions"]\n  entries:\n    claude_code_sessions:\n'
-            '      settings:\n        ssh_command: ["%s"]\n' % FAKE_SSH, encoding="utf-8")
+            '      settings:\n        ssh_command: %s\n' % ssh_command_setting(FAKE_SSH_WORDS), encoding="utf-8")
         result_file = home / "result.json"
         env = {**os.environ, "HERMES_HOME": str(home), "HOME": str(user), "FAKE_CLAUDE_AGENTS": str(home / "agents.json"),
                "FAKE_SSH_LOG": str(home / "ssh.log"),
                "TRANSCRIPT_FILE": str(projects / "-srv-dev-alpha" / (UUID_ALPHA + ".jsonl")),
                "TRANSCRIPT_APPEND": str(home / "append.jsonl")}
         env.pop("FAKE_SSH_MODE", None)
-        run = subprocess.run([str(VENV_PYTHON), str(PROBE), str(result_file)], env=env, cwd=DEV / "hermes-agent",
+        run = subprocess.run([str(VENV_PYTHON), str(PROBE), str(result_file)], env=env, cwd=hermes_cwd(),
                              capture_output=True, text=True, timeout=600)
         assert run.returncode == 0 and result_file.exists(), (run.stdout[-1500:] + run.stderr[-3000:])
         yield json.loads(result_file.read_text(encoding="utf-8"))

@@ -37,9 +37,11 @@ from pathlib import Path
 
 import pytest
 
+from fakes import FAKE_SSH_WORDS, posix_only, sh_words
+
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-FAKE_SSH = str(HERE.parent / "fake_ssh")
 PACKAGE = ROOT / "claude_code_sessions"
 HOOK = PACKAGE / "remote_files" / "permission-hook.sh"
 SETTINGS = PACKAGE / "remote_files" / "hook-settings.json"
@@ -85,7 +87,7 @@ def home(tmp_path, monkeypatch):
 
 
 def make_remote():
-    return remote_mod().Remote(host=HOST, ssh=(FAKE_SSH,))
+    return remote_mod().Remote(host=HOST, ssh=FAKE_SSH_WORDS)
 
 
 def hook_dir(home):
@@ -118,7 +120,7 @@ def close_stdin(proc):
 def start_hook(home, payload=None, timeout="2", argv=None, env=None):
     assert HOOK.is_file(), "missing %s" % HOOK
     env = dict(os.environ, HOME=str(home), HCCS_HOOK_TIMEOUT=timeout, **(env or {}))
-    proc = subprocess.Popen(argv or ["sh", str(HOOK)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    proc = subprocess.Popen(argv or [*sh_words(), str(HOOK)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True, env=env)
     proc.stdin.write(json.dumps(HOOK_INPUT if payload is None else payload))
     close_stdin(proc)
@@ -337,7 +339,7 @@ def test_installed_hook_script_runs(home):
     permissions_mod().install(make_remote())
     assert HOOK.is_file(), "missing %s" % HOOK
     env = dict(os.environ, HOME=str(home), HCCS_HOOK_TIMEOUT="30")
-    proc = subprocess.Popen(["sh", str(hook_dir(home) / "permission-hook.sh")],
+    proc = subprocess.Popen([*sh_words(), str(hook_dir(home) / "permission-hook.sh")],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
     proc.stdin.write(json.dumps(HOOK_INPUT))
     close_stdin(proc)
@@ -598,6 +600,9 @@ def test_answer_with_req_is_one_remote_call(home, tmp_path):
 
 # ---- private files (review finding M4: tool_input can hold secrets) --------------------------
 
+MODE_BITS = posix_only("Unix mode bits and umask: a Windows file has none to compare")
+
+
 @pytest.fixture(params=[0o022, 0o002], ids=["umask022", "umask002"])
 def loose_umask(request):
     """A permissive umask for hook, install and answer: nothing may depend on a strict default."""
@@ -610,6 +615,7 @@ def mode(path):
     return path.stat().st_mode & 0o777
 
 
+@MODE_BITS
 def test_hook_spool_is_0700_and_req_is_0600(home, loose_umask):
     proc = start_hook(home, timeout="30")  # a fresh HOME: the hook makes the spool itself
     [req] = wait_for_reqs(home)
@@ -621,6 +627,7 @@ def test_hook_spool_is_0700_and_req_is_0600(home, loose_umask):
     assert finish(proc)[0] == 0
 
 
+@MODE_BITS
 def test_install_files_are_closed_to_group_and_others(home, loose_umask):
     permissions_mod().install(make_remote())
 
@@ -631,6 +638,7 @@ def test_install_files_are_closed_to_group_and_others(home, loose_umask):
     assert script in (0o600, 0o700), oct(script)
 
 
+@MODE_BITS
 def test_answer_writes_ans_with_0600(home, loose_umask):
     # No hook is running here, so the .ans stays and its mode can be read.
     permissions_mod().install(make_remote())
@@ -753,6 +761,7 @@ def unremovable_stale_file(home):
     locked.chmod(0o700)
 
 
+@posix_only("the locked folder is a Unix mode (chmod 0o500) that stops the removal")
 @CALLERS
 def test_failed_cleanup_aborts_nothing(home, unremovable_stale_file, call):
     put_spool_file(home, "old.req", STALE)
@@ -765,7 +774,13 @@ def test_failed_cleanup_aborts_nothing(home, unremovable_stale_file, call):
 
 # ---- the hook drops an orphan answer of its own id (H3) ---------------------------------------
 
-SHELLS = pytest.mark.parametrize("shell", ["dash", "bash"])
+_BY_SHELL = pytest.mark.parametrize("shell", ["dash", "bash"])
+_SHELL_ONLY = posix_only("the hook runs under dash and bash on `exec`, the shell's pid and a fake `date` on a "
+                         "colon-separated PATH; Git for Windows has neither dash nor those semantics")
+
+
+def SHELLS(test):
+    return _SHELL_ONLY(_BY_SHELL(test))
 
 
 def shell_path(shell):

@@ -42,10 +42,12 @@ from pathlib import Path
 
 import pytest
 
+from fakes import hermes_cwd, hermes_missing_reason, hermes_python, link_package
+
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = REPO / "claude_code_sessions"
 DEV = REPO / ".dev"
-VENV_PYTHON = DEV / "venv" / "bin" / "python"
+VENV_PYTHON = hermes_python()
 PROBE = Path(__file__).with_name("hermes_host_probe.py")
 KEY = "agent:main:local:dm:4f1c"
 
@@ -61,17 +63,18 @@ plugins:
 
 @pytest.fixture(scope="module")
 def probe():
-    if not VENV_PYTHON.exists():
-        pytest.fail(f"pinned Hermes venv missing: run `make dev-env` ({VENV_PYTHON})")
+    reason = hermes_missing_reason()
+    if reason:
+        pytest.fail(reason)
     (DEV / "test-homes").mkdir(exist_ok=True)
     home = Path(tempfile.mkdtemp(prefix="hermes-host-", dir=DEV / "test-homes"))
     try:
         (home / "plugins").mkdir()
-        (home / "plugins" / "claude_code_sessions").symlink_to(PACKAGE)
+        link_package(home / "plugins" / "claude_code_sessions", PACKAGE)
         (home / "config.yaml").write_text(CONFIG, encoding="utf-8")
         result_file = home / "result.json"
         env = {**os.environ, "HERMES_HOME": str(home)}
-        run = subprocess.run([str(VENV_PYTHON), str(PROBE), str(result_file)], env=env, cwd=DEV / "hermes-agent",
+        run = subprocess.run([str(VENV_PYTHON), str(PROBE), str(result_file)], env=env, cwd=hermes_cwd(),
                              capture_output=True, text=True, timeout=180)
         assert run.returncode == 0, run.stderr[-3000:]
         yield json.loads(result_file.read_text(encoding="utf-8"))

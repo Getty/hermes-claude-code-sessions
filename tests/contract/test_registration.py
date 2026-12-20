@@ -16,23 +16,26 @@ from pathlib import Path
 
 import pytest
 
+from fakes import hermes_cwd, hermes_missing_reason, hermes_python, link_package
+
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = REPO / "claude_code_sessions"
 DEV = REPO / ".dev"
-VENV_PYTHON = DEV / "venv" / "bin" / "python"
+VENV_PYTHON = hermes_python()
 PROBE = Path(__file__).with_name("hermes_registration_probe.py")
 SKILL = "claude_code_sessions:claude-code-sessions"
 
 
 @pytest.fixture
 def throwaway_home():
-    if not VENV_PYTHON.exists():
-        pytest.fail(f"pinned Hermes venv missing: run `make dev-env` ({VENV_PYTHON})")
+    reason = hermes_missing_reason()
+    if reason:
+        pytest.fail(reason)
     (DEV / "test-homes").mkdir(exist_ok=True)
     home = Path(tempfile.mkdtemp(prefix="registration-", dir=DEV / "test-homes"))
     try:
         (home / "plugins").mkdir()
-        (home / "plugins" / "claude_code_sessions").symlink_to(PACKAGE)
+        link_package(home / "plugins" / "claude_code_sessions", PACKAGE)
         (home / "config.yaml").write_text('plugins:\n  enabled: ["claude_code_sessions"]\n', encoding="utf-8")
         yield home
     finally:
@@ -42,7 +45,7 @@ def throwaway_home():
 def test_plugin_loads_and_registers_skill(throwaway_home):
     result_file = throwaway_home / "result.json"
     env = {**os.environ, "HERMES_HOME": str(throwaway_home)}
-    run = subprocess.run([str(VENV_PYTHON), str(PROBE), str(result_file)], env=env, cwd=DEV / "hermes-agent",
+    run = subprocess.run([str(VENV_PYTHON), str(PROBE), str(result_file)], env=env, cwd=hermes_cwd(),
                          capture_output=True, text=True, timeout=120)
     assert run.returncode == 0, run.stderr[-2000:]
     out = json.loads(result_file.read_text(encoding="utf-8"))

@@ -47,18 +47,17 @@ import json
 import os
 import re
 import shlex
-import stat
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
+from fakes import FAKE_SSH_WINDOWS_WORDS, FAKE_SSH_WORDS, posix_only, profile_path_line, write_lf, write_script
+
 from claude_code_sessions import attach
 
 REPO = Path(__file__).resolve().parents[2]
-FAKE_SSH = str(REPO / "tests" / "fake_ssh")
-FAKE_SSH_WINDOWS = str(REPO / "tests" / "fake_ssh_windows")
 ID = "3f9a1c20"
 
 SSH_FORMS = [
@@ -303,12 +302,11 @@ def argv_dumper(tmp_path):
     folder = tmp_path / "bin dir's"
     folder.mkdir()
     prog = folder / "dump ssh"
-    prog.write_text('#!/bin/sh\npython3 -c \'import json,sys;print(json.dumps(sys.argv[1:]))\' "$@"\n', encoding="utf-8")
-    prog.chmod(prog.stat().st_mode | stat.S_IXUSR)
+    write_script(prog, '#!/bin/sh\npython3 -c \'import json,sys;print(json.dumps(sys.argv[1:]))\' "$@"\n')
     return str(prog)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="runs /bin/sh")
+@posix_only("runs /bin/sh")
 @pytest.mark.parametrize("host_os", ["posix", "windows"])
 def test_sh_hands_the_program_the_exact_words_and_interprets_nothing(argv_dumper, tmp_path, host_os):
     hostile = ("-o", "X=$(touch %s/pwned1); `touch %s/pwned2`; touch %s/pwned3 && echo 'q' \"d\" \\ *" % ((tmp_path,) * 3))
@@ -334,18 +332,17 @@ def claude_in_login_profile(tmp_path, monkeypatch):
     home.mkdir()
     binary.mkdir()
     claude = binary / "claude"
-    claude.write_text('#!/bin/sh\necho "ATTACHED $*"\n', encoding="utf-8")
-    claude.chmod(claude.stat().st_mode | stat.S_IXUSR)
-    (home / ".bash_profile").write_text('export PATH="%s:$PATH"\n' % binary, encoding="utf-8")
+    write_script(claude, '#!/bin/sh\necho "ATTACHED $*"\n')
+    write_lf(home / ".bash_profile", profile_path_line(binary))
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("FAKE_SSH_MODE", raising=False)
     monkeypatch.setenv("FAKE_SSH_LOG", str(tmp_path / "ssh.log"))
     return tmp_path
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="runs /bin/sh and bash")
+@posix_only("runs /bin/sh and bash")
 def test_the_posix_host_command_reaches_a_claude_that_only_the_login_profile_puts_on_the_path(claude_in_login_profile):
-    line = attach.attach_command((FAKE_SSH,), "box1", "posix", ID, backend_os="posix")
+    line = attach.attach_command(FAKE_SSH_WORDS, "box1", "posix", ID, backend_os="posix")
 
     done = subprocess.run(["sh", "-c", line], capture_output=True, text=True, timeout=30)
 
@@ -355,13 +352,13 @@ def test_the_posix_host_command_reaches_a_claude_that_only_the_login_profile_put
     assert logged[:3] == ["-t", "box1", "--"]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="runs /bin/sh")
+@posix_only("runs /bin/sh")
 def test_the_windows_host_command_is_the_plain_claude_call_not_the_bootstrap(claude_in_login_profile, monkeypatch):
     """fake_ssh_windows plays the bootstrap for the constant powershell command only; any other command is
     run as it stands. The attach command must not be the bootstrap (it has no terminal)."""
     monkeypatch.setenv("PATH", str(claude_in_login_profile / "hostbin") + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("FAKE_WIN_SHELL", "linux")
-    line = attach.attach_command((FAKE_SSH_WINDOWS,), "winbox", "windows", ID, backend_os="posix")
+    line = attach.attach_command(FAKE_SSH_WINDOWS_WORDS, "winbox", "windows", ID, backend_os="posix")
 
     done = subprocess.run(["sh", "-c", line], capture_output=True, text=True, timeout=30)
 

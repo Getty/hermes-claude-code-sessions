@@ -1,0 +1,12 @@
+# Line endings (k107). Git for Windows sets core.autocrlf=true system-wide, and neither a clone
+# by hand nor Hermes' plugin install pins it: without these lines a Windows checkout turns every
+# LF text file below into CRLF.
+
+# Sent to a POSIX host (the permission hook and its settings): LF in every checkout.
+claude_code_sessions/remote_files/** text eol=lf
+
+# The tests run, pipe and byte-compare their files: LF in every checkout, so a run on Windows
+# sees the bytes a run on Linux sees. text=auto keeps git's binary detection for the rest.
+tests/** text=auto eol=lf
+# Captured terminal output: its CR and CRLF are data, never converted.
+tests/unit/fixtures/*.raw -text

@@ -17,7 +17,7 @@ import traceback
 from pathlib import Path
 
 home = Path(os.environ["HERMES_HOME"]).resolve()
-assert ".dev/test-homes/" in str(home), "refusing to run against %s" % home
+assert ".dev/test-homes/" in home.as_posix(), "refusing to run against %s" % home
 
 out: dict = {}
 

@@ -15,7 +15,8 @@ from pathlib import Path
 
 import pytest
 
-FAKE_SSH = str(Path(__file__).resolve().parent.parent / "fake_ssh")
+from fakes import FAKE_SSH_WORDS, msys_path, ssh_words, write_script
+
 HOST = "box1"
 
 
@@ -37,7 +38,7 @@ def fake_home(tmp_path, monkeypatch):
 
 
 def make_remote():
-    return remote_mod().Remote(host=HOST, ssh=(FAKE_SSH,))
+    return remote_mod().Remote(host=HOST, ssh=FAKE_SSH_WORDS)
 
 
 def py(code, *args):
@@ -119,7 +120,7 @@ def test_cwd_is_quoted_as_one_path(tmp_path):
     done = remote_mod().run(make_remote(), ["pwd", "-P"], cwd=str(odd))
 
     assert done.rc == 0, done.err
-    assert Path(done.out.strip()) == odd.resolve()
+    assert done.out.strip() == msys_path(odd.resolve())
 
 
 def test_cwd_tilde_expands(fake_home):
@@ -138,7 +139,7 @@ def test_cwd_tilde_rest_is_still_quoted(fake_home):
     done = remote_mod().run(make_remote(), ["pwd", "-P"], cwd="~/my dir; echo pwned")
 
     assert done.rc == 0, done.err
-    assert Path(done.out.strip()) == odd.resolve()
+    assert done.out.strip() == msys_path(odd.resolve())
 
 
 def test_run_returns_exit_code_and_streams():
@@ -360,7 +361,7 @@ def test_invalid_host_is_rejected_before_ssh_starts(host, tmp_path, monkeypatch)
     mod = remote_mod()
 
     with pytest.raises(ValueError):
-        mod.run(mod.Remote(host=host, ssh=(FAKE_SSH,)), ["true"])
+        mod.run(mod.Remote(host=host, ssh=FAKE_SSH_WORDS), ["true"])
 
     assert not log.exists() or log.read_text() == ""
 
@@ -371,7 +372,7 @@ def test_invalid_host_is_rejected_by_spawn_too(tmp_path, monkeypatch):
     mod = remote_mod()
 
     with pytest.raises(ValueError):
-        mod.spawn(mod.Remote(host="-oProxyCommand=touch x", ssh=(FAKE_SSH,)), ["true"])
+        mod.spawn(mod.Remote(host="-oProxyCommand=touch x", ssh=FAKE_SSH_WORDS), ["true"])
 
     assert not log.exists() or log.read_text() == ""
 
@@ -380,7 +381,7 @@ def test_invalid_host_is_rejected_by_spawn_too(tmp_path, monkeypatch):
 def test_valid_hosts_are_accepted(host):
     mod = remote_mod()
 
-    done = mod.run(mod.Remote(host=host, ssh=(FAKE_SSH,)), ["echo", "ok"])
+    done = mod.run(mod.Remote(host=host, ssh=FAKE_SSH_WORDS), ["echo", "ok"])
 
     assert done.out == "ok\n"
 
@@ -398,10 +399,10 @@ def test_empty_argv_raises_value_error(tmp_path, monkeypatch):
 def test_run_without_stdin_does_not_inherit_callers_stdin():
     code = (
         "from claude_code_sessions import remote\n"
-        "r = remote.Remote(host='box1', ssh=(%r,))\n"
+        "r = remote.Remote(host='box1', ssh=%r)\n"
         "d = remote.run(r, ['cat'], timeout=5)\n"
         "print(repr(d.out))\n"
-    ) % FAKE_SSH
+    ) % (FAKE_SSH_WORDS,)
 
     rc, out, err = run_in_child(code, timeout=20)
 
@@ -413,11 +414,11 @@ def test_output_is_utf8_whatever_the_callers_locale():
     code = (
         "import json, sys\n"
         "from claude_code_sessions import remote\n"
-        "r = remote.Remote(host='box1', ssh=(%r,))\n"
+        "r = remote.Remote(host='box1', ssh=%r)\n"
         "payload = \"import sys; sys.stdout.buffer.write('Gr\\\\u00fc\\\\u00dfe \\\\u2713'.encode() + b'\\\\xff\\\\xfe!')\"\n"
         "d = remote.run(r, [sys.executable, '-c', payload])\n"
         "print(json.dumps(d.out))\n"
-    ) % FAKE_SSH
+    ) % (FAKE_SSH_WORDS,)
     env = {"LC_ALL": "C", "LANG": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": "0",
            "PYTHONIOENCODING": "utf-8"}
 
@@ -470,7 +471,7 @@ def test_run_with_banner_and_cwd_keeps_the_commands_output(login_profile, tmp_pa
     done = remote_mod().run(make_remote(), ["pwd", "-P"], cwd=str(work))
 
     assert done.rc == 0, done.err
-    assert done.out == str(work.resolve()) + "\n"
+    assert done.out == msys_path(work.resolve()) + "\n"
 
 
 def test_command_without_output_gives_empty_out_despite_banner(login_profile):
@@ -693,7 +694,7 @@ def test_spawn_stdout_interactive_readline_sees_lines_as_they_come(login_profile
 # that does that to everything the command prints, as ssh with a tty would.
 CRLF_SSH = """#!{python}
 import subprocess, sys
-p = subprocess.run([{fake!r}, *sys.argv[1:]], stdout=subprocess.PIPE)
+p = subprocess.run([*{fake!r}, *sys.argv[1:]], stdout=subprocess.PIPE)
 sys.stdout.buffer.write(p.stdout.replace(b"\\n", b"\\r\\n"))
 sys.exit(p.returncode)
 """
@@ -702,9 +703,8 @@ sys.exit(p.returncode)
 @pytest.fixture
 def crlf_remote(tmp_path):
     wrapper = tmp_path / "crlf_ssh"
-    wrapper.write_text(CRLF_SSH.format(python=sys.executable, fake=FAKE_SSH))
-    wrapper.chmod(0o755)
-    return remote_mod().Remote(host=HOST, ssh=(str(wrapper),))
+    write_script(wrapper, CRLF_SSH.format(python=sys.executable, fake=FAKE_SSH_WORDS))
+    return remote_mod().Remote(host=HOST, ssh=ssh_words(wrapper))
 
 
 def test_run_marker_line_ending_in_crlf_is_still_found(login_profile, crlf_remote):

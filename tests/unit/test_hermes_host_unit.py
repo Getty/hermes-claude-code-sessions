@@ -471,7 +471,9 @@ def test_process_exit_does_not_wait_for_blocking_call(tmp_path):
     script = tmp_path / "exit_probe.py"
     script.write_text(EXIT_PROBE, encoding="utf-8")
     begin = time.monotonic()
-    run = subprocess.run([sys.executable, "-I", str(script), str(REPO), "8"], capture_output=True, text=True,
+    # `-P`, not `-I`: isolated mode also drops PYTHONPATH, which is how a run without an installed Hermes
+    # (a Windows run with Hermes' sources on PYTHONPATH) lets the child import `hermes_constants`.
+    run = subprocess.run([sys.executable, "-P", str(script), str(REPO), "8"], capture_output=True, text=True,
                          timeout=60, cwd=tmp_path)
     took = time.monotonic() - begin
     assert run.returncode == 0 and "blocked" in run.stdout, run.stderr[-2000:]

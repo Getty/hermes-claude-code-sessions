@@ -22,11 +22,13 @@ tcsh, busybox sh) is not repeated here. Not exercised on Windows.
 import json
 import re
 import shlex
-import stat
 import sys
 from pathlib import Path
 
 import pytest
+
+from fakes import sh_words, ssh_words, write_script
+
 
 HOST = "box1"
 LOGIN_SHELL_MESSAGE = ("Die Anmeldeshell verändert die Befehlszeile (z. B. fish, tcsh); "
@@ -54,7 +56,7 @@ if mode == "nobash":
     sys.exit(127)
 if mode == "fish":
     cmd = cmd.replace("\\\\", "\\")
-sys.exit(subprocess.run(["sh", "-c", cmd]).returncode)
+sys.exit(subprocess.run([%(sh)s, "-c", cmd]).returncode)
 '''
 
 
@@ -72,11 +74,10 @@ def box(tmp_path, monkeypatch):
     monkeypatch.setenv("STUB_LOG", str(tmp_path / "ssh.log"))
     monkeypatch.delenv("SHELLSIM", raising=False)
     stub = tmp_path / "ssh_stub"
-    stub.write_text(SSH_STUB % {"py": sys.executable})
-    stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+    write_script(stub, SSH_STUB % {"py": sys.executable, "sh": repr(sh_words()[0])})
     from claude_code_sessions.remote import Remote
 
-    return Remote(host=HOST, ssh=(str(stub),)), tmp_path / "ssh.log"
+    return Remote(host=HOST, ssh=ssh_words(stub)), tmp_path / "ssh.log"
 
 
 def sent(log):

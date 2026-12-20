@@ -14,12 +14,10 @@ Decisions made here (not requirements of the maintainer):
   max_depth=1; a project one level down is in at the default).
 """
 import os
-import stat
-from pathlib import Path
 
 import pytest
 
-FAKE_SSH = str(Path(__file__).resolve().parent.parent / "fake_ssh")
+from fakes import FAKE_SSH_WORDS, profile_path_line, write_lf, write_script
 
 
 def disc():
@@ -31,7 +29,7 @@ def disc():
 def remote_of(alias="box1"):
     from claude_code_sessions.remote import Remote
 
-    return Remote(host=alias, ssh=(FAKE_SSH,))
+    return Remote(host=alias, ssh=FAKE_SSH_WORDS)
 
 
 def host_of(alias, roots):
@@ -55,14 +53,13 @@ def bindir(tmp_path, fake_home):
     """A directory on the login shell's PATH (via the throwaway ~/.profile)."""
     d = tmp_path / "bin"
     d.mkdir()
-    (fake_home / ".profile").write_text('export PATH="%s:$PATH"\n' % d)
+    write_lf(fake_home / ".profile", profile_path_line(d))
     return d
 
 
 def script(bindir, name, body="exit 0"):
     p = bindir / name
-    p.write_text("#!/bin/sh\n" + body + "\n")
-    p.chmod(p.stat().st_mode | stat.S_IXUSR)
+    write_script(p, "#!/bin/sh\n" + body + "\n")
     return p
 
 

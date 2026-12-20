@@ -42,6 +42,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fakes  # noqa: E402
 import winboot  # noqa: E402
 
 WITH_VALUE = set("bcDEeFIiJLlmOopQRSWw")
@@ -158,7 +159,7 @@ def bootstrap():
     if "FAKE_USER_HOME" in env:
         env["HOME"] = env["FAKE_USER_HOME"]
     try:
-        rc = subprocess.run([exe, *argv], cwd=cwd, env=env).returncode
+        rc = subprocess.run([*fakes.launch_words(exe), *argv], cwd=cwd, env=env).returncode
     except OSError as exc:
         sys.stderr.write("hccs: cannot start %s: %s\n" % (exe, exc))
         rc = 127
@@ -174,6 +175,12 @@ def bootstrap():
 def probe():
     shell = os.environ.get("FAKE_WIN_SHELL", "linux")
     if shell == "linux":
+        if sys.platform == "win32":  # no exec on Windows: a child, with Git for Windows' bash
+            try:
+                finish(subprocess.run(fakes.shell_words(command)).returncode)
+            except RuntimeError as exc:
+                sys.stderr.write("fake_ssh_windows: %s\n" % exc)
+                sys.exit(127)
         os.execvp("sh", ["sh", "-c", command])
     word = command.split(" ")[0]
     if shell == "gitbash":

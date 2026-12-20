@@ -18,24 +18,27 @@ from pathlib import Path
 
 import pytest
 
+from fakes import hermes_cwd, hermes_missing_reason, hermes_python
+
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = REPO / "claude_code_sessions"
 DEV = REPO / ".dev"
-VENV_PYTHON = DEV / "venv" / "bin" / "python"
+VENV_PYTHON = hermes_python()
 PROBE = Path(__file__).with_name("scan_probe.py")
 
 
 @pytest.fixture(scope="module")
 def scan():
-    if not VENV_PYTHON.exists():
-        pytest.fail(f"pinned Hermes venv missing: run `make dev-env` ({VENV_PYTHON})")
+    reason = hermes_missing_reason()
+    if reason:
+        pytest.fail(reason)
     (DEV / "test-homes").mkdir(exist_ok=True)
     home = Path(tempfile.mkdtemp(prefix="scan-", dir=DEV / "test-homes"))
     try:
         result_file = home / "result.json"
         env = {**os.environ, "HERMES_HOME": str(home)}
         run = subprocess.run([str(VENV_PYTHON), str(PROBE), str(PACKAGE), str(result_file)], env=env,
-                             cwd=DEV / "hermes-agent", capture_output=True, text=True, timeout=180)
+                             cwd=hermes_cwd(), capture_output=True, text=True, timeout=180)
         assert run.returncode == 0, run.stderr[-3000:]
         yield json.loads(result_file.read_text(encoding="utf-8"))
     finally:

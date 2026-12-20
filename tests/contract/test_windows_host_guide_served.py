@@ -15,27 +15,30 @@ from pathlib import Path
 
 import pytest
 
+from fakes import hermes_cwd, hermes_missing_reason, hermes_python, link_package
+
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = REPO / "claude_code_sessions"
 DEV = REPO / ".dev"
-VENV_PYTHON = DEV / "venv" / "bin" / "python"
+VENV_PYTHON = hermes_python()
 PROBE = Path(__file__).with_name("hermes_skill_view_probe.py")
 GUIDE = "references/windows-host.md"
 
 
 @pytest.fixture(scope="module")
 def views():
-    if not VENV_PYTHON.exists():
-        pytest.fail(f"pinned Hermes venv missing: run `make dev-env` ({VENV_PYTHON})")
+    reason = hermes_missing_reason()
+    if reason:
+        pytest.fail(reason)
     (DEV / "test-homes").mkdir(exist_ok=True)
     home = Path(tempfile.mkdtemp(prefix="skill-view-", dir=DEV / "test-homes"))
     try:
         (home / "plugins").mkdir()
-        (home / "plugins" / "claude_code_sessions").symlink_to(PACKAGE)
+        link_package(home / "plugins" / "claude_code_sessions", PACKAGE)
         (home / "config.yaml").write_text('plugins:\n  enabled: ["claude_code_sessions"]\n', encoding="utf-8")
         result_file = home / "result.json"
         run = subprocess.run([str(VENV_PYTHON), str(PROBE), str(result_file)],
-                             env={**os.environ, "HERMES_HOME": str(home)}, cwd=DEV / "hermes-agent",
+                             env={**os.environ, "HERMES_HOME": str(home)}, cwd=hermes_cwd(),
                              capture_output=True, text=True, timeout=120)
         assert run.returncode == 0, run.stderr[-2000:]
         return json.loads(result_file.read_text(encoding="utf-8"))

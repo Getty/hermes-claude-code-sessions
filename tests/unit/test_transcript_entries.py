@@ -37,10 +37,10 @@ from pathlib import Path
 
 import pytest
 
+from fakes import FAKE_SSH_WINDOWS_WORDS, FAKE_SSH_WORDS
+
 TESTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(TESTS))
-FAKE_SSH = str(TESTS / "fake_ssh")
-FAKE_SSH_WINDOWS = str(TESTS / "fake_ssh_windows")
 HOST = "box1"
 SID = "0f8fad5b-d9cb-469f-a165-70867728950e"
 CWD = "/srv/work/my.proj"
@@ -58,7 +58,7 @@ def tr():
 def make_remote():
     from claude_code_sessions.remote import Remote
 
-    return Remote(host=HOST, ssh=(FAKE_SSH,))
+    return Remote(host=HOST, ssh=FAKE_SSH_WORDS)
 
 
 def info(**kw):
@@ -428,7 +428,7 @@ def test_a_windows_host_reads_the_folder_named_after_its_drive_path(home, monkey
 
     monkeypatch.setenv("FAKE_WIN_SHELL", "cmd")
     write(home, [user("hello from windows"), assistant(text("hi"))], cwd_dir="C--Users-me-my-proj")
-    remote = Remote(host="win1", ssh=(FAKE_SSH_WINDOWS,), os="windows", bash="/bin/bash")
+    remote = Remote(host="win1", ssh=FAKE_SSH_WINDOWS_WORDS, os="windows", bash="/bin/bash")
 
     got = tr().read_entries(remote, info(cwd="C:\\Users\\me\\my proj"), None)
 

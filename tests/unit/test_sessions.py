@@ -17,13 +17,13 @@ Decisions of the test writer (not of the maintainer):
 import json
 import os
 import re
-import stat
 from pathlib import Path
 
 import pytest
 
+from fakes import FAKE_SSH_WORDS, msys_path, profile_path_line, write_lf, write_script
+
 HERE = Path(__file__).resolve().parent
-FAKE_SSH = str(HERE.parent / "fake_ssh")
 FIXTURE = HERE / "fixtures" / "agents.json"
 HOST = "box1"
 
@@ -84,9 +84,8 @@ def fake_claude(tmp_path, monkeypatch):
     for d in (home, bindir, work):
         d.mkdir(parents=True)
     claude = bindir / "claude"
-    claude.write_text(FAKE_CLAUDE)
-    claude.chmod(claude.stat().st_mode | stat.S_IXUSR)
-    (home / ".bash_profile").write_text('export PATH="%s:$PATH"\n' % bindir)
+    write_script(claude, FAKE_CLAUDE)
+    write_lf(home / ".bash_profile", profile_path_line(bindir))
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("FAKE_CLAUDE_LOG", str(tmp_path / "claude.log"))
     monkeypatch.setenv("FAKE_CLAUDE_AGENTS", str(FIXTURE))
@@ -97,7 +96,7 @@ def fake_claude(tmp_path, monkeypatch):
 
 
 def make_remote():
-    return remote_mod().Remote(host=HOST, ssh=(FAKE_SSH,))
+    return remote_mod().Remote(host=HOST, ssh=FAKE_SSH_WORDS)
 
 
 def entry(path):
@@ -540,7 +539,7 @@ def test_remote_home_runs_no_printenv_and_returns_the_hosts_home(fake_claude, mo
 
     home = sessions_mod().remote_home(make_remote())
 
-    assert home == str(fake_claude / "home")
+    assert home == msys_path(fake_claude / "home")
     [argv] = seen
     assert not any("printenv" in word for word in argv), argv
 

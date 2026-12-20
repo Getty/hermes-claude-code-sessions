@@ -27,11 +27,12 @@ from pathlib import Path
 
 import pytest
 
+from fakes import FAKE_SSH_WINDOWS_WORDS
+
 TESTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(TESTS))
 import winboot  # noqa: E402
 
-FAKE_SSH = str(TESTS / "fake_ssh_windows")
 HOST = "win1"
 BASH = "/bin/bash"
 OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", HOST, "--"]
@@ -57,7 +58,7 @@ def box(tmp_path, monkeypatch):
 
 
 def win_remote():
-    return remote_mod().Remote(host=HOST, ssh=(FAKE_SSH,), os="windows", bash=BASH)
+    return remote_mod().Remote(host=HOST, ssh=FAKE_SSH_WINDOWS_WORDS, os="windows", bash=BASH)
 
 
 def calls(tmp_path):

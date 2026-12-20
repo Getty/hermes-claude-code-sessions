@@ -23,9 +23,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from fakes import FAKE_SSH, FAKE_SSH_WORDS, posix_only
+
 REPO = Path(__file__).resolve().parents[2]
-FAKE_SSH = str(REPO / "tests" / "fake_ssh")
 HOST = "box1"
+ON_PATH = posix_only("a symlink named ssh to the shebang script found on the PATH: Windows starts no script by its name")
 
 
 class Ctx:
@@ -217,7 +219,7 @@ def test_invalid_ssh_command_gives_default_and_a_warning(home, ctxs, caplog, bad
 # --- through the registered tools ---------------------------------------------------------------
 
 def test_registered_tools_run_the_configured_ssh_command(home, ctxs):
-    ctx = ctxs({"ssh_command": [FAKE_SSH, "-F", "cfg-from-setting"]})
+    ctx = ctxs({"ssh_command": [*FAKE_SSH_WORDS, "-F", "cfg-from-setting"]})
     out = scan_through_tools(ctx, home)
     assert out.get("status") == "ok", out
     calls = logged_calls(home)
@@ -226,6 +228,7 @@ def test_registered_tools_run_the_configured_ssh_command(home, ctxs):
         assert argv[:4] == ["-F", "cfg-from-setting", "-o", "BatchMode=yes"], argv
 
 
+@ON_PATH
 def test_registered_tools_default_to_plain_ssh(home, ctxs, tmp_path, monkeypatch):
     """Unset: the program is `ssh` from PATH; a stand-in named ssh there proves it is what ran."""
     bin_dir = tmp_path / "bin"
@@ -238,6 +241,7 @@ def test_registered_tools_default_to_plain_ssh(home, ctxs, tmp_path, monkeypatch
     assert calls and all(argv[:2] == ["-o", "BatchMode=yes"] for argv in calls), calls
 
 
+@ON_PATH
 def test_registered_tools_with_invalid_setting_use_default_ssh(home, ctxs, tmp_path, monkeypatch, caplog):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()

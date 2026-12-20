@@ -23,21 +23,24 @@ from pathlib import Path
 
 import pytest
 
+from fakes import hermes_cwd, hermes_missing_reason, hermes_python, link_package
+
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = REPO / "claude_code_sessions"
 DEV = REPO / ".dev"
-VENV_PYTHON = DEV / "venv" / "bin" / "python"
+VENV_PYTHON = hermes_python()
 PROBE = Path(__file__).with_name("confirm_gate_probe.py")
 
 
 def run_probe(mode: str) -> dict:
-    if not VENV_PYTHON.exists():
-        pytest.fail(f"pinned Hermes venv missing: run `make dev-env` ({VENV_PYTHON})")
+    reason = hermes_missing_reason()
+    if reason:
+        pytest.fail(reason)
     (DEV / "test-homes").mkdir(exist_ok=True)
     home = Path(tempfile.mkdtemp(prefix=f"gate-{mode}-", dir=DEV / "test-homes"))
     try:
         (home / "plugins").mkdir()
-        (home / "plugins" / "claude_code_sessions").symlink_to(PACKAGE)
+        link_package(home / "plugins" / "claude_code_sessions", PACKAGE)
         (home / "config.yaml").write_text(
             'plugins:\n  enabled: ["claude_code_sessions"]\napprovals:\n  mode: %s\n  timeout: 20\n' % mode,
             encoding="utf-8")
@@ -46,7 +49,7 @@ def run_probe(mode: str) -> dict:
         for var in ("HERMES_YOLO_MODE", "HERMES_GATEWAY_SESSION", "HERMES_EXEC_ASK", "HERMES_SESSION_KEY"):
             env.pop(var, None)
         run = subprocess.run([str(VENV_PYTHON), str(PROBE), str(result_file), mode], env=env,
-                             cwd=DEV / "hermes-agent", capture_output=True, text=True, timeout=240)
+                             cwd=hermes_cwd(), capture_output=True, text=True, timeout=240)
         assert run.returncode == 0, run.stderr[-3000:]
         return json.loads(result_file.read_text(encoding="utf-8"))
     finally:

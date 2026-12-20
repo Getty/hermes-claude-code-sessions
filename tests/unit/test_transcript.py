@@ -28,7 +28,8 @@ from pathlib import Path
 
 import pytest
 
-FAKE_SSH = str(Path(__file__).resolve().parent.parent / "fake_ssh")
+from fakes import FAKE_SSH_WORDS
+
 HOST = "box1"
 SID = "0f8fad5b-d9cb-469f-a165-70867728950e"
 CWD = "/srv/work/my.proj"
@@ -44,7 +45,7 @@ def tr():
 def make_remote():
     from claude_code_sessions.remote import Remote
 
-    return Remote(host=HOST, ssh=(FAKE_SSH,))
+    return Remote(host=HOST, ssh=FAKE_SSH_WORDS)
 
 
 def info(**kw):

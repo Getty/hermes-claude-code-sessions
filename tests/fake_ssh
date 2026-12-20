@@ -14,6 +14,7 @@ Behaviour is steered by environment variables, so one script covers every case:
 """
 import json
 import os
+import subprocess
 import sys
 import time
 
@@ -49,4 +50,16 @@ if mode == "hang":
     time.sleep(60)
     sys.exit(255)
 
-os.execvp("sh", ["sh", "-c", " ".join(rest)])
+command = " ".join(rest)
+if sys.platform == "win32":
+    # Windows has no exec: the remote side is a child, and its exit code is ours. Its sh is the bash of
+    # Git for Windows (tests/fakes.py), never the WSL launcher. Not exercised on Windows.
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import fakes
+    try:
+        words = fakes.shell_words(command)
+    except RuntimeError as exc:
+        sys.stderr.write("fake_ssh: %s\n" % exc)
+        sys.exit(127)
+    sys.exit(subprocess.run(words).returncode)
+os.execvp("sh", ["sh", "-c", command])

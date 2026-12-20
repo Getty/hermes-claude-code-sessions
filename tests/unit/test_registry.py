@@ -28,6 +28,8 @@ from pathlib import Path
 
 import pytest
 
+from fakes import posix_only, write_lf
+
 SAMPLE = """\
 # registry of the test box
 hosts:
@@ -60,7 +62,7 @@ def path(tmp_path):
 
 @pytest.fixture
 def sample(path):
-    path.write_text(SAMPLE)
+    write_lf(path, SAMPLE)  # LF, not the platform's newline: tests compare the bytes the plugin rewrites
     return path
 
 
@@ -238,6 +240,7 @@ def test_comment_only_file_keeps_comments_after_save_host(path):
     assert "box1" in reg().load(path).hosts
 
 
+@posix_only("Unix mode bits: a Windows file has no 0o644")
 def test_file_mode_is_kept_on_replace(sample):
     sample.chmod(0o644)
     reg().save_entry(sample, entry())

@@ -10,6 +10,13 @@ from pathlib import Path
 
 import pytest
 
+from fakes import stop_without_bash, write_lf
+
+
+def pytest_sessionstart(session):
+    """k107: Git for Windows bash is a precondition of a Windows run; without it, stop here with one message."""
+    stop_without_bash()
+
 
 @pytest.fixture
 def login_profile(tmp_path):
@@ -17,7 +24,7 @@ def login_profile(tmp_path):
     def write(code):
         home = Path(os.environ["HOME"]).resolve()
         assert tmp_path.resolve() in home.parents, "HOME is not a throwaway directory: %s" % home
-        (home / ".bash_profile").write_text(code + "\n", encoding="utf-8")
+        write_lf(home / ".bash_profile", code + "\n")
     return write
 
 

@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 home = Path(os.environ["HERMES_HOME"]).resolve()
-assert ".dev/test-homes/" in str(home), f"refusing to run against {home}"
+assert ".dev/test-homes/" in home.as_posix(), f"refusing to run against {home}"
 
 from hermes_cli.plugins import get_plugin_manager  # noqa: E402
 from tools.skills_tool import skill_view  # noqa: E402

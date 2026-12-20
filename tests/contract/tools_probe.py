@@ -19,7 +19,7 @@ import traceback
 from pathlib import Path
 
 home = Path(os.environ["HERMES_HOME"]).resolve()
-assert ".dev/test-homes/" in str(home), f"refusing to run against {home}"
+assert ".dev/test-homes/" in home.as_posix(), f"refusing to run against {home}"
 
 from gateway.session_context import scoped_session_key  # noqa: E402
 from hermes_cli.plugins import PluginContext, get_plugin_manager  # noqa: E402

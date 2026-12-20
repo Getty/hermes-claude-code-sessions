@@ -19,7 +19,7 @@ import traceback
 from pathlib import Path
 
 root = Path(sys.argv[2]).resolve()
-assert ".dev/test-homes/" in str(root), f"refusing to run in {root}"
+assert ".dev/test-homes/" in root.as_posix(), f"refusing to run in {root}"
 
 from tests.e2e.core.terminal._gateway_client import Backend, etype  # noqa: E402  (Hermes' own test harness)
 from tests.fakes.fake_llm_provider import Text, ToolCall  # noqa: E402

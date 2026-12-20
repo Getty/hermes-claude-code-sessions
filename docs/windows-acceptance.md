@@ -884,3 +884,58 @@ Telefon: „nicht gefahren“.
 | 9.6 Attach-Befehl: Copy, Terminal (`pwsh`/5.1), Windows OpenSSH | `test_attach_*`, `fake_ssh` (k110) | nicht gefahren | |
 | 9.7 `/claude-sessions` | `test_command*.py` | nicht gefahren | |
 | 9.8 Hermes Mobile, optional | — | nicht gefahren | |
+
+## 10 Test-Suite unter Windows (k107)
+
+Die Unit- und Contract-Suite (`pytest.ini`: `tests/unit`, `tests/contract`) läuft unter Windows ohne
+`make`. Sie sagt dort etwas über Windows, weil die Fakes je Plattform gestartet werden und was nur unter
+Linux gelten kann, mit Grund übersprungen wird (`tests/fakes.py`). **Bis zum ersten Lauf nach k107 ist
+das nur aus dem Code begründet, nicht unter Windows ausgeführt.**
+
+Was gebraucht wird:
+
+- **Python 3.14**, wie Hermes am Pin; ein eigenes venv mit nur `pytest`.
+- **Hermes v1.0.7** (`364f6582…`) als Checkout samt seinem venv, nur gelesen, über `PYTHONPATH`. Die
+  Contract-Tests starten ihre Proben mit demselben Python (`sys.executable`), das `PYTHONPATH` erbt.
+- **`HERMES_HOME`** auf einen Wegwerf-Ordner, nie das echte Home.
+- **Git for Windows.** Seine `bash.exe` spielt die Gegenseite der falschen ssh (`tests/fake_ssh`). Die
+  Tests finden sie neben `git` im `PATH`. Liegt sie woanders, dann `HCCS_TEST_BASH` auf ihre `bash.exe`
+  setzen. `C:\Windows\System32\bash.exe` (WSL) wird abgelehnt. Ohne Git-Bash bricht der Lauf sofort
+  ab (Exit 2, `tests/conftest.py`) mit: „tests need Git for Windows bash: install it or set
+  HCCS_TEST_BASH to its bash.exe (not System32\bash.exe, that is WSL)“.
+- **`core.autocrlf` ist egal.** `.gitattributes` hält `tests/` und `claude_code_sessions/remote_files/`
+  in jedem Checkout auf LF. Das gilt nur für einen **frischen Clone**: Ein vorhandener Clone von vor k107
+  behält seine CRLF-Dateien im Arbeitsbaum.
+
+Ablauf in PowerShell (Platzhalter in `<…>`; `<sha>` aus dem Auftrag):
+
+```powershell
+$T = "$env:LOCALAPPDATA\hccs-suite"                      # Wegwerf-Ort, vorhandenen umbenennen
+git clone https://github.com/Getty/hermes-claude-code-sessions.git "$T\src"
+git -C "$T\src" checkout --quiet <sha>
+git -C "$T\src" log -1 --format='%H %s'                  # festhalten
+py -3.14 -m venv "$T\venv"
+& "$T\venv\Scripts\python.exe" -m pip install --quiet pytest
+$env:PYTHONPATH  = "<hermes-checkout>;<hermes-venv>\Lib\site-packages"   # Hermes v1.0.7 und sein venv
+$env:HERMES_HOME = "$T\home"; New-Item -ItemType Directory -Force $env:HERMES_HOME | Out-Null
+Set-Location "$T\src"
+& "$T\venv\Scripts\python.exe" -m pytest -q -rs 2>&1 | Tee-Object "$T\run.txt"
+```
+
+Festhalten und zurückmelden (in die Karte, nicht in dieses Repository): die letzte Zeile (passed, failed,
+errors, skipped), die Skip-Gründe aus `-rs` gezählt je Grund, und je Fehlergruppe ein Beispiel mit
+Test-Name und letzter Traceback-Zeile.
+
+Erwartet:
+
+- Kein `[WinError 193]` und kein `[WinError 2]` mehr beim Start der Fakes.
+- Kein Fehler im Setup der Contract-Tests („refusing to run against …“).
+- Kein CRLF-Vergleich in `test_registry.py`.
+- Skips mit einem Grund, der mit „POSIX only:“ beginnt: Unix-Modusbits, Ordner namens `C:` für das
+  Laufwerk des falschen Windows-Rechners, `dash`, Prozessgruppen, ein Symlink als `ssh` im `PATH`,
+  ein echter Symlink, `/bin/sh` und bash in `test_attach_command.py`. Dazu ein Skip „the posix check needs a case-sensitive file system“
+  (`test_windows_scan_k84.py`).
+- Was dann noch scheitert, betrifft entweder Windows selbst oder die Git-Bash-Gegenseite der Fakes
+  (Pfadschreibweise `/c/…`, `cd`, `$HOME`). Beides gehört als Befund auf die Karte k107, mit Test-Name.
+
+`tests/live` und `tests/desktop` gehören nicht zu diesem Lauf.

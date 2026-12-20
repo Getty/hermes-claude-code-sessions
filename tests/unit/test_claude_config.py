@@ -25,8 +25,9 @@ from pathlib import Path
 
 import pytest
 
+from fakes import FAKE_SSH_WORDS, posix_only, profile_path_line, write_lf, write_script
+
 HERE = Path(__file__).resolve().parent
-FAKE_SSH = str(HERE.parent / "fake_ssh")
 HOST = "box1"
 SENTINEL = "k68-write-me-4711"
 
@@ -81,9 +82,8 @@ def host(tmp_path, monkeypatch):
     for d in (home, bindir, work):
         d.mkdir(parents=True)
     claude = bindir / "claude"
-    claude.write_text(FAKE_CLAUDE)
-    claude.chmod(claude.stat().st_mode | stat.S_IXUSR)
-    (home / ".bash_profile").write_text('export PATH="%s:$PATH"\n' % bindir)
+    write_script(claude, FAKE_CLAUDE)
+    write_lf(home / ".bash_profile", profile_path_line(bindir))
     (tmp_path / "mcp-list.txt").write_text(MCP_LIST, encoding="utf-8")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("FAKE_CLAUDE_LOG", str(tmp_path / "claude.log"))
@@ -95,7 +95,7 @@ def host(tmp_path, monkeypatch):
 
 
 def make_remote():
-    return remote_mod().Remote(host=HOST, ssh=(FAKE_SSH,))
+    return remote_mod().Remote(host=HOST, ssh=FAKE_SSH_WORDS)
 
 
 def config_file(home):
@@ -347,16 +347,17 @@ def test_trust_folder_sets_only_that_key_and_cleans_up(host):
     expected = json.loads(json.dumps(BIG))
     expected["projects"]["/srv/dev/alpha"]["hasTrustDialogAccepted"] = True
     assert json.loads(f.read_text(encoding="utf-8")) == expected
-    assert stat.S_IMODE(f.stat().st_mode) == 0o600
     assert not lock_dir(host).exists(), "the lock directory was left behind"
     assert leftovers(host) == [], "temp files were left behind"
     assert cfg().is_trusted(make_remote(), "/srv/dev/alpha") is True
 
 
-def test_trust_folder_keeps_the_mode_of_the_file(host):
-    f = write_config(host, {"numStartups": 1}, mode=0o640)
+@posix_only("Unix mode bits: a Windows file has no 0o600 or 0o640")
+@pytest.mark.parametrize("mode", [0o600, 0o640])
+def test_trust_folder_keeps_the_mode_of_the_file(host, mode):
+    f = write_config(host, {"numStartups": 1}, mode=mode)
     cfg().trust_folder(make_remote(), "/srv/dev/alpha")
-    assert stat.S_IMODE(f.stat().st_mode) == 0o640
+    assert stat.S_IMODE(f.stat().st_mode) == mode
 
 
 def test_trust_folder_takes_values_as_data_never_as_shell(host, tmp_path):

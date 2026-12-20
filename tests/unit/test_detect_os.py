@@ -17,12 +17,14 @@ Names fixed by these tests (the worker takes them):
 """
 import json
 import re
+import sys
 from pathlib import Path
 
 import pytest
 
+from fakes import FAKE_SSH_WINDOWS_WORDS, ssh_words, write_script
+
 TESTS = Path(__file__).resolve().parent.parent
-FAKE_SSH = str(TESTS / "fake_ssh_windows")
 GIT = r"C:\Program Files\Git"
 BASH = GIT + r"\bin\bash.exe"
 SHELLS = ["cmd", "powershell", "gitbash"]
@@ -70,7 +72,7 @@ def files(monkeypatch):
 
 
 def probe_remote(**kw):
-    return mods()[1].Remote(host="win1", ssh=(FAKE_SSH,), **kw)
+    return mods()[1].Remote(host="win1", ssh=FAKE_SSH_WINDOWS_WORDS, **kw)
 
 
 def sent_commands(tmp_path):
@@ -241,9 +243,8 @@ def test_a_darwin_uname_stays_posix_and_asks_for_nothing_more(monkeypatch, tmp_p
     fake = tmp_path / "bin"
     fake.mkdir()
     ssh = fake / "ssh_darwin"
-    ssh.write_text("#!/bin/sh\nprintf 'Darwin\\n'\n")
-    ssh.chmod(0o755)
-    info = discovery.detect_os(mods()[1].Remote(host="mac1", ssh=(str(ssh),)))
+    write_script(ssh, "#!%s\nimport sys\nsys.stdout.write('Darwin\\n')\n" % sys.executable)
+    info = discovery.detect_os(mods()[1].Remote(host="mac1", ssh=ssh_words(ssh)))
     assert (info.os, info.bash) == ("posix", None)
     assert files.asked == []
 

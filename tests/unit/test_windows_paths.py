@@ -35,14 +35,23 @@ Choices of the test writer (the worker takes them; not requirements of the maint
 import json
 import os
 import re
-import stat
 import sys
 from pathlib import Path
 
 import pytest
 
+from fakes import (
+    FAKE_SSH_WINDOWS_WORDS,
+    FAKE_SSH_WORDS,
+    colon_names,
+    posix_only,
+    msys_path,
+    profile_path_line,
+    write_lf,
+    write_script,
+)
+
 TESTS = Path(__file__).resolve().parent.parent
-FAKE_SSH = str(TESTS / "fake_ssh_windows")
 HOST = "win1"
 
 GITBASH = """#!/bin/bash
@@ -58,10 +67,9 @@ def box(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     gitbash = tmp_path / "gitbash"
-    gitbash.write_text(GITBASH)
-    gitbash.chmod(gitbash.stat().st_mode | stat.S_IXUSR)
+    write_script(gitbash, GITBASH)
     monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("FAKE_REAL_HOME", str(home))
+    monkeypatch.setenv("FAKE_REAL_HOME", msys_path(home))
     monkeypatch.setenv("FAKE_WIN_HOME", "/c/Users/jo")
     monkeypatch.setenv("FAKE_WIN_SHELL", "cmd")
     for var in ("FAKE_SSH_MODE", "FAKE_SSH_COLLAPSE", "FAKE_GIT_HKLM", "FAKE_GIT_HKCU"):
@@ -74,7 +82,7 @@ def box(tmp_path, monkeypatch):
 def win_remote(tmp_path):
     from claude_code_sessions.remote import Remote
 
-    return Remote(host=HOST, ssh=(FAKE_SSH,), os="windows", bash=str(tmp_path / "gitbash"))
+    return Remote(host=HOST, ssh=FAKE_SSH_WINDOWS_WORDS, os="windows", bash=str(tmp_path / "gitbash"))
 
 
 @pytest.fixture
@@ -268,7 +276,7 @@ def test_remote_home_of_a_posix_host_is_still_what_bash_says(box):
     from claude_code_sessions import sessions
     from claude_code_sessions.remote import Remote
 
-    assert sessions.remote_home(Remote(host=HOST, ssh=(str(TESTS / "fake_ssh"),))) == str(box)
+    assert sessions.remote_home(Remote(host=HOST, ssh=FAKE_SSH_WORDS)) == msys_path(box)
 
 
 # --- scan: roots in any spelling, results as C:/... --------------------------------------------
@@ -294,6 +302,7 @@ def test_scan_of_a_windows_host_gives_the_profile_roots_back_as_c_colon_slash(re
     assert [c.claude_md_head for c in found if c.path.endswith("alpha")] == ["# Alpha\nPflegt alpha\n"]
 
 
+@colon_names()
 @pytest.mark.parametrize("root", ["C:/src", r"C:\src", "c:/src", "C:/src/", r"c:\src" + "\\", "/c/src"])
 def test_scan_of_a_windows_host_takes_a_drive_root_in_any_spelling(remote, box, root):
     from claude_code_sessions import discovery
@@ -303,6 +312,7 @@ def test_scan_of_a_windows_host_takes_a_drive_root_in_any_spelling(remote, box, 
     assert paths_of(discovery.scan_projects(remote, [root])) == ["C:/src/proj"]
 
 
+@colon_names()
 @pytest.mark.parametrize("root", ["C:/", "C:\\", "c:/", "/c/", "/c"])
 def test_scan_of_the_drive_root_is_not_silently_empty(remote, box, root):
     from claude_code_sessions import discovery
@@ -312,6 +322,7 @@ def test_scan_of_the_drive_root_is_not_silently_empty(remote, box, root):
     assert paths_of(discovery.scan_projects(remote, [root])) == ["C:/src/proj", "C:/top"]
 
 
+@colon_names()
 def test_scan_of_a_windows_host_mixes_roots_and_lists_a_folder_once(remote, box):
     from claude_code_sessions import discovery
 
@@ -331,6 +342,7 @@ def test_scan_of_a_windows_host_skips_a_root_it_cannot_place_and_scans_the_rest(
     assert paths_of(found) == ["C:/Users/jo/dev/alpha", "C:/Users/jo/dev/sub/deep"]
 
 
+@colon_names()
 def test_find_project_on_a_windows_host_names_the_c_colon_slash_folder(remote, box):
     from claude_code_sessions import discovery
     from claude_code_sessions.registry import Host
@@ -358,6 +370,14 @@ def test_the_hook_files_land_under_the_profile_and_the_settings_name_that_folder
     command = json.loads((real / "hook-settings.json").read_text(encoding="utf-8"))[
         "hooks"]["PermissionRequest"][0]["hooks"][0]["command"]
     assert folder + "/permission-hook.sh" in command, command
+
+
+@posix_only("Unix mode bits: a Windows folder has no 0o700")
+def test_the_hook_folder_under_the_profile_is_closed_to_group_and_others(remote, box):
+    from claude_code_sessions import permissions
+
+    permissions.install(remote)
+    real = box / ".local" / "state" / "hermes-claude-code-sessions"
     assert oct(os.stat(real).st_mode & 0o777) == "0o700"
 
 
@@ -409,10 +429,9 @@ def claude_log(box, tmp_path, monkeypatch):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     claude = bindir / "claude"
-    claude.write_text(FAKE_CLAUDE)
-    claude.chmod(claude.stat().st_mode | stat.S_IXUSR)
-    monkeypatch.setenv("PATH", "%s:%s" % (bindir, os.environ["PATH"]))
-    (box / ".bash_profile").write_text('export PATH="%s:$PATH"\n' % bindir)
+    write_script(claude, FAKE_CLAUDE)
+    monkeypatch.setenv("PATH", str(bindir) + os.pathsep + os.environ["PATH"])
+    write_lf(box / ".bash_profile", profile_path_line(bindir))
     drive = tmp_path / "drive"
     (drive / "C:" / "Users" / "jo" / "proj").mkdir(parents=True)
     monkeypatch.chdir(drive)
@@ -443,6 +462,7 @@ def start_on_windows(remote, prompt, hook_settings=SETTINGS, path="C:/Users/jo/p
                           name="hermes-p-1a2b", hook_settings=hook_settings, **kw)
 
 
+@colon_names()
 def test_a_windows_start_sends_a_native_header_without_git_bash(remote, claude_log, tmp_path):
     import dataclasses
 
@@ -480,6 +500,7 @@ def test_a_windows_start_sends_a_native_header_without_git_bash(remote, claude_l
     "".join("block %d: /x \"q\" \\\\ '\u00e4' $v & |\n" % i for i in range(600))[:14000],
 ], ids=["slash-command", "slash-path", "posix-and-drive-paths", "quoting-trap", "trailing-backslash",
         "quotes-and-backslashes", "newlines", "looks-like-a-flag", "14000-chars"])
+@colon_names()
 def test_the_prompt_of_a_windows_start_arrives_exactly(remote, claude_log, prompt):
     start_on_windows(remote, prompt)
     [seen] = claude_calls(claude_log)
@@ -491,6 +512,7 @@ def test_the_14000_character_prompt_is_really_that_long():
     assert len(prompt) == 14000
 
 
+@colon_names()
 def test_a_windows_start_environment_is_the_hosts_own(remote, claude_log, tmp_path, monkeypatch):
     # the plugin adds no variable for the native start: the user's HOME is still the user's, and the
     # MSYS switches are absent (the bootstrap script itself is pinned in test_remote_windows)
@@ -502,6 +524,7 @@ def test_a_windows_start_environment_is_the_hosts_own(remote, claude_log, tmp_pa
     assert seen["home"] == str(decoy) and seen["msys"] == [None, None], seen
 
 
+@colon_names()
 def test_the_hook_settings_from_install_reach_claude_on_a_windows_host_as_a_drive_path(remote, claude_log, tmp_path):
     # replaces step 3's test of the same claim for the Git-Bash start
     from claude_code_sessions import permissions
@@ -512,17 +535,19 @@ def test_the_hook_settings_from_install_reach_claude_on_a_windows_host_as_a_driv
     assert argv[argv.index("--settings") + 1] == SETTINGS
 
 
+@colon_names()
 def test_start_on_a_windows_host_never_passes_a_git_bash_path_as_settings(claude_log):
     # kept from step 3, now over the native start: a Git-Bash path handed over arrives as a drive path
     from claude_code_sessions.remote import Remote
 
-    remote = Remote(host=HOST, ssh=(FAKE_SSH,), os="windows", bash="/bin/bash")
+    remote = Remote(host=HOST, ssh=FAKE_SSH_WINDOWS_WORDS, os="windows", bash="/bin/bash")
     start_on_windows(remote, "los", "/c/Users/jo/hook-settings.json")
     [seen] = claude_calls(claude_log)
     argv = seen["argv"]
     assert argv[argv.index("--settings") + 1] == "C:/Users/jo/hook-settings.json"
 
 
+@colon_names()
 def test_a_windows_start_is_one_call_and_the_start_error_paths_still_work(remote, claude_log, tmp_path):
     from claude_code_sessions import sessions
 
@@ -546,6 +571,7 @@ def test_a_start_on_a_posix_host_passes_the_settings_path_as_it_is():
     assert argv[-2:] == ["--", "/foo"]
 
 
+@colon_names()
 @pytest.mark.parametrize("command", ["claude_with_minimax", "claude_with_x"])
 def test_a_wrapper_command_in_sessions_start_on_a_windows_host_sends_nothing(remote, claude_log, tmp_path, command):
     # backstop under the tool's check: wrappers are bash scripts and .cmd shims on Windows, not startable
@@ -595,6 +621,7 @@ def _message(remote):
     (_agents, ["agents", "--json"]), (_stop, ["stop", "4d925968"]), (_remove, ["rm", "4d925968"]),
     (_logs, ["logs", "4d925968"]), (_message, ["-p"]),
 ], ids=["agents", "stop", "rm", "logs", "messenger"])
+@colon_names()
 def test_agents_stop_rm_logs_and_the_messenger_still_go_through_git_bash(remote, claude_log, tmp_path, call, argv):
     import subprocess
 

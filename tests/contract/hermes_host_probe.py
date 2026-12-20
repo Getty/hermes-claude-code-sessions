@@ -34,7 +34,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 home = Path(os.environ["HERMES_HOME"]).resolve()
-assert ".dev/test-homes/" in str(home), f"refusing to run against {home}"
+assert ".dev/test-homes/" in home.as_posix(), f"refusing to run against {home}"
 
 from agent.plugin_llm import PluginLlm  # noqa: E402
 from hermes_cli import plugins_injection  # noqa: E402

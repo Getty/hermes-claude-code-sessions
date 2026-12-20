@@ -23,20 +23,23 @@ from pathlib import Path
 
 import pytest
 
+from fakes import hermes_missing_reason, hermes_python, posix_only
+
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = REPO / "claude_code_sessions"
 DEV = REPO / ".dev"
-VENV_PYTHON = DEV / "venv" / "bin" / "python"
+VENV_PYTHON = hermes_python()
 HERMES = DEV / "hermes-agent"
 PROBE = Path(__file__).with_name("confirm_gate_serve_probe.py")
 
-pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="the backend's process group is POSIX")
+pytestmark = posix_only("the backend's process group is POSIX")
 
 
 @pytest.fixture(scope="module")
 def serve():
-    if not VENV_PYTHON.exists():
-        pytest.fail(f"pinned Hermes venv missing: run `make dev-env` ({VENV_PYTHON})")
+    reason = hermes_missing_reason()
+    if reason:
+        pytest.fail(reason)
     if not (HERMES / "tests" / "fakes" / "fake_llm_provider.py").exists():
         pytest.fail("the pinned Hermes lacks tests/fakes/fake_llm_provider.py: the pin moved?")
     (DEV / "test-homes").mkdir(exist_ok=True)
