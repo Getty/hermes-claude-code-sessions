@@ -6,16 +6,21 @@ Desktop-Oberfläche, ohne Modell); Windows als Zielrechner (§8) lief vom Linux-
 einem Windows-Rechner zu sich selbst, ebenfalls ohne Desktop. **Die Desktop-Oberfläche selbst
 ist noch nie damit gelaufen**; das ist dieser Test.
 
+**Für die Abnahme auf Hermes Desktop v1.0.7 gilt `docs/windows-acceptance.md`** (k24, Handbuch k103):
+Wegwerf-Home für ein installiertes Desktop (MSIX oder Quell-Installation), Szenarien mit Linux-Gegenstück,
+nummerierter Ablauf, Schritt in den echten Hermes und Rückbau. Diese Übergabe bleibt die Kurzfassung für
+einen Test von Hand; wo beide abweichen, gilt das Handbuch.
+
 Platzhalter: `<linux>` ist der ssh-Name des Linux-Rechners, auf dem Claude Code läuft (Eintrag in
 deiner ssh-Config, Schritt 1). `<projekt>` ist ein Ordner dort.
 
 ## 0 Vorher
 
 - Hermes Desktop mit nativem Backend v1.0.7 (`364f6582`; unter Linux geprüft seit k101, vorher
-  v0.23.6). Wo installieren: im selben Wegwerf-Home wie der
-  verksted-Test (verksteds `docs/windows-acceptance.md` §0), dann laufen beide Plugins
-  nebeneinander, wie unter Linux geprüft. Ein eigenes Home geht auch; das Plugin legt dort nur
-  seine Verzeichnisdatei, seinen Eingang und sein Freigabe-Protokoll ab (Hermes' Plugin-Zustand).
+  v0.23.6). Wo installieren: in einem Wegwerf-Home nach `docs/windows-acceptance.md` §3 (an v1.0.7
+  nachgelesen; verksteds `docs/windows-acceptance.md` §0 beschreibt v0.23.6, dort ist
+  `_config_version` 56 statt 59). Das Plugin legt im Home nur seine Verzeichnisdatei und seinen
+  Zustand ab (Eingang, Watcher, Entscheidungen; Hermes' Plugin-Zustand).
 - `git` in PATH (für Schritt 2).
 - Auf `<linux>`: Claude Code angemeldet (getestet mit 2.1.339). Ein noch nie geöffnetes Projekt
   geht seit k68 auch: Hermes fragt beim ersten Start, ob es dem Ordner vertrauen und seine
@@ -83,8 +88,10 @@ hermes plugins install "https://github.com/Getty/hermes-claude-code-sessions.git
   und als Befund melden. Liegt das Plugin schon in diesem Home („already exists"), erst
   `hermes plugins remove claude_code_sessions`.
 - **Nicht über den Desktop-Dialog** (Capabilities → Plugins → Install plugin): Er schaltet das
-  Plugin gleich ein und löst damit die Abhängigkeitsumgebung neu auf (gelesen, nicht
-  ausprobiert; k61).
+  Plugin auch an v1.0.7 gleich ein („turns on right away“, gelesen, nicht ausprobiert; k61). Im
+  Handbuch ist das ein optionales Szenario (M) im Wegwerf-Home.
+- Mit gesetztem `HERMES_INSTALL_STATE_DIR` (Wegwerf-Home einer Quell-Installation) bricht
+  `hermes plugins install` nach dem Scan ab; dort nur auspacken (unter Linux ausgeführt, k103).
 - Seit Hermes v1.0.7 steht `plugins.auto_apply` per Vorgabe auf `true` (das Gateway wendet
   Updates von Katalog- und verfolgten Git-Plugins selbst an). Dieses Plugin bewegt das auf keinem
   der beiden Wege: eine Installation mit `--ref <sha>` gilt als angeheftet, ein ausgepacktes
@@ -235,14 +242,17 @@ Hermes führt keinen Admin-Befehl selbst aus. Ein Teil des Tests ist, ob Hermes 
 
 **Stolpersteine nur unter Windows:**
 
-- `claude` aus npm (`claude.cmd`) startet nicht; nur `claude.exe` vom nativen Installer (k85).
+- `claude` aus npm (`claude.cmd`) startet nicht; vorausgesetzt ist `claude.exe` vom nativen
+  Installer, und `add` lehnt einen Windows-Rechner ohne `claude.exe` mit diesem Hinweis ab (k85).
 - `claude_with_*`-Wrapper werden auf Windows-Rechnern abgelehnt (k83); UNC-Ordner
   (`\\server\freigabe`) als Eintrag ebenso.
 - Zwei Hermes auf denselben Windows-Rechner (etwa Linux-Hermes und Desktop): jedes beurteilt nur
   die Freigabe-Anfragen der Sitzungen, die es selbst gestartet hat (k46); ist das startende Hermes
   zu, antwortet niemand, und die Sitzung wartet nach höchstens 600 s an ihrer eigenen Abfrage.
 - `send` meldete im Live-Lauf immer „gesendet", nie die Antwort direkt; sie kam über „Wie steht
-  die Sitzung?" (k88). Die Boten-Sitzungen bleiben danach einige Minuten in `claude agents`
+  die Sitzung?" (k88). Unter Linux antwortete die Zielsitzung am 2026-12-20 per SendMessage, einmal
+  von drei Läufen aber erst nach etwa 60 s, also nach `reply_wait_s`. Die Diagnose für Windows steht im
+  Handbuch, Szenario E. Die Boten-Sitzungen bleiben danach einige Minuten in `claude agents`
   gelistet.
 - Ein Rechner, der nicht mehr erreichbar ist, füllt das Log mit einem Traceback je Abfrage (k87):
   alte Einträge aus früheren Tests vorher aus `<HERMES_HOME>\claude-code-sessions.yaml` nehmen.

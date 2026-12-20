@@ -2,7 +2,8 @@
 
 Gefahren am 2026-12-08 mit `tests/live/test_acceptance.py` (nur mit `HCCS_LIVE=1`, sonst
 übersprungen). **Nicht unter Windows ausgeführt**; die Abnahme mit Windows als Zielrechner (k79) steht im
-letzten Abschnitt dieser Datei.
+Abschnitt „Abnahme mit Windows als Zielrechner (k79)“ dieser Datei, die Abnahme auf Hermes Desktop unter
+Windows (k24) im Abschnitt „Abnahme auf Hermes Desktop unter Windows (k24)“ am Ende.
 
 | | |
 |---|---|
@@ -460,3 +461,37 @@ Claude Code liegen. Die Messwerte stehen in `.dev/follow-measure/` (git-ignorier
   (`ctx.inject_message` zeichnet auf). Andere Modelle als Haiku.
 - Der Hook-Spool liegt im echten `$HOME` des Rechners wie bei den anderen Live-Tests; ein fremder Watcher
   mit demselben Home könnte Fs Abfrage sehen. Während der Läufe lief keiner.
+
+# Abnahme auf Hermes Desktop unter Windows (k24)
+
+Status: **nicht gefahren**. Unter Windows wurde nichts ausgeführt; **nicht unter Windows ausgeführt**.
+
+Das Handbuch dafür ist `docs/windows-acceptance.md` (k103): Hermes Desktop v1.0.7 =
+`364f6582025d4c9c85690e1030924699f175b02d`, Zielrechner sind Linux-Rechner. Die Ergebnisse je Szenario
+(A–M, W) kommen in die Tabelle in seinem Abschnitt 8; sobald gefahren wurde, folgt hier eine Zusammenfassung.
+
+Das Linux-Gegenstück `tests/live/test_acceptance.py` ist seit k42 bei Schritt 4 rot: der Fake-Richter liest die
+Werkzeugzeile mit der alten Form `Werkzeug: X`, `claude_code_sessions/judge.py:70` schreibt sie aber als
+`Werkzeug (JSON-Zeichenkette): "X"` (Karte k105). Die Schritte 4–8 haben darum zurzeit kein grünes
+Linux-Gegenstück.
+
+## Messung zu k88 unter Linux (2026-12-20, Build `54561ca`)
+
+Das ist eine Messung unter Linux, **keine unter Windows**. Sie prüft, ob `claude_sessions send` an einen
+Zielrechner `sent` statt `replied` meldet, weil die Sitzung die Antwort nicht per `SendMessage` zurückschickt.
+
+| | |
+|---|---|
+| Claude Code | 2.1.353 |
+| Rechner | dieser Linux-Rechner über `tests/fake_ssh` (lokales `sh -c`), kein echtes ssh |
+| Läufe | 3 × Schritt 5 von `tests/live/test_acceptance.py`, in einem getrennten Worktree |
+| Ergebnis | 2 × `replied` (14 s und etwa 55 s), 1 × `sent`: die `SendMessage` der Sitzung kam etwa 60 s nach der Nachricht, also an der Grenze von `reply_wait_s=60` |
+| Gegenprobe | `tests/live/test_messenger_live.py`, Antwort-Test: bestanden in 30,5 s |
+
+In jedem der drei Ziel-Transkripte steht ein `SendMessage`: die Sitzung antwortet also auch mit dem
+Herkunftshinweis (`SYSTEM_NOTE`, k69); das gelegentliche `sent` ist ein Laufzeit-Rennen, keine fehlende Antwort.
+
+Damit Schritt 5 überhaupt erreicht wurde, war ein Behelf nötig: im getrennten Worktree war der reguläre
+Ausdruck des Fake-Richters auf das Format von `judge.py:70` umgestellt. **Dieser Behelf wurde nicht
+committet**; der Test im Repository bleibt bis zu k105 rot. Ob `sent` unter Windows ebenso entsteht
+(k88, Teil b), ist nicht geprüft; das Handbuch hat dafür einen Diagnoseschritt (Szenario E).
