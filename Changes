@@ -205,3 +205,8 @@ Revision history for hermes-claude-code-sessions
     tab). The `list` action of claude_sessions reads the hosts in parallel
     from the same source. `make test` also runs the Desktop page's tests
     when node (24 or newer) is on PATH and says so when it is not.
+  - Sessions page: a click on a session opens its conversation, what the
+    user and Claude wrote and each tool call by its name, read from the
+    session's transcript on its host. It shows the last 200 entries and
+    reads on while the session works; only what was added crosses ssh.
+    Everything is plain text.

@@ -100,6 +100,12 @@ its name, folder, entry, state, what it waits for, its age, and whether Hermes s
 it or neither. A host that does not answer is shown as unreachable with its error; the others are
 not held up. The page is read-only for now.
 
+A click on a session opens its conversation: what the user and Claude wrote, and each tool call by
+its name (never its input or output), read from the session's transcript on its host. The page
+shows the last 200 entries and reads on while the session works: every 5 s, and at once when the
+overview shows the session changed; only what was added crosses ssh. Everything is shown as plain
+text, no Markdown, links or images. **Back to all sessions** closes it, and the reading stops.
+
 Both halves are opt-in, as Hermes intends: the page appears once you switch the plugin on in
 Desktop under **Capabilities → Plugins**, and it gets its data only while the plugin is in
 `plugins.enabled` of the profile's `config.yaml` (the same switch as the tools). The hosts are

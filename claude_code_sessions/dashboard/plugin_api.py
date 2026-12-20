@@ -3,6 +3,9 @@
 
 - `GET /overview`: the overview of the calling profile's hosts (`overview.Overview.snapshot`); it
   keeps the background poll going for `VIEWER_LEASE_S` (the page's polling fallback).
+- `GET /transcript?host&session[&after]`: a session's conversation from its transcript (card k108,
+  `transcript.read_entries`); `session` is a short id, name or UUID the host lists, and the transcript's
+  cwd and UUID come from that listing, never from the query.
 - WebSocket `/events`: the same object as its first frame, then again whenever what a page shows
   changes, and the latest one again (from memory, no ssh) after `overview.TICK_S` without a frame, so
   the page can tell a quiet socket from a dead one. A connected socket is a viewer: the poll runs while
@@ -29,7 +32,7 @@ import threading
 import time
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect, status
+from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 
 log = logging.getLogger(__name__)
 
@@ -97,6 +100,41 @@ async def get_overview():
         return await asyncio.to_thread(_read_overview)
     except Exception as exc:
         log.warning("claude_code_sessions: the overview failed", exc_info=True)
+        raise HTTPException(status_code=500, detail="%s: %s" % (type(exc).__name__, exc)) from None
+
+
+def _read_transcript(host: str, session: str, after: int | None) -> dict:
+    """The answer of `GET /transcript`: the host must be in the calling profile's registry (else 404, no
+    ssh), the session one the host lists (the overview's listing, reused while fresh; else 404). A host
+    that does not answer, or a transcript that cannot be read, is a 502."""
+    package = _package().__name__
+    registry = importlib.import_module(package + ".registry")
+    transcript = importlib.import_module(package + ".transcript")
+    remote = importlib.import_module(package + ".remote")
+    found = _overview()
+    if host not in registry.load(found.deps.registry_path).hosts:
+        raise HTTPException(status_code=404, detail="unknown host %r" % host)
+    answer = found.hosts(host=host)[0]
+    if answer.error is not None:
+        raise HTTPException(status_code=502, detail="%s: %s" % (host, answer.error))
+    info = next((i for i, _owner in answer.sessions if session in (i.id, i.name, i.session_id)), None)
+    if not session or info is None:
+        raise HTTPException(status_code=404, detail="%s lists no session %r" % (host, session))
+    try:
+        read = transcript.read_entries(found.deps.remote(host), info, after)
+    except (remote.RemoteError, transcript.TranscriptError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+    return {"status": "ok", "host": host, "session": info.id, **read}
+
+
+@router.get("/transcript")
+async def get_transcript(host: str, session: str, after: int | None = Query(default=None, ge=0)):
+    try:
+        return await asyncio.to_thread(_read_transcript, host, session, after)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        log.warning("claude_code_sessions: the transcript read failed", exc_info=True)
         raise HTTPException(status_code=500, detail="%s: %s" % (type(exc).__name__, exc)) from None
 
 
