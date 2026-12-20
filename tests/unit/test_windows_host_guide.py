@@ -239,3 +239,40 @@ def test_readme_covers_the_windows_host_and_no_longer_contradicts_it():
     # the bare 'not yet been exercised' claim.
     assert "not yet been exercised" not in text.lower().replace("**", ""), (
         "README still says Windows 'has not yet been exercised'; reword it next to the Windows-host section")
+
+
+# Card k90 (step 1, red): on a Windows account that is not an administrator, %USERPROFILE%\.ssh may not
+# exist yet, and `Add-Content` does not create a folder. Microsoft's example creates it first with
+# `New-Item -Force -ItemType Directory`. Decisions of the test writer: the user-file steps are a code
+# block of their own, which sets `$f` to the user's authorized_keys, creates the folder and then appends;
+# the admin block (ProgramData\ssh\administrators_authorized_keys) stays as it is, without a New-Item.
+
+def _blocks(guide: str) -> list[str]:
+    return re.findall(r"```[^\n]*\n(.*?)```", guide, re.S)
+
+
+def _is_mkdir_of_dot_ssh(line: str) -> bool:
+    return ("New-Item" in line and re.search(r"-Force\b", line) is not None
+            and re.search(r"-ItemType\s+Directory\b", line) is not None
+            and re.search(r"\$env:USERPROFILE\\\.ssh(?![\\\w])", line) is not None
+            and "authorized_keys" not in line)
+
+
+def test_the_user_key_steps_create_the_ssh_folder_before_the_key_is_appended(guide):
+    user_blocks = [b for b in _blocks(guide) if r"$env:USERPROFILE\.ssh\authorized_keys" in b and "Add-Content" in b]
+    assert user_blocks, "no code block sets $f to %USERPROFILE%\\.ssh\\authorized_keys and appends with Add-Content"
+    for block in user_blocks:
+        lines = block.splitlines()
+        make = [i for i, l in enumerate(lines) if _is_mkdir_of_dot_ssh(l)]
+        add = [i for i, l in enumerate(lines) if "Add-Content" in l]
+        assert make, ("the non-admin block never creates the .ssh folder "
+                      "(`New-Item -Force -ItemType Directory` on $env:USERPROFILE\\.ssh)")
+        assert min(make) < min(add), "the .ssh folder must be created before the Add-Content that appends the key"
+
+
+def test_the_admin_key_block_stays_as_it_is_without_a_folder_step(guide):
+    admin = [b for b in _blocks(guide) if r"ProgramData\ssh\administrators_authorized_keys" in b and "Add-Content" in b]
+    assert admin, "the admin block (ProgramData\\ssh\\administrators_authorized_keys with Add-Content) is gone"
+    for block in admin:
+        assert "New-Item" not in block, "the admin block needs no folder step (C:\\ProgramData\\ssh exists with sshd)"
+        assert r"`r`n$k" in block, "the admin block lost its append on a new line"

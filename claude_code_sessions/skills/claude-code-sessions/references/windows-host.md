@@ -34,9 +34,9 @@ Put the one line of the public key into a file on the Windows machine:
   which takes the place of the user file for these accounts.
 - Any other account: in `%USERPROFILE%\.ssh\authorized_keys`.
 - Either file may end without a final newline. A plain append then glues the new key onto the
-  last line and breaks both keys. Append so that the key starts on a new line, in PowerShell
-  (the admin PowerShell for the admin file), with `$f` set to the file from above and the key
-  in single quotes, so that a `$` in its comment stays as it is:
+  last line and breaks both keys. Append so that the key starts on a new line, in PowerShell,
+  with the key in single quotes, so that a `$` in its comment stays as it is. For an account in
+  the Administrators group, in the admin PowerShell:
 
   ```powershell
   $f = "$env:ProgramData\ssh\administrators_authorized_keys"
@@ -44,8 +44,18 @@ Put the one line of the public key into a file on the Windows machine:
   Add-Content -Path $f -Value "`r`n$k"
   ```
 
-  (for any other account `$f = "$env:USERPROFILE\.ssh\authorized_keys"`). A missing file is
-  created. If the file did end with a newline, this leaves an empty line, which does no harm.
+  For any other account, in a PowerShell of that user; the `.ssh` folder may not exist yet, and
+  `Add-Content` creates no folder, so the first line creates it (nothing happens if it is there):
+
+  ```powershell
+  New-Item -Force -ItemType Directory -Path "$env:USERPROFILE\.ssh" | Out-Null
+  $f = "$env:USERPROFILE\.ssh\authorized_keys"
+  $k = '<the public key line>'
+  Add-Content -Path $f -Value "`r`n$k"
+  ```
+
+  A missing file is created. If the file did end with a newline, this leaves an empty line,
+  which does no harm.
   Or open the file in Notepad (started as administrator for the admin file) and put the key on
   a line of its own.
 - Then, for the admin file only, restrict it in the admin PowerShell:

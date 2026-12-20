@@ -130,8 +130,9 @@ Revision history for hermes-claude-code-sessions
     when the session ends a turn without a question.
   - A guide for setting up a Windows host ships next to the Hermes skill
     (references/windows-host.md, served through skill_view): OpenSSH
-    Server, key pair and key file (the key appended on a new line, then
-    icacls), ssh-agent, the host key accepted with
+    Server, key pair and key file (for an account that is not an
+    administrator the .ssh folder is created first, the key appended on a
+    new line, then icacls), ssh-agent, the host key accepted with
     StrictHostKeyChecking=accept-new, DefaultShell, Git for Windows,
     Claude Code, localhost, and the check with claude_hosts add. With
     cmd.exe and Git-Bash every step of the flow ran live; Windows
