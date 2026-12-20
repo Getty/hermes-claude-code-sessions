@@ -1,0 +1,30 @@
+---
+class: standard
+completed: 2026-12-20T10:07:45Z
+created: 2026-12-20T07:41:39Z
+depends_on:
+- 106
+id: 111
+priority: medium
+started: 2026-12-20T09:03:35Z
+status: done
+tags:
+- commands
+title: '/claude-sessions slash command: the same overview as text in CLI and gateway
+  chats (k100 point 5)'
+updated: 2026-12-20T10:07:51Z
+---
+
+Part of k100, point 5. Design: docs/architecture.md 6.9. ctx.register_command("claude-sessions"), same overview function as the page and claude_sessions list, one block per host, optional host argument. Whether it shows in Hermes Mobile: open, not checkable here. Check: make test.
+
+2026-12-20 09:17 Step 1 (failing tests) done: tests/unit/test_command.py (16 tests, module command.py: NAME, ARGS_HINT=[host], DESCRIPTION, claude_sessions(raw_args, deps)->str; layout and choices in its docstring) and tests/contract/test_command_contract.py + command_probe.py (7 tests at pin v1.0.7). All 23 red: no module claude_code_sessions.command / no registered command. Checked satisfiable with a throwaway reference implementation in .dev/scratch/k111-ref (all 23 green there). Not exercised on Windows.
+
+2026-12-20 09:31 Step 2 (build) in progress: claude_code_sessions/command.py (NAME, ARGS_HINT [host], DESCRIPTION, claude_sessions from overview.for_deps(deps).snapshot), registered in __init__.register via ctx.register_command (checked at pin v1.0.7 364f6582 plugins_context.py:543-572; no manifest field for commands at the pin, plugins_manifest.py:33-40, so plugin.yaml unchanged). README: Slash command section after Sessions page. Shipped skill unchanged: at its 120-line limit. Targeted tests 23 passed; make test next.
+
+2026-12-20 09:41 make test: 1 run 50 failed (45 k108 transcript tests, other worker mid-build), rerun 5 failed, 2032+ passed: all 5 in tests/unit/test_ssh_command.py, caused by this card. register() now calls ctx.register_command; the fake Ctx there (tests/unit/test_ssh_command.py:31-56) has no register_command -> AttributeError. Same pattern as k50 (register_hook was added to that fake). Fix belongs to hccs-test-writer: add a recording register_command(name, handler, description='', args_hint='', argument_mode=None, busy_policy=None) to that Ctx. Not patched in the plugin (a try/except only to suit a fake would hide a real failure). command tests: 23 passed.
+
+2026-12-20 09:55 Test fix: fake Ctx in tests/unit/test_ssh_command.py got a recording register_command (signature as at the pin). make test: 2037 pytest passed, 47 node passed, exit 0. Not exercised on Windows.
+
+2026-12-20 10:06 Review (hccs-reviewer, noted by main): PASS. Same run as k108. Finding (plausible, not blocking): session text in the command output is not escaped; Telegram turns [x](http://…) in a session name into a link. Filed as k114.
+
+2026-12-20 10:07 Committed as 12de58c, local only (not pushed).
