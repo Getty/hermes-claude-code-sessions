@@ -1,0 +1,20 @@
+---
+class: standard
+created: 2026-12-09T05:20:29Z
+id: 88
+priority: medium
+status: backlog
+tags:
+- send
+- windows
+title: send answers sent, never replied, in the Windows live run
+updated: 2026-12-20T00:15:47Z
+---
+
+In the k79 live run every claude_sessions send to a Windows host answered sent; the reply (PONG) only came via result. An earlier Windows run (k32, before k69 framing and the native start) got replied in about 16 s. Check whether reply_wait_s is too short for a Windows host, whether the messenger reads the reply, or whether this is expected; then fix or document. Also seen: the messenger claude -p sessions stay listed in claude agents (kind interactive, no id) for up to 4 minutes after send.
+
+2026-12-19 23:50 Triage (agentdev k39): (b) only checkable on Windows. The Windows acceptance handbook gets a diagnosis step the Windows agent can run (send with timing, reply_wait_s, the messenger's own output and claude agents listing); the finding comes back here. Stays in backlog until then.
+
+2026-12-20 00:07 Lead from reading the code (hccs-worker, k103 fact check, not verified): since a19ba46 (k69) the target gets the provenance SYSTEM_NOTE via --append-system-prompt, which tells it to answer as plain text and end its turn; so it may never SendMessage the messenger, and send ends at reply_wait_s with sent. Would make this not Windows-specific. Linux live check under way: tests/live/test_acceptance.py step 5 (target with the note) vs tests/live/test_messenger_live.py (target without).
+
+2026-12-20 00:15 Linux live check at 54561ca (claude 2.1.353): hypothesis refuted. Target started with the provenance note DOES send SendMessage PONG (ToolSearch, then SendMessage); acceptance step 5 gave replied in 2 of 3 runs (14 s and ~55 s) and sent once, where the reply left ~60 s after the message, i.e. at reply_wait_s=60 (a latency race, not a missing reply). Also: tests/live/test_acceptance.py step 4 is red at HEAD because the fake judge parses the old 'Werkzeug: X' line while judge.py now writes 'Werkzeug (JSON-Zeichenkette): "X"'; step 5 was only reachable with that regex patched in a scratch worktree. Not exercised on Windows.
