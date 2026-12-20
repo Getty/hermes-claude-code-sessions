@@ -40,8 +40,10 @@ loaded = manager._plugins.get("claude_code_sessions")
 out["loaded"] = loaded is not None and bool(getattr(loaded, "enabled", False)) and not getattr(loaded, "error", None)
 
 
-def run(typed, raw_args):
-    """The messaging path: resolve the typed spelling, call the handler with the surfaces' context, await."""
+def run(typed, raw_args, **surface):
+    """Resolve the typed spelling, call the handler with the keywords a surface passes (default: the messaging
+    gateway's, gateway/run_inbound_hooks.py:403-407; `surface` overrides them, e.g. platform="cli" as cli.py:1327
+    passes it, or drops `platform` with platform=None -> the key is left out), await."""
     from hermes_cli.plugin_command_dispatch import invoke_plugin_command
     from hermes_cli.plugins import get_plugin_command_handler, registered_plugin_command
     from hermes_cli.plugins_dispatch import resolve_plugin_command_result
@@ -49,8 +51,12 @@ def run(typed, raw_args):
     registered = registered_plugin_command(typed)
     assert registered, "no plugin command answers /%s" % typed
     handler = get_plugin_command_handler(registered)
-    result = invoke_plugin_command(handler, raw_args, source="gateway", session_id="20261220_101500_ab12cd",
-                                   session_key="agent:main:local:dm:4f1c", platform="telegram")
+    context = dict(source="gateway", session_id="20261220_101500_ab12cd", session_key="agent:main:local:dm:4f1c",
+                   platform="telegram")
+    context.update(surface)
+    if context["platform"] is None:
+        del context["platform"]
+    result = invoke_plugin_command(handler, raw_args, **context)
     return {"registered": registered, "text": str(resolve_plugin_command_result(result))}
 
 
@@ -82,6 +88,48 @@ def _one():
 @check("dispatch_unknown_host")
 def _unknown():
     return run("claude-sessions", "nope")
+
+
+@check("dispatch_cli")
+def _cli():
+    return run("claude-sessions", "", source=None, platform="cli")          # cli.py:1327-1331
+
+
+@check("dispatch_tui")
+def _tui():
+    return run("claude-sessions", "", source=None, platform="tui")          # tui_gateway/methods_tools_plugin_commands.py:29
+
+
+@check("dispatch_desktop")
+def _desktop():
+    return run("claude-sessions", "", source=None, platform="desktop")
+
+
+@check("dispatch_slack")
+def _slack():
+    return run("claude-sessions", "", platform="slack")
+
+
+@check("dispatch_discord")
+def _discord():
+    return run("claude-sessions", "", platform="discord")
+
+
+@check("dispatch_no_platform")
+def _no_platform():
+    return run("claude-sessions", "", platform=None)
+
+
+@check("dispatch_unknown_host_cli")
+def _unknown_cli():
+    return run("claude-sessions", "nope", source=None, platform="cli")
+
+
+@check("image_patterns")
+def _patterns():
+    from gateway.platforms.base import HTML_IMAGE_TAG_PATTERN, MD_IMAGE_TAG_PATTERN
+
+    return [MD_IMAGE_TAG_PATTERN, HTML_IMAGE_TAG_PATTERN]
 
 
 @check("telegram_menu")

@@ -7,12 +7,36 @@ column 0, every line under it is indented. Session text is printed as it is, exc
 character that could end a line (control characters, Unicode line and paragraph separators)
 becomes one space, so a name or folder cannot start a block or line of its own.
 
+How the answer reaches the user depends on the surface, named by Hermes' `platform` keyword
+(docs/hermes-interfaces.md 8f.5a, card k114). Names, folders, entries, states and error texts come
+from sessions and hosts the user does not control:
+
+- "cli" (cli.py:1327-1331 at the pin), "desktop" and "tui" (the session's source,
+  tui_gateway/methods_tools_plugin_commands.py:29 with session_workdir.py:493-495 and
+  agent_factory.py:32-36) show a command reply as plain text: the lines above, as they are,
+  backticks included, so a name or folder copied from the line is the real one.
+- Every other value (messaging: "telegram", "slack", "discord", ... from
+  gateway/run_inbound_hooks.py:403-407), an unknown one, "" and a missing keyword: ONE fenced code
+  block, "```" on the first and the last line. Outside a fence the messaging adapters render the text
+  as Markdown, so `[docs](http://…)` became a link on Telegram; inside it Telegram, Slack and Discord
+  keep it as code. So that foreign text cannot open or close the fence, each backtick becomes U+02CB
+  MODIFIER LETTER GRAVE ACCENT: it looks like the backtick, and no Markdown, MarkdownV2 or mrkdwn
+  parser treats it as markup. The plugin's own text holds no backtick, so this runs on the whole text.
+
+On every surface the answer holds no image tag: the gateway's `extract_images` sends
+`![alt](http://…)` and `<img src=http://…>` as an attachment, fence or not
+(gateway/platforms/base.py:1151-1152, :2833-2852 at the pin), and a tag can span two fields of a
+line or two lines. So over the whole answer "![" becomes "! [" and "<img" (any case) "< img": a
+tag needs both characters adjacent, in Hermes' patterns as in every Markdown and HTML parser, and
+the inserted space leaves the text readable.
+
 The command never raises: Hermes shows a handler's exception as an error, or drops the message on
 messaging surfaces (docs/hermes-interfaces.md 8f.5); every failure here is one line of text.
 """
 from __future__ import annotations
 
 import logging
+import re
 import unicodedata
 from datetime import datetime, timezone
 
@@ -23,14 +47,28 @@ NAME = "claude-sessions"
 ARGS_HINT = "[host]"
 DESCRIPTION = "Show the Claude Code sessions on every host, or on one host"
 
+FENCE = "```"
+BACKTICK_STAND_IN = "\u02cb"  # MODIFIER LETTER GRAVE ACCENT: no parser's markup, so no fence from foreign text
+PLAIN_TEXT_SURFACES = ("cli", "tui", "desktop")  # Hermes' `platform` values that show a reply as plain text
 
-def claude_sessions(raw_args, deps) -> str:
-    """The answer to `/claude-sessions <raw_args>`: every host, or the host `raw_args` names."""
+
+def claude_sessions(raw_args, deps, platform=None) -> str:
+    """The answer to `/claude-sessions <raw_args>`: every host, or the host `raw_args` names; plain lines on the
+    plain-text surfaces, one code block everywhere else, no image tag anywhere."""
     try:
-        return _answer((raw_args or "").strip(), deps)
+        text = _answer((raw_args or "").strip(), deps)
     except Exception as exc:  # the command answers text, whatever broke
         log.warning("claude_code_sessions: /%s failed", NAME, exc_info=True)
-        return "%s: %s" % (NAME, _flat(str(exc) or type(exc).__name__))
+        text = "%s: %s" % (NAME, _flat(str(exc) or type(exc).__name__))
+    text = _no_image_tags(text)
+    if platform in PLAIN_TEXT_SURFACES:
+        return text
+    return "%s\n%s\n%s" % (FENCE, text.replace("`", BACKTICK_STAND_IN), FENCE)
+
+
+def _no_image_tags(text: str) -> str:
+    """`text` without a Markdown or HTML image tag: a space after "!" before "[", and after "<" before "img"."""
+    return re.sub(r"<(?=img)", "< ", text.replace("![", "! ["), flags=re.IGNORECASE)
 
 
 def _answer(alias: str, deps) -> str:

@@ -55,6 +55,13 @@ AGENTS = [
     {"id": "c07be455", "pid": 48377, "cwd": "/srv/scratch", "kind": "interactive", "startedAt": 1796700100000,
      "sessionId": "7e1d94a3-2b6c-4f08-a5d7-91c4e0b83f26", "name": "scratch", "state": "blocked", "status": "idle",
      "waitingFor": "permission prompt"},
+    # hostile text (k114): an image tag spread over two fields, an HTML image tag, backticks that would close a fence
+    {"id": "d1a2b3c4", "pid": 48400, "cwd": "/srv/b](http://example.invalid/x.png)", "kind": "background",
+     "startedAt": 1796700200000, "sessionId": "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f", "name": "![a",
+     "state": "working", "status": "busy"},
+    {"id": "d5e6f7a8", "pid": 48401, "cwd": "/srv/<img src=http://example.invalid/y.png>", "kind": "background",
+     "startedAt": 1796700210000, "sessionId": "2d3e4f5a-6b7c-4d8e-9f0a-1b2c3d4e5f60", "name": "na```me",
+     "state": "working", "status": "busy"},
 ]
 FAKE_CLAUDE = """#!/bin/sh
 case "$1" in
@@ -117,7 +124,18 @@ def value(out, name):
 
 
 def header_lines(text):
-    return [l.split()[0] for l in text.splitlines() if l.strip() and not l[0].isspace()]
+    lines = text.splitlines()
+    if len(lines) >= 3 and lines[0].startswith("```") and lines[-1] == "```":   # k114: the fence is checked below
+        lines = lines[1:-1]
+    return [l.split()[0] for l in lines if l.strip() and not l[0].isspace()]
+
+
+def unfenced_lines(text):
+    """The non-blank lines without the fence lines (the fence is checked by its own test)."""
+    lines = text.splitlines()
+    if len(lines) >= 3 and lines[0].startswith("```") and lines[-1] == "```":
+        lines = lines[1:-1]
+    return [l for l in lines if l.strip()]
 
 
 # --- registered with Hermes ---------------------------------------------------------------------
@@ -164,7 +182,7 @@ def test_a_host_argument_limits_the_answer(probe):
 
 def test_an_unknown_host_is_one_line_naming_the_known_hosts(probe):
     text = value(probe, "dispatch_unknown_host")["text"]
-    assert len([l for l in text.splitlines() if l.strip()]) == 1, text
+    assert len(unfenced_lines(text)) == 1, text
     assert "nope" in text and "box1" in text and "box2" in text
     assert "Traceback" not in text
 
@@ -176,3 +194,53 @@ def test_hosts_that_do_not_answer_are_lines_not_errors(probe_down):
         part = text.split(block, 1)[1].split("box2", 1)[0] if block == "box1" else text.split("box2", 1)[1]
         assert "unreachable" in part and "never" in part, text
     assert "Traceback" not in text
+
+
+def test_every_answer_reaches_the_surface_as_one_fenced_block(probe, probe_down):
+    """k114: Markdown surfaces would render a session name as a link; one fence keeps the text literal."""
+    for out, name in ((probe, "dispatch_all"), (probe, "dispatch_one_host"), (probe, "dispatch_unknown_host"),
+                      (probe_down, "dispatch_all")):
+        lines = value(out, name)["text"].splitlines()
+        assert len(lines) >= 3 and lines[0].startswith("```") and lines[-1] == "```", (name, lines)
+        assert [i for i, l in enumerate(lines) if "```" in l] == [0, len(lines) - 1], (name, lines)
+
+
+# --- the form depends on the surface the handler is called from (k114) -----------------------------------------------
+# platform values at the pin v1.0.7 (364f6582): "cli" (cli.py:1327-1331), the session source "desktop" / "tui" for
+# slash.exec and command.dispatch (tui_gateway/methods_tools_plugin_commands.py:29), `source.platform.value` for
+# messaging (gateway/run_inbound_hooks.py:407). The probe calls the handler through Hermes' own
+# `invoke_plugin_command` with the keywords of each surface; the surfaces themselves (a real CLI, Desktop, a
+# gateway) are not started.
+
+
+@pytest.mark.parametrize("name", ["dispatch_cli", "dispatch_tui", "dispatch_desktop"])
+def test_the_local_plain_text_surfaces_get_plain_lines(probe, name):
+    text = value(probe, name)["text"]
+    assert not [l for l in text.splitlines() if l.strip().startswith("```")], text   # no fence line (a hostile name may hold backticks)
+    assert header_lines(text) == ["box1", "box2"], text
+    assert "3f9a1c20" in text and "/srv/scratch" in text
+
+
+def test_an_unknown_host_is_one_plain_line_on_the_cli(probe):
+    text = value(probe, "dispatch_unknown_host_cli")["text"]
+    assert not text.strip().startswith("```") and len(text.splitlines()) == 1 and "nope" in text, text
+
+
+@pytest.mark.parametrize("name", ["dispatch_all", "dispatch_slack", "dispatch_discord", "dispatch_no_platform"])
+def test_messaging_and_a_handler_without_platform_get_one_fenced_block(probe, name):
+    lines = value(probe, name)["text"].splitlines()
+    assert len(lines) >= 3 and lines[0].startswith("```") and lines[-1] == "```", (name, lines)
+    assert [i for i, l in enumerate(lines) if "```" in l] == [0, len(lines) - 1], (name, lines)
+
+
+@pytest.mark.parametrize("name", ["dispatch_all", "dispatch_cli", "dispatch_tui", "dispatch_desktop",
+                                  "dispatch_slack", "dispatch_discord", "dispatch_no_platform"])
+def test_no_answer_holds_a_match_of_the_pinned_image_tag_patterns(probe, name):
+    """`extract_images` of the pinned gateway ignores fences; the hostile sessions of AGENTS spread a tag over two
+    fields and put an HTML one in a folder. The text must still show them (only no longer as a tag)."""
+    import re
+
+    md, html = value(probe, "image_patterns")
+    text = value(probe, name)["text"]
+    assert re.findall(md, text) == [] and re.findall(html, text) == [], text
+    assert "example.invalid/x.png" in text and "example.invalid/y.png" in text, text

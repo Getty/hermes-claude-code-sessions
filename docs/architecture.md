@@ -642,7 +642,13 @@ Rechners und dem Verzeichnis und werden vor dem Zusammensetzen geprüft.
 **`/claude-sessions` (k111).** Ein Slash-Befehl (`ctx.register_command`) gibt dieselbe Übersicht als
 Text, ein Block je Rechner, wahlweise mit einem Rechner als Argument. Er erscheint in CLI, Desktop/TUI
 und Gateway-Chats (Telegram als `/claude_sessions`, Slack nur als `/hermes claude-sessions`, §8f.5).
-Ob er in Hermes Mobile erscheint, ist offen (dort nicht prüfbar).
+Ob er in Hermes Mobile erscheint, ist offen (dort nicht prüfbar). Namen und Ordner der Sitzungen sind
+fremder Text (6.9): Wo Hermes die Antwort als Markdown ausgibt (Telegram, Slack, Discord, jede
+unbekannte oder fehlende `platform`), steht sie in einem einzigen Codeblock, Backticks werden zu
+U+02CB; auf CLI, TUI und Desktop (`platform` `cli`, `tui`, `desktop`), die die Antwort als reinen Text
+zeigen, bleibt sie ohne Codeblock. Auf jeder Oberfläche bricht das Plugin Bild-Tags (`![` → `! [`,
+`<img` → `< img`), weil Hermes' Gateway sie auch aus Codeblöcken als Bild verschickt (k114,
+§8f.5a).
 
 **Wer die Seite benutzen darf.** Die HTTP-Routen haben den Schutz, den Hermes jeder Plugin-Route gibt
 (Token, Native-Grant oder Anmelde-Gate, Host-Prüfung, CORS); die Socket-Route prüft selbst (oben).

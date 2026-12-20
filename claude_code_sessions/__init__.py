@@ -41,13 +41,13 @@ def _register_command(ctx, deps) -> None:
     """The slash command /claude-sessions [host] (docs/hermes-interfaces.md 8f.5).
 
     Hermes passes raw_args and, to a handler with **kwargs, every context keyword; this one needs
-    none of them. The handler is synchronous: the gateway runs it in an executor, the hosts are
-    asked on threads.
+    ``platform``, the surface that decides the form of the answer (k114, 8f.5a). The handler is
+    synchronous: the gateway runs it in an executor, the hosts are asked on threads.
     """
     from . import command
 
     def handle(raw_args, **context):
-        return command.claude_sessions(raw_args, deps)
+        return command.claude_sessions(raw_args, deps, platform=context.get("platform"))
 
     ctx.register_command(command.NAME, handle, description=command.DESCRIPTION, args_hint=command.ARGS_HINT)
 

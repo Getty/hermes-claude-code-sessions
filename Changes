@@ -213,7 +213,10 @@ Revision history for hermes-claude-code-sessions
   - /claude-sessions in a chat shows the overview as text: one block per
     host, each session on one line with id, name, state, age, own, followed
     or foreign, folder and entry. /claude-sessions <host> shows only that
-    host. It works in the CLI, Desktop and the messaging gateway.
+    host. It works in the CLI, Desktop and the messaging gateway. In a
+    messaging chat the answer is one code block, so a session name cannot
+    show as a link; the CLI, the TUI and Desktop show plain lines. Image
+    tags in a name or folder are broken on every surface.
   - Sessions page: work in an open session. Send delivers what you typed
     as your own words and shows the reply; a message that did not
     demonstrably go out is reported and keeps your text. Stop session

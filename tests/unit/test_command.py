@@ -33,6 +33,7 @@ Decisions of the test writer (not of the maintainer); the worker takes these nam
   host is asked). An unknown alias gives ONE line that names it and every known host; a registry without hosts
   gives one line saying `no hosts`. The command never raises (a broken registry file is one line too).
 """
+import inspect
 import re
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -152,16 +153,47 @@ def command_mod():
     return importlib.import_module("claude_code_sessions.command")  # missing module: the tests fail
 
 
-def ask(setup, raw=""):
-    out = command_mod().claude_sessions(raw, setup.deps)
+NO_PLATFORM = object()   # the handler got no `platform` keyword at all
+
+
+def ask(setup, raw="", platform=NO_PLATFORM):
+    """The answer; `platform` is Hermes' `platform` context keyword (what the surface names itself), left out when
+    NO_PLATFORM (Hermes passes no keyword a handler does not name)."""
+    command = command_mod()
+    if platform is NO_PLATFORM:
+        out = command.claude_sessions(raw, setup.deps)
+    else:
+        assert "platform" in inspect.signature(command.claude_sessions).parameters, (
+            "claude_sessions(raw_args, deps, platform=None) takes no `platform` keyword: the surface cannot be told")
+        out = command.claude_sessions(raw, setup.deps, platform=platform)
     assert isinstance(out, str), "the command answers text, not %r" % (out,)
     return out
+
+
+def fenced(text):
+    """The inner text of an answer that is ONE fenced code block: the first line opens the fence (a language tag is
+    not required), the last line is the closing fence, and no line between them contains a fence."""
+    lines = text.splitlines()
+    assert len(lines) >= 3, "not a fenced block: %r" % text
+    assert lines[0].startswith("```") and "```" not in lines[0][3:], "first line is not an opening fence: %r" % lines[0]
+    assert lines[-1] == "```", "last line is not the closing fence: %r" % lines[-1]
+    assert [i for i, l in enumerate(lines) if "```" in l] == [0, len(lines) - 1], "a fence inside the block: %r" % text
+    return "\n".join(lines[1:-1])
+
+
+def inner(text):
+    """The text without its fence lines when it has them: the older tests below check the layout, not the fence
+    (that is the job of the fence tests at the end)."""
+    lines = text.splitlines()
+    if len(lines) >= 3 and lines[0].startswith("```") and lines[-1] == "```":
+        return "\n".join(lines[1:-1])
+    return text
 
 
 def blocks(text):
     """header line -> the indented lines under it."""
     out, current = {}, None
-    for line in text.splitlines():
+    for line in inner(text).splitlines():
         if not line.strip():
             continue
         if not line[0].isspace():
@@ -327,7 +359,7 @@ def test_a_host_argument_limits_the_answer_and_asks_only_that_host(setup):
 
 def test_an_unknown_host_is_one_line_naming_the_known_hosts(setup):
     out = ask(setup, "nope")
-    lines = [l for l in out.splitlines() if l.strip()]
+    lines = [l for l in inner(out).splitlines() if l.strip()]
     assert len(lines) == 1, out
     assert "nope" in out and "box1" in out and "box2" in out
     assert "Traceback" not in out
@@ -338,8 +370,8 @@ def test_a_registry_without_hosts_is_one_line(setup):
     setup.deps.registry_path.write_text("hosts: {}\n", encoding="utf-8")
     setup.overview._overviews.clear()
     out = ask(setup)
-    assert [l for l in out.splitlines() if l.strip()] and "no hosts" in out
-    assert len([l for l in out.splitlines() if l.strip()]) == 1
+    assert [l for l in inner(out).splitlines() if l.strip()] and "no hosts" in out
+    assert len([l for l in inner(out).splitlines() if l.strip()]) == 1
 
 
 def test_a_broken_registry_file_is_a_line_not_a_traceback(setup):
@@ -369,3 +401,230 @@ def test_an_error_text_with_a_newline_stays_in_its_line(setup):
     assert list(blocks(out)) == ["box1", "box2"]
     [line] = blocks(out)["box1"]
     assert "boom box2 is down" in line
+
+
+# --- every answer is ONE fenced code block (card k114) -------------------------------------------
+#
+# Telegram and other Markdown surfaces render `[docs](http://...)` as a link, `![x](http://...)` as an image and
+# `*x*` as emphasis. Decision of the main agent (k114): the whole answer is one fenced code block, the text inside
+# stays as the lines above describe. A backtick in text that does not come from the plugin (name, folder, entry,
+# state, waitingFor, tracking, error, the alias of an unknown host) cannot open or close a fence: the body holds no
+# backtick at all (the replacement is the worker's choice and not asserted).
+
+LINK = "[docs](http://example.invalid)"
+
+
+def test_the_overview_is_one_fenced_block_with_the_unchanged_lines(setup):
+    out = ask(setup)
+    body = fenced(out)
+    assert list(blocks(out)) == ["box1", "box2"]
+    assert body.startswith("box1\n"), body                      # the header of the first block is the first inner line
+    assert S_A.id in body and "blocked (permission prompt)" in body
+
+
+def test_link_text_stays_inside_the_fence(setup):
+    """A link is made harmless by the fence alone, so it stays as it is (an image tag is the next section's)."""
+    setup.world.answers["box1"] = [info(id="dd000001", cwd="/srv/dev/docs", name=LINK, state="working",
+                                        started_at=1796700120000)]
+    out = ask(setup)
+    body = fenced(out)
+    assert LINK in body
+    lines = out.splitlines()
+    assert LINK not in "\n".join([lines[0], lines[-1]])
+    assert out.count(LINK) == 1                                   # nothing of it outside the block
+
+
+# (an entry name cannot hold a backtick: the registry only accepts [A-Za-z0-9._-])
+def test_backticks_in_foreign_text_cannot_open_or_close_the_fence(setup, monkeypatch):
+    monkeypatch.setattr(watcher, "tracking", lambda state, host, sid: "fo`reign")
+    setup.world.answers["box1"] = [
+        info(id="ee000001", cwd="/srv/dev/alpha", name="na```me`x", state="blo`cked", waiting_for="per```mission",
+             started_at=1796700120000),
+        info(id="ee000002", cwd="/srv/``` fold`er", name="n", state="working", started_at=1796700120000)]
+    setup.world.answers["box2"] = SessionError("boom ``` and `tick`")
+    out = ask(setup)
+    body = fenced(out)                      # exactly two fence lines, first and last
+    assert "`" not in body, body
+    assert "na" in body and "me" in body and "unreachable" in body and "boom" in body   # the text is still there
+
+
+def test_backticks_in_the_alias_of_an_unknown_host_stay_inside_the_fence(setup):
+    body = fenced(ask(setup, "no```pe`x"))
+    assert "`" not in body, body
+    assert "no" in body and "box1" in body and "box2" in body
+    assert len([l for l in body.splitlines() if l.strip()]) == 1
+
+
+def test_no_hosts_is_a_fenced_block(setup):
+    setup.deps.registry_path.write_text("hosts: {}\n", encoding="utf-8")
+    setup.overview._overviews.clear()
+    body = fenced(ask(setup))
+    assert "no hosts" in body and "`" not in body
+
+
+def test_the_one_line_failure_is_a_fenced_block_without_foreign_backticks(setup, monkeypatch):
+    def broken(deps):
+        raise RuntimeError("it broke ``` here `x`\nand there")
+
+    monkeypatch.setattr(setup.overview, "for_deps", broken)
+    body = fenced(ask(setup))
+    assert "it broke" in body and "`" not in body
+    assert len([l for l in body.splitlines() if l.strip()]) == 1, body
+
+
+# --- the form depends on the surface (card k114, revised decision) ---------------------------------------------
+#
+# Hermes names the surface in the `platform` context keyword of a command handler (docs/hermes-interfaces.md 8f.5):
+# the classic CLI passes "cli" (cli.py:1327-1331 at the pin v1.0.7, 364f6582), slash.exec / command.dispatch of
+# Desktop and the TUI pass the session's source, "desktop" or "tui" (tui_gateway/methods_tools_plugin_commands.py:
+# 29, tui_gateway/session_workdir.py:493-495, tui_gateway/agent_factory.py:32-36), the messaging gateway passes
+# `source.platform.value`, "telegram", "slack", "discord", ... (gateway/run_inbound_hooks.py:407). Those three local
+# surfaces show a command reply as plain text, so the fence lines would be visible there: plain lines. Every other
+# value, an unknown one and a missing keyword too, gets the one fenced block (fail-safe). Choice of the test writer:
+# the plugin reads the keyword as `claude_sessions(raw_args, deps, platform=None)`.
+
+LOCAL_PLAIN = ["cli", "tui", "desktop"]
+FENCED = ["telegram", "slack", "discord", "some-new-platform", "", None, NO_PLATFORM]
+
+
+@pytest.mark.parametrize("platform", LOCAL_PLAIN)
+def test_the_local_plain_text_surfaces_get_plain_lines_without_a_fence(setup, platform):
+    out = ask(setup, platform=platform)
+    assert "```" not in out, out
+    assert out.splitlines()[0] == "box1", out                      # the first line is the first host's header
+    assert list(blocks(out)) == ["box1", "box2"]
+    assert S_A.id in out and "blocked (permission prompt)" in out
+
+
+@pytest.mark.parametrize("platform", LOCAL_PLAIN)
+def test_the_one_line_answers_are_plain_on_the_local_surfaces_too(setup, platform):
+    unknown = ask(setup, "nope", platform=platform)
+    assert "```" not in unknown and "nope" in unknown and "box1" in unknown and "box2" in unknown
+    assert len(unknown.splitlines()) == 1, unknown
+    setup.deps.registry_path.write_text("hosts: {}\n", encoding="utf-8")
+    setup.overview._overviews.clear()
+    none = ask(setup, platform=platform)
+    assert "```" not in none and "no hosts" in none and len(none.splitlines()) == 1, none
+
+
+@pytest.mark.parametrize("platform", FENCED, ids=lambda p: "no-platform" if p is NO_PLATFORM else repr(p))
+def test_every_other_surface_gets_one_fenced_block_with_the_same_lines(setup, platform):
+    out = ask(setup, platform=platform)
+    body = fenced(out)
+    assert body == ask(setup, platform="cli"), "the fenced body is the plain answer, line for line"
+
+
+@pytest.mark.parametrize("platform", FENCED, ids=lambda p: "no-platform" if p is NO_PLATFORM else repr(p))
+def test_backticks_stay_out_of_the_fence_on_every_fenced_surface(setup, platform):
+    setup.world.answers["box1"] = [info(id="ee000001", cwd="/srv/``` fold`er", name="na```me`x", state="working",
+                                        started_at=1796700120000)]
+    body = fenced(ask(setup, platform=platform))
+    assert "`" not in body and "na" in body and "me" in body
+
+
+def test_the_registered_handler_hands_hermes_platform_to_the_command(tmp_path, monkeypatch):
+    """Hermes passes `platform` only to a handler that names it (or takes **kwargs): the handler `register` hands
+    to Hermes must carry it on to the command."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    import claude_code_sessions
+
+    command = command_mod()
+    seen = []
+
+    def spy(raw_args, deps, platform=None):
+        seen.append((raw_args, platform))
+        return "answer"
+
+    monkeypatch.setattr(command, "claude_sessions", spy)
+    ctx = RecordingCtx()
+    try:
+        claude_code_sessions.register(ctx)
+    finally:
+        for callback in ctx.unload:
+            callback()
+    [cmd] = ctx.commands
+    handler = cmd["handler"]
+    assert handler("box1", platform="cli", session_id="s", session_key="k", source=None) == "answer"
+    assert handler("box2", platform="telegram") == "answer"
+    assert seen == [("box1", "cli"), ("box2", "telegram")]
+
+
+# --- no image tag survives, on any surface -------------------------------------------------------------------------
+#
+# Hermes' gateway pulls an image tag out of a reply and sends it as an attachment, fences included
+# (`extract_images`, gateway/platforms/base.py:2833-2852). The whole answer must hold no match of either pattern;
+# how the plugin breaks a tag is its own choice. The patterns are copied from the pin v1.0.7 (364f6582),
+# gateway/platforms/base.py:1151-1152; tests/contract/test_command_contract.py runs the pinned ones.
+
+MD_IMAGE_TAG_PATTERN = r'!\[([^\]]*)\]\((https?://[^\s\)]+)\)'
+HTML_IMAGE_TAG_PATTERN = r'<img\s+src=["\']?(https?://[^\s"\'<>]+)["\']?\s*/?>\s*(?:</img>)?'
+SURFACES = LOCAL_PLAIN + ["telegram", "slack", "discord", NO_PLATFORM]
+
+
+def image_tags(text):
+    return re.findall(MD_IMAGE_TAG_PATTERN, text) + re.findall(HTML_IMAGE_TAG_PATTERN, text)
+
+
+def at_box1(setup, *sessions):
+    setup.world.answers["box1"] = [info(started_at=1796700120000, state="working", **s) for s in sessions]
+
+
+def _name(setup):
+    at_box1(setup, dict(id="ff000001", cwd="/srv/a", name="![x](http://example.invalid/a.png)"))
+
+
+def _folder(setup):
+    at_box1(setup, dict(id="ff000001", cwd="/srv/![x](http://example.invalid/a.png)", name="n"))
+
+
+def _two_fields(setup):
+    at_box1(setup, dict(id="ff000001", cwd="b](http://example.invalid/x.png)", name="![a"))
+
+
+def _two_lines(setup):
+    at_box1(setup, dict(id="ff000001", cwd="/srv/a", name="![a"),
+            dict(id="ff000002", cwd="](http://example.invalid/x.png)", name="n"))
+
+
+def _html_folder(setup):
+    at_box1(setup, dict(id="ff000001", cwd="/srv/<img src=http://example.invalid/x.png>", name="n"))
+
+
+def _html_quoted_name(setup):
+    at_box1(setup, dict(id="ff000001", cwd="/srv/a", name='<img src="http://example.invalid/x.png" />'))
+
+
+def _error_text(setup):
+    setup.world.answers["box1"] = SessionError("boom ![x](http://example.invalid/a.png)")
+
+
+def _entry_less_waiting(setup):
+    at_box1(setup, dict(id="ff000001", cwd="/srv/a", name="n", waiting_for="![x](http://example.invalid/a.png)"))
+
+
+CASES = [_name, _folder, _two_fields, _two_lines, _html_folder, _html_quoted_name, _error_text, _entry_less_waiting]
+
+
+@pytest.mark.parametrize("platform", SURFACES, ids=lambda p: "no-platform" if p is NO_PLATFORM else repr(p))
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c.__name__.strip("_"))
+def test_the_answer_holds_no_image_tag_on_any_surface(setup, case, platform):
+    case(setup)
+    out = ask(setup, platform=platform)
+    assert image_tags(out) == [], out
+    assert "example.invalid" in out, "the text is still there, only no longer a tag: %r" % out
+
+
+@pytest.mark.parametrize("platform", SURFACES, ids=lambda p: "no-platform" if p is NO_PLATFORM else repr(p))
+def test_an_unknown_host_alias_cannot_carry_an_image_tag(setup, platform):
+    out = ask(setup, "![x](http://example.invalid/a.png)", platform=platform)
+    assert image_tags(out) == [], out
+    assert "example.invalid" in out and "box1" in out
+
+
+def test_the_image_tag_patterns_are_the_ones_that_match_what_hermes_pulls_out():
+    """The copies above match what the pinned `extract_images` matches (a copy that stopped matching would let
+    every test of this section pass for nothing)."""
+    assert image_tags("![x](http://example.invalid/a.png)")
+    assert image_tags("![a  working  2m  foreign  b](http://example.invalid/x.png)")
+    assert image_tags("<img src=http://example.invalid/x.png>")
+    assert image_tags("[docs](http://example.invalid)") == []

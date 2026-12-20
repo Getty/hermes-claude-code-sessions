@@ -698,6 +698,77 @@ Punkt 2 ist eine Frage an den Maintainer (siehe unten).
 - **Hermes Mobile:** Der Code sagt nichts über Slash- oder Plugin-Befehle für Mobile. Die App liegt nicht im Checkout;
   `mobile.md` nennt nur denselben Listener (gelesen).
 
+### 8f.5a Wie eine Befehlsantwort dargestellt wird (k114)
+
+Die Form der Antwort von `/claude-sessions` hängt an Hermes' Schlüsselwort `platform`; der Handler nennt es und
+reicht es weiter (`claude_code_sessions/__init__.py`, `command.py`). Werte am Pin v1.0.7 (`364f6582`):
+
+| Oberfläche | `platform` | Quelle | Antwort |
+|---|---|---|---|
+| Klassische CLI, lokal | `"cli"` | `cli.py:1327-1331` | Zeilen ohne Codeblock |
+| Desktop, TUI über `slash.exec`/`command.dispatch` des `tui_gateway` | Quelle der Sitzung: `"desktop"` oder `"tui"` | `tui_gateway/methods_tools_plugin_commands.py:29`, `session_workdir.py:493-495`, `agent_factory.py:32-36` | Zeilen ohne Codeblock |
+| Messaging | `source.platform.value`: `"telegram"`, `"slack"`, `"discord"`, … | `gateway/run_inbound_hooks.py:403-407` | ein Codeblock |
+| Lokale Sitzung am Sitzungs-Gateway (Session Authority) | `"local"` | `gateway/session_commands.py:260` → `run_inbound_hooks.py:375-407`; `Platform.LOCAL`, `gateway/config.py:241` | ein Codeblock (siehe unten) |
+| unbekannter Wert, `""`, `None`, kein Schlüsselwort | | | ein Codeblock (sicherer Ausfall) |
+
+- **Codeblock:** ```` ``` ```` erste und letzte Zeile; jeder Backtick der Antwort wird zu U+02CB (der eigene Text des
+  Plugins hat keinen), damit fremder Text den Block weder öffnen noch schließen kann.
+- **Ohne Codeblock** (`cli`, `tui`, `desktop`): die Oberflächen zeigen eine Befehlsantwort als reinen Text (unten),
+  Backticks bleiben, damit ein kopierter Name oder Ordner der echte ist.
+- **Auf jeder Oberfläche** ist kein Bild-Tag in der Antwort: `![` wird `! [`, `<img` (jede Schreibung) `< img`, über
+  die ganze Antwort, weil ein Tag über zwei Felder einer Zeile oder zwei Zeilen reichen kann (Name `![a`, Ordner
+  `b](http://…/x.png)`). Beide Muster am Pin brauchen die zwei Zeichen direkt nebeneinander, so wie jeder Markdown-
+  und HTML-Parser; das Leerzeichen lässt den Text lesbar. Ausgeführt: `tests/contract/test_command_contract.py`
+  prüft jede Antwort mit den Mustern des Pins.
+- **`"local"` (offen):** Am Sitzungs-Gateway ruft ein in einer lokalen Sitzung getippter Plugin-Befehl den Handler
+  über denselben Weg wie Messaging, mit `platform="local"`, und gibt die Rückgabe unverändert als `output` zurück
+  (`gateway/session_commands.py:563`, kein Adapter, kein `extract_images`; gelesen). Welche Clients diesen Weg nehmen
+  (wohl Desktop über `native_dial`, `apps/desktop/src/api/canonical-protocol.ts:1-3`, und die klassische CLI am geteilten
+  Gateway, `hermes_cli/gateway_plugin_commands.py:152`), ist nur gelesen; dort sind die Zaunzeilen sichtbar.
+
+"ausgeführt" in den Punkten unten heißt: eine Antwort im Codeblock mit Link, Bild, Hervorhebung, `<!channel>`,
+`MEDIA:`-Tag, vorhandenem lokalem Pfad, `|` und `$$` lief durch die genannten Funktionen am Pin
+(`.dev/venv/bin/python`, Wegwerf-Home); ein echter Telegram-, Slack- oder Discord-Lauf fand nicht statt.
+
+- **Messaging, vor jedem Adapter:** Die Rückgabe wird `str(result)` (`gateway/run_inbound_hooks.py:420`) und läuft als
+  Antwort durch `_extract_response_content` (`gateway/platforms/base.py:4269`, `:4288`, `:4165-4185`):
+  - `MEDIA:`-Tags und nackte lokale Pfade im Codeblock werden **nicht** ausgeliefert (`extract_media` scannt eine
+    maskierte Kopie, `:3093`; `extract_local_files` überspringt Code, `:3145-3148`; ausgeführt). Ohne Codeblock würde
+    ein Ordner, der eine vorhandene Datei mit Medienendung nennt, als Anhang gesendet (ausgeführt).
+  - **`extract_images` kennt keinen Codeblock** (`:2833-2852`, Muster `:1151-1153`): `![x](https://…/a.png)` (Endung
+    oder Marker aus `_IMAGE_URL_MARKERS`) wird auch im Codeblock als Bild herausgezogen und aus dem Text entfernt
+    (ausgeführt). Deshalb bricht das Plugin die Bild-Tags selbst (oben).
+  - `[[as_document]]` und `[[audio_as_voice]]` werden überall aus dem Text gestrichen (`:3089`; ausgeführt).
+- **Telegram:** Normalweg `format_message` → `to_markdown_v2` (`plugins/platforms/telegram/adapter.py:3430`,
+  `:5188-5190`). Ein Codeblock, dessen Öffnung allein auf ihrer Zeile steht und dessen Schluss eine eigene Zeile
+  ist, wird vor allen anderen Schritten hinter einem Platzhalter verwahrt; im Inneren werden nur `\` und `` ` ``
+  maskiert, wie MarkdownV2 es verlangt (`plugins/platforms/telegram/telegram_markdown.py:368-380`); Tabellen- und
+  Klammerschritte lassen Code aus (`:350` mit `gateway/platforms/helpers.py:616-628`, `:432-438`). Ausgeführt: der
+  Block kommt unverändert an, nur `\` wird `\\`; ein Link bleibt Text. Der Rich-Weg (`sendRichMessage`,
+  `adapter.py:3424`) ist Opt-in (`rich_messages`, Vorgabe aus, `:511`) und nur für Tabellen, Aufgabenlisten,
+  `<details>` oder `$$` (`:1198-1214`); seine Vorverarbeitung lässt Code aus (`:1270-1276`, ausgeführt: Block
+  unverändert). Wie Telegrams Server Markdown in einer Rich-Message liest, ist am Pin nicht zu sehen.
+- **Slack:** `format_message` (`plugins/platforms/slack/adapter.py:3087-3157`) entschärft zuerst `<!channel>`,
+  `<!here>`, `<!everyone>` im ganzen Text (`:3105`), verwahrt dann den Codeblock vor Link-, Escape- und
+  Hervorhebungsschritten (`:3136`, `:3107-3113`). Ausgeführt: Block unverändert bis auf `&lt;!channel>`. **Nicht
+  geprüft:** Slack-eigene Syntax `<https://…|Text>` bleibt im Block roh stehen (das `&lt;`-Escape `:3151` läuft
+  nur außerhalb); ob Slack sie in einem Codeblock als Link zeigt, entscheidet Slack, nicht Hermes.
+- **Discord:** `format_message` wandelt nur Tabellen, Codeblöcke ausgenommen
+  (`plugins/platforms/discord/adapter.py:3796-3800`, `gateway/platforms/helpers.py:616-628`). Ausgeführt: Block
+  unverändert. Dass der Client einen Codeblock wörtlich zeigt, ist Discords Verhalten, nicht am Pin.
+- **Desktop:** `slash.exec` liefert `output` (`tui_gateway/methods_tools.py:1100-1102`); die App hängt ihn als
+  Systemzeile an (`apps/desktop/src/app/session/hooks/use-prompt-actions/slash.ts:752-762`, `:478-484`,
+  `utils.ts:629-631`) und zeigt ihn als **reinen Text**, nicht als Markdown: `LinkifiedText` mit `explicitOnly`
+  und `whitespace-pre-wrap` (`apps/desktop/src/components/assistant-ui/thread/system-message.tsx:27`, `:279-311`,
+  `:330`). Zaunzeilen wären dort sichtbar, deshalb keine. Klickbar werden nur ausgeschriebene `http(s)://`- und
+  `www.`-Adressen, die als solche zu sehen sind (`apps/desktop/src/lib/external-link.tsx:24`, `:427-455`), mit oder
+  ohne Codeblock (gelesen).
+- **TUI:** kurze Ausgabe als Systemzeile, lange im Pager, beides reiner Text Zeile für Zeile
+  (`ui-tui/src/app/createSlashHandler.ts:182-186`, `:259-261`; `ui-tui/src/components/appOverlays.tsx:426-427`);
+  Zaunzeilen wären sichtbar (gelesen).
+- **Klassische CLI:** `_cprint(str(result))` (`cli.py:1327-1331`), reiner Text, Zaunzeilen wären sichtbar (gelesen).
+  Am geteilten Gateway druckt sie den `output` von `slash.exec` ebenso (`hermes_cli/gateway_plugin_commands.py:383-385`).
+
 ### 8f.6 Desktop-SDK für eine Seite
 
 `D/sdk/index.ts` ist die maßgebliche Exportliste (`SDK-Doku:2845`). Alles gelesen.
