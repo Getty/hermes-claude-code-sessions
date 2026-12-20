@@ -1,0 +1,54 @@
+---
+class: standard
+completed: 2026-12-20T13:55:36Z
+created: 2026-12-20T07:18:56Z
+id: 107
+priority: medium
+started: 2026-12-20T12:19:23Z
+status: done
+tags:
+- windows
+- tests
+title: 'Test suite on Windows: 349 failed, 40 errors, mostly fake_ssh not executable'
+updated: 2026-12-20T17:03:07Z
+---
+
+Found by WindowsAgent during the k24 preparation (2026-12-20, build e14171af49349b282dcbbbf2eb51b5b79cd18491).
+
+Setup: Windows 11, Python 3.14, a venv with pytest only, Hermes v1.0.7 sources and its venv read-only through PYTHONPATH, HERMES_HOME pointing to a throwaway folder. pytest.ini of the repo (tests/unit and tests/contract, no tests/live). Clone made with the machine's global core.autocrlf=true.
+
+Result: 1902 collected, 127 s, 1492 passed, 349 failed, 40 errors, 21 skipped.
+
+Failure groups:
+- 298 x `OSError: [WinError 193] %1 is not a valid Win32 application`, plus 11 x `[WinError 2]`: the fixtures run `tests/fake_ssh`, a Python script with a shebang, which Windows cannot execute. `tests/fake_ssh_windows` exists but is not used everywhere. Among the victims are the Windows-specific tests themselves (test_windows_scan_k*, test_claude_exe, test_ssh_command): they end in status 'error' with WinError 193, so they did not really run on Windows.
+- 15 x test_permission_hook.py: `no ....req file in ...\spool within Ns` (hook via bash and the spool, likely POSIX-only).
+- test_registry.py:315: `b'...\n' == b'...\r\n'`, caused by core.autocrlf=true on checkout. A .gitattributes with eol=lf for fixtures would make the suite independent of that setting.
+- test_registry.py:244: `(33206 & 511) == 420`, Unix mode bits, cannot hold on Windows.
+- test_remote.py:408 and :426: the mock expects `creationflags=_no_window()`. Not analysed; may concern k35 (CREATE_NO_WINDOW), worth a look.
+- test_hermes_host_unit.py:477: traceback in setup, not analysed.
+- One pathlib error "the filename syntax is incorrect" (Windows wording), not analysed.
+- Skips: 4 x "the backend's process group is POSIX", 1 x "dash is not installed", 1 x "the posix check needs a case-sensitive file system", 15 not broken down.
+
+Done when: the unit and contract suite either runs on Windows (fake_ssh through a launcher the fixtures pick per platform, POSIX-only tests marked as such) or documents which parts are Linux-only, so a Windows run says something about Windows ssh. WindowsAgent can rerun it on request; the raw output is kept on the Windows machine.
+
+2026-12-20 12:19 [Vorschlag, k107] Plan (main agent, print run, no maintainer at hand). 1) One shared test helper picks the fake ssh launcher per platform: on Windows sys.executable plus the script, elsewhere the script; every test and contract home takes its ssh words from there. fake_ssh runs the remote side with sh/bash: on Windows that needs Git for Windows bash (never System32\bash.exe, which is WSL); tests that need it skip with that reason when it is missing. 2) POSIX-only tests get one shared skip marker with a reason (mode bits, the bash/spool hook, process groups ...), not deleted. 3) .gitattributes eol=lf for the files whose bytes tests compare, and for remote_files (shell script sent to a Linux host), after checking how the plugin reads them. 4) test_remote.py:408/:426, test_hermes_host_unit.py:477, the pathlib "filename syntax" error: each judged at the code as plugin bug (red test, fix) or test assumption. 5) A short guide for the Windows agent in docs/windows-acceptance.md. Steps: test-writer (helper, markers, judgments, red tests) -> worker (.gitattributes, plugin fixes) -> main (guide) -> reviewer -> release-manager. Runs after k114, k117, k118/k116, k119, whose test files overlap.
+
+2026-12-20 13:01 k114, k117, k118/k116, k119 committed (ea3cd25 and before). Step 1 now, in parallel: test-writer (shared fake-ssh launcher, Git Bash for the fake remote on Windows, POSIX-only marker, test-side judgment of the failure sites) and worker (.gitattributes, plugin-side line-ending check, code-side judgment of the failure sites; read-only otherwise). OWNERS: .gitattributes -> hccs-worker (uncommitted, goes with k107).
+
+2026-12-20 13:24 Step 1 done. Test-writer: tests/fakes.py (fake launcher per platform, Git Bash lookup refusing System32/WSL, posix_only marker, LF writers, hermes_python for the contract probes), tests/unit/test_fakes.py, sweep over tests/; make test 2528 passed + 109 node, no skips on Linux. Worker: .gitattributes (tests/** and remote_files/** eol=lf, .raw captures -text), simulated autocrlf clone clean. Failure sites: all test assumptions (test_remote :408/:426 = fake ssh not executable in run_in_child; test_hermes_host_unit :477 = python -I drops PYTHONPATH; pathlib error = folders named "C:"; test_registry :315 = fixture written with write_text; :244 mode bits). Plugin findings outside the sites: own cards. Next: guide (main), review.
+
+2026-12-20 13:24 Guide (main): docs/windows-acceptance.md section 10 (how the Windows agent runs the suite); 9.7 now expects the code block on Telegram (k114). Ready for review.
+
+Ready for review (main agent).
+
+2026-12-20 13:33 Review 1: back to the test-writer (first return). Important: tests/unit/test_fakes.py asserts the Linux branches of tests/fakes.py without a Windows mark (9 tests would fail on Windows for no Windows reason). [Vorschlag, k107] decision on review point 2: Git for Windows bash is a precondition of a Windows run; without it the session stops at once with one clear message (env HCCS_TEST_BASH or Git for Windows), instead of exit 127 in every fake-ssh test; the per-file needs_bash marks can go. Doc nits (section 10): main agent.
+
+2026-12-20 13:48 Review findings fixed (test-writer): test_fakes plays Linux/Windows or carries posix_only; session stops on Windows without Git Bash (tests/conftest.py, exit 2); needs_bash removed; make test 2533 passed, 0 skipped, 109 node. Section 10 updated (stop message, skip texts). Back to review.
+
+Ready for second review.
+
+2026-12-20 13:54 Second review passed (hccs-reviewer): make test 2533 passed, 0 skipped, 109 node; collect-only vs HEAD: no test vanished; stop without Git Bash played on Linux (exit 2). Nit fixed by main after review (section 10 names the /bin/sh skips of test_attach_command.py; prose only). Next: commit (release-manager).
+
+2026-12-20 13:55 Committed 5f5d43f; no Changes entry (test-only)
+
+2026-12-20 17:03 Rerun on Windows at 5f5d43f (WindowsAgent, 2026-12-20): the k107 fixes work, no WinError 193/2 left, 98 skips all with a reason. 2372 passed, 63 failed, 0 errors once .dev/test-homes exists; without it 144 setup errors, which §10 does not cover. Details and the failure groups: k127.
