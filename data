@@ -1,0 +1,28 @@
+---
+class: standard
+completed: 2026-12-20T12:59:15Z
+created: 2026-12-20T12:01:44Z
+id: 116
+priority: low
+started: 2026-12-20T12:20:04Z
+status: done
+tags:
+- desktop
+- windows
+- tests
+title: 'Attach command: no test fails when the Windows PowerShell 5.1 option-word
+  guard is loosened'
+updated: 2026-12-20T13:00:23Z
+---
+
+Found in the k110 review. claude_code_sessions/attach.py quotes an ssh_command option word that contains ".", ":" or "=" (e.g. -oUserKnownHostsFile=C:/x) because Windows PowerShell 5.1 splits such words when passing them to a native program. Loosening that rule to allow those characters bare leaves all unit tests green: the PowerShell reader in tests/unit/test_attach_command.py accepts such words bare. A stock Windows 11 has no pwsh, so the Desktop terminal opens 5.1. Done when a test fails for the loosened guard. Check: make test. Part of k100 point 4 (k110).
+
+2026-12-20 12:20 Done together with k118 (same test file and module).
+
+2026-12-20 12:26 Done in the test step of k118: the reader in tests/unit/test_attach_command.py rejects a bare option word with . : = as Windows PowerShell 5.1 splits it; a loosened guard turns 12 tests red (mutation check in a scratch copy).
+
+Ready for review (main agent).
+
+2026-12-20 12:56 Review passed (hccs-reviewer): make test on the combined tree of k114/k117/k118/k116/k119, 2493 passed + 109 node tests; mutation runs red. Next: commit (release-manager).
+
+2026-12-20 12:59 Committed as 65b9b4e (release-manager)
