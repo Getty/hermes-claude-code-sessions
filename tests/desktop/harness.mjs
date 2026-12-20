@@ -275,7 +275,7 @@ export function makeCtx() {
     }
   }
   const target = {
-    source: 'plugin:claude_code_sessions',
+    source: 'plugin:claude-code-sessions',
     register: add,
     registerMany: cs => {
       const off = cs.map(add)

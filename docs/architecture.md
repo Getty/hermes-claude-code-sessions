@@ -544,8 +544,8 @@ unkompiliertes ESM, nur `@hermes/plugin-sdk` und `react`), `claude_code_sessions
 (`name: claude_code_sessions`, `api: plugin_api.py`, `tab.hidden: true`, damit das abgekündigte
 Dashboard keinen leeren Reiter zeigt) und `dashboard/plugin_api.py` (Routen unter
 `/api/plugins/claude_code_sessions/`). Ordner, `plugin.yaml`-Name, Manifest-Name und `HermesPlugin.id`
-heißen alle `claude_code_sessions`. Seite `/claude-sessions` mit Rail-Knopf (`sidebar.nav`, Bezeichnung
-„Claude sessions"). Nichts für das abgekündigte Dashboard. Beide Hälften bleiben opt-in wie bei Hermes
+hießen alle `claude_code_sessions` (seit k129 `claude-code-sessions`, 6.10). Seite `/claude-sessions` mit Rail-Knopf (`sidebar.nav`, Bezeichnung
+„Claude sessions", seit k129 „Claude Code Sessions"). Nichts für das abgekündigte Dashboard. Beide Hälften bleiben opt-in wie bei Hermes
 vorgesehen (Desktop-Schalter und `plugins.enabled`).
 
 **Eine Datenquelle.** Ein Modul (`overview`) fragt alle Rechner des Verzeichnisses des aufrufenden
@@ -661,6 +661,67 @@ eine Frage an den Maintainer (k100); bis dahin gilt dieser Stand.
 **Nicht gebaut.** Verfolgen und Loslassen von der Seite aus: eine Seite hat keine Unterhaltung, in die
 die Meldungen gehen könnten (§6.8); sie landeten nur im Eingang. Codex oder eine andere Sitzungsart.
 Ein Terminal in der Seite.
+
+### 6.10 Name `claude-code-sessions`, Übersicht in zwei Spalten, die letzten 100 Nachrichten [Vorschlag, k128]
+
+Auftrag: hccs k128 (Wunsch des Maintainers vom 2026-12-20 nach dem ersten Blick auf die Seite aus 6.9),
+Hub-Karte agent-developer k39; Teilkarten k129 Name, k130 Übersicht, k131 Ansicht einer Sitzung (mit
+k132, dem Absturz des Desktops beim Öffnen einer langen Sitzung). Die Einzelheiten hat der Lauf
+entschieden; jede ist **[Vorschlag, k128]**. Belege am Pin v1.0.7: `docs/hermes-interfaces.md` §8g.
+
+**Name (k129).** Plugin-ID `claude-code-sessions`, wie die anderen Plugins des Maintainers; sie steht
+gleich in `plugin.yaml`, `dashboard/manifest.json`, der `id` der Desktop-Hälfte und
+`hermes_host.PLUGIN_ID` (ein Test hält die vier gleich). Hermes führt ein Plugin unter dem Namen aus
+`plugin.yaml`, nicht unter dem Ordnernamen; das Python-Paket im Repository bleibt deshalb
+`claude_code_sessions/` (importierbar, Geschichte bleibt), installiert und gezippt heißt der Ordner
+`claude-code-sessions`. Anzeige „Claude Code Sessions“: `label` in `plugin.yaml` (am Pin nirgends
+gezeigt, wie bei hermes-mobile-app-connector), `label` im Manifest, `name` der Desktop-Hälfte (das zeigt
+Capabilities → Plugins), Rail-Knopf und Überschrift. Mit der ID wandern: Route
+`/api/plugins/claude-code-sessions/`, `plugins.enabled`, `plugins.entries.claude-code-sessions`, der
+Desktop-Schalter, der Zustandsordner unter `plugin-data`, die Skill-Kennung
+`claude-code-sessions:claude-code-sessions`, die Marke der Bestätigung (`plugin_rule:claude-code-sessions:…`)
+und die Kopfzeile der Weck-Texte `[claude-code-sessions]`. Es bleiben: die Werkzeugnamen, das Toolset
+`claude_code_sessions` (gespeicherte Toolset-Listen je Plattform nennen es), die Hilfsaufgabe
+`claude_code_sessions_judge` (die Modellwahl des Nutzers hängt daran), Logger- und Fadennamen, die
+Rechnerdatei `<HERMES_HOME>/claude-code-sessions.yaml`. **Umzug:** Das Plugin kopiert beim Laden den
+`state.json` des alten Namens in den neuen Zustandsordner, wenn dort keiner liegt; es löscht nie etwas.
+Einstellungen übernimmt es nicht (Desktops Einstellungsformular zeigte sonst andere Werte, als das Plugin
+benutzt, und `allow_gateway_injection` liest Hermes selbst); das tut ein Schritt im Handbuch mit
+`hermes config get/set` (`docs/windows-acceptance.md` §6.5).
+
+**Übersicht (k130).** Je Rechner ein Block aus zwei Spalten: links eine Zelle fester Breite mit Punkt,
+Name und Zahl der Sitzungen (oder „unreachable“), rechts je Sitzung eine Zeile wie bisher. Die Zelle
+reicht über alle Zeilen ihres Rechners (Flex, kein Tabellen-`rowspan`). Ab zwei Sitzungen steht der Name
+hochkant, von unten nach oben zu lesen, und wird nie abgeschnitten (ein langer Name macht den Block
+höher); bei null oder einer Sitzung steht er waagerecht, weil eine Zeile für einen senkrechten Namen zu
+niedrig ist. Fehler und „No sessions.“ stehen rechts. Schreibrichtung und Breite gehen als Inline-Stil,
+weil der Desktop die Seite unkompiliert lädt und sein Tailwind nur die Klassen der eigenen Quellen
+kennt; Farben nur über Theme-Klassen, damit helles und dunkles Theme in Desktop und Webapp stimmen.
+
+**Ansicht einer Sitzung (k131, k132).** Eine Nachricht ist: eine Eingabe des Nutzers (auch eine
+während der Arbeit eingereihte), ein Slash-Befehl (als `/name args`, Ausgabe dabei), eine Shell-Eingabe
+(`!`), eine Nachricht einer anderen Sitzung („from <name>“), ein Textblock von Claude, ein
+Werkzeugaufruf samt Ergebnis (gepaart über die ID) oder ein kurzer Hinweis (Hintergrundaufgabe fertig,
+unterbrochen, „Conversation compacted“). Ausgeblendet: Denk-Blöcke, Meta-Zeilen (Skill-Texte,
+System-Reminder, Hinweise vor Befehlen), Anhänge außer eingereihten Eingaben, Systemzeilen außer der
+Verdichtungsgrenze, jede Zeile, die nicht zur Unterhaltung gehört; ein `<system-reminder>`-Block in
+gezeigtem Text wird entfernt. Die Arten sind an echten Transkripten von Claude Code 2.1.337–2.1.353
+erhoben (k131, nur gelesen). **Begrenzung auf dem Weg herein, nicht erst beim Zeichnen:** das Backend
+antwortet beim Öffnen mit den letzten 100 Nachrichten und `omitted`, wenn ältere weggelassen sind; es
+liest dafür von hinten 1000 Zeilen und weitet nur um frühere Zeilen, höchstens 16000; eine Zeile über
+256 KiB kürzt schon der Rechner zu einem Platzhalter, der die Zeilenzählung hält; Werkzeugeingaben und
+-ergebnisse, Befehlsargumente und Hinweise kürzt das Backend auf 4000 Zeichen, Gesprächstext auf 20000,
+Namen auf 200, jeweils mit einem Vermerk, wie viel fehlt. Jede Antwort bleibt unter 2 MiB (UTF-8-JSON);
+darüber fallen die ältesten Nachrichten weg (ein Aufruf mit seinem Ergebnis) und `omitted` ist gesetzt.
+Mitlesen holt nur die Zeilen nach der Marke; liegen dort mehr als 100 Nachrichten, mehr als 16000 Zeilen
+oder mehr als das Budget (eine Seite, die über Nacht offen stand), antwortet das Backend wie beim Öffnen
+mit den letzten 100 (`reset`); über ssh kommen dafür höchstens 16000 Zeilen, bei mehr nur das Ende. Die Seite behält beim
+Mitlesen höchstens die neuesten 300 Einträge und sagt es, wenn sie ältere fallen lässt. Sie zeigt alles
+als reinen Text (kein HTML, kein Markdown), Werkzeugaufrufe eingeklappt auf Name und Kurzbeschreibung,
+beginnt unten und bleibt beim Mitlesen unten, solange der Nutzer nicht hochgescrollt hat.
+
+**Nicht gebaut.** Ältere Nachrichten auf Anfrage nachladen. Handeln von der Seite über 6.9 hinaus
+(nächster Wunsch des Maintainers). Codex.
 
 ## 7 Rechner aufnehmen
 

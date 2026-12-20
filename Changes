@@ -202,14 +202,20 @@ Revision history for hermes-claude-code-sessions
     exercised on Windows.
   - An overview page lists every Claude Code session on every host, in
     Hermes Desktop (a page of the plugin) and in the Webapp (a dashboard
-    tab). The `list` action of claude_sessions reads the hosts in parallel
-    from the same source. `make test` also runs the Desktop page's tests
-    when node (24 or newer) is on PATH and says so when it is not.
-  - Sessions page: a click on a session opens its conversation, what the
-    user and Claude wrote and each tool call by its name, read from the
-    session's transcript on its host. It shows the last 200 entries and
-    reads on while the session works; only what was added crosses ssh.
-    Everything is plain text.
+    tab), each host one block of two columns: the host on the left, a row
+    per session on the right. The `list` action of claude_sessions reads
+    the hosts in parallel from the same source. `make test` also runs the
+    Desktop page's tests when node (24 or newer) is on PATH and says so
+    when it is not.
+  - Sessions page: a click on a session opens its conversation, read from
+    the session's transcript on its host: what the user and Claude wrote,
+    slash commands, shell lines, messages from other sessions and short
+    notices, each tool call as a collapsed row that opens to its input and
+    result. It shows the last 100 messages and says when older ones are
+    left out, starts at the bottom and stays there while it reads on
+    (unless you scrolled up), and keeps the newest 300 entries; only what
+    was added crosses ssh. Everything is plain text. Opening a long
+    session no longer crashes Hermes Desktop.
   - /claude-sessions in a chat shows the overview as text: one block per
     host, each session on one line with id, name, state, age, own, followed
     or foreign, folder and entry. /claude-sessions <host> shows only that

@@ -96,13 +96,16 @@ test('the file loads with the SDK and react as its only imports', async () => {
   assert.ok(source.includes('@hermes/plugin-sdk'))
 })
 
-test('the default export is a HermesPlugin whose id is the package, the manifest and the folder name', async () => {
+test('the default export is a HermesPlugin whose id is the manifest name and whose name is the display label', async () => {
   const { plugin } = await loadPlugin()
-  assert.equal(plugin.id, 'claude_code_sessions')
+  assert.equal(plugin.id, 'claude-code-sessions')
+  assert.equal(plugin.name, 'Claude Code Sessions')
   assert.equal(typeof plugin.register, 'function')
   const manifest = JSON.parse(readFileSync(new URL('dashboard/manifest.json', PACKAGE_DIR), 'utf8'))
   assert.equal(manifest.name, plugin.id, 'ctx.rest builds /api/plugins/<id>: id must be the manifest name')
-  assert.equal(basename(fileURLToPath(PACKAGE_DIR)), plugin.id, 'the docs want the folder name to be the id')
+  assert.equal(manifest.label, plugin.name)
+  // k129: the repository's package folder keeps its Python name; Hermes' folder name is made by the install
+  assert.equal(basename(fileURLToPath(PACKAGE_DIR)), 'claude_code_sessions')
 })
 
 test('register adds the page and a sidebar entry that points to it', async () => {
@@ -115,8 +118,16 @@ test('register adds the page and a sidebar entry that points to it', async () =>
   assert.match(PATH, /^\/[a-z0-9-]+$/, 'one segment, no params')
   assert.ok(!reservedPaths().includes(PATH), 'the app reserves this path')
   assert.equal(navs[0].data.path, PATH)
-  assert.equal(navs[0].data.label, 'Claude sessions')
+  assert.equal(navs[0].data.label, 'Claude Code Sessions')
   assert.ok(typeof navs[0].data.codicon === 'string' && navs[0].data.codicon.length > 0)
+})
+
+test('the page heading is the display label', async () => {
+  const { h } = await boot()
+  const page = openPage(h)
+  await settle()
+  assert.ok(page.text().includes('Claude Code Sessions'), 'no heading "Claude Code Sessions"')
+  assert.ok(!page.text().includes('Claude sessions'), 'the old heading is still there')
 })
 
 test('the source never reaches for markup, markdown, the network or eval', async () => {

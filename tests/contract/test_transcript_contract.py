@@ -12,10 +12,13 @@ Claude Code session, nothing leaves this machine, the maintainer's own Hermes ho
 Not exercised on Windows, not against a real Desktop or Webapp session.
 
 Decisions of the test writer (not of the maintainer); the worker takes these:
-- `GET /api/plugins/claude_code_sessions/transcript?host=<alias>&session=<wanted>[&after=<int >= 0>]`
+- `GET /api/plugins/claude-code-sessions/transcript?host=<alias>&session=<wanted>[&after=<int >= 0>]`
   answers `{"status": "ok", "host": <alias>, "session": <the listed short id>, "entries": [...], "mark": N,
-  "reset": bool}`; entry and mark semantics are those of `transcript.read_entries`
-  (tests/unit/test_transcript_entries.py).
+  "reset": bool, "omitted": bool}`; entry and mark semantics are those of `transcript.read_entries`
+  (tests/unit/test_transcript_entries.py, shapes in tests/unit/test_transcript_messages.py; card k131: the last
+  100 messages, a tool call with id/name/summary/input, its result as an entry of its own, input and result
+  cut to TEXT_CAP before HTTP, noise hidden on the host). Adapted by k131 from the k108 claims: a tool call
+  no longer has its name only, its result now crosses the route (cut), `omitted` is part of the answer.
 - `host` must be an alias of the calling profile's registry, else `404`, no ssh at all. `session` is
   resolved against what that host lists (`claude agents --json`) by short id, name or UUID, else `404`;
   the transcript path comes from the listing's `cwd` and `sessionId` (checked as a UUID), never from the
@@ -36,6 +39,10 @@ from pathlib import Path
 import pytest
 
 from fakes import (
+    PLUGIN_ID,
+    ROUTE_PREFIX,
+    PLUGINS_ENABLED,
+    PLUGINS_ENTRY,
     FAKE_SSH_WORDS,
     hermes_cwd,
     hermes_missing_reason,
@@ -52,10 +59,14 @@ PACKAGE = REPO / "claude_code_sessions"
 DEV = REPO / ".dev"
 VENV_PYTHON = hermes_python()
 PROBE = Path(__file__).with_name("transcript_probe.py")
-PREFIX = "/api/plugins/claude_code_sessions"
+PREFIX = ROUTE_PREFIX
 
 UUID_ALPHA = "0b6f2d1e-7a34-4c58-9e21-5d8a3c7f1b90"
 UUID_SCRATCH = "7e1d94a3-2b6c-4f08-a5d7-91c4e0b83f26"
+UUID_NOISE = "5c2a8e47-1d90-4b36-8f5e-a3b7c6d20e19"
+UUID_MANY = "9a4f7b13-6e82-4d05-b1c8-2f3e5a70d946"
+TEXT_CAP = 4000
+NOISE_SECRETS = ("THINKING-SECRET", "REMINDER-SECRET", "INLINE-SECRET", "TOOLUSERESULT-SECRET")
 SECRET_CMD = "SECRET-COMMAND-4711"
 SECRET_OUT = "SECRET-RESULT-4711"
 HOSTILE = '<img src=x onerror=alert(1)> [x](http://evil.example)'
@@ -77,6 +88,10 @@ AGENTS = [
     {"id": "c07be455", "pid": 48377, "cwd": "/srv/scratch", "kind": "interactive", "startedAt": 1796700100000,
      "sessionId": UUID_SCRATCH, "name": "scratch", "state": "blocked", "status": "idle",
      "waitingFor": "permission prompt"},
+    {"id": "d0153e01", "pid": 48500, "cwd": "/srv/noise", "kind": "background", "startedAt": 1796700300000,
+     "sessionId": UUID_NOISE, "name": "noisy", "state": "working", "status": "busy"},
+    {"id": "a11b0c02", "pid": 48600, "cwd": "/srv/many", "kind": "background", "startedAt": 1796700400000,
+     "sessionId": UUID_MANY, "name": "many", "state": "working", "status": "busy"},
     {"id": "bad00001", "pid": 48400, "cwd": "/srv/dev/alpha", "kind": "background", "startedAt": 1796700200000,
      "sessionId": "../../../etc/passwd", "name": "odd", "state": "working", "status": "busy"},
 ]
@@ -106,6 +121,17 @@ ALPHA = [
     line("system", content="end"),                                                                      # 7
 ]
 APPENDED = [msg("user", "and the tests?"), msg("assistant", [{"type": "text", "text": "Green."}])]      # 8, 9
+NOISE = [
+    msg("user", "hello"),                                                                               # 1
+    line("user", isMeta=True, message={"role": "user", "content": "<system-reminder>REMINDER-SECRET</system-reminder>"}),  # 2
+    msg("assistant", [{"type": "thinking", "thinking": "THINKING-SECRET"}, {"type": "text", "text": "ok"}]),  # 3
+    msg("assistant", [{"type": "tool_use", "id": "t9", "name": "Read",
+                       "input": {"file_path": "/srv/noise/a.txt", "note": "A" * 10000}}]),               # 4
+    line("user", toolUseResult={"stdout": "TOOLUSERESULT-SECRET"},
+         message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t9", "content": "B" * 10000}]}),  # 5
+    msg("user", "before <system-reminder>INLINE-SECRET</system-reminder> after"),                        # 6
+]
+MANY = [msg("user", "m%d" % i) for i in range(1, 102)]                                                   # 101 messages
 SCRATCH = [msg("user", "scratch question"), msg("assistant", [{"type": "text", "text": "scratch answer"}])]
 
 
@@ -118,7 +144,7 @@ def probe():
     home = Path(tempfile.mkdtemp(prefix="transcript-", dir=DEV / "test-homes"))
     try:
         (home / "plugins").mkdir()
-        link_package(home / "plugins" / "claude_code_sessions", PACKAGE)
+        link_package(home / "plugins" / PLUGIN_ID, PACKAGE)
         user = home / "user-home"
         bindir = home / "bin"
         user.mkdir()
@@ -127,14 +153,15 @@ def probe():
         write_script(claude, FAKE_CLAUDE)
         write_lf(user / ".bash_profile", profile_path_line(bindir))
         projects = user / ".claude" / "projects"
-        for folder, sid, lines in (("-srv-dev-alpha", UUID_ALPHA, ALPHA), ("-srv-scratch", UUID_SCRATCH, SCRATCH)):
+        for folder, sid, lines in (("-srv-dev-alpha", UUID_ALPHA, ALPHA), ("-srv-scratch", UUID_SCRATCH, SCRATCH),
+                                   ("-srv-noise", UUID_NOISE, NOISE), ("-srv-many", UUID_MANY, MANY)):
             (projects / folder).mkdir(parents=True)
             (projects / folder / (sid + ".jsonl")).write_text("".join(x + "\n" for x in lines), encoding="utf-8")
         (home / "append.jsonl").write_text("".join(x + "\n" for x in APPENDED), encoding="utf-8")
         (home / "agents.json").write_text(json.dumps(AGENTS), encoding="utf-8")
         (home / "claude-code-sessions.yaml").write_text(REGISTRY, encoding="utf-8")
         (home / "config.yaml").write_text(
-            'plugins:\n  enabled: ["claude_code_sessions"]\n  entries:\n    claude_code_sessions:\n'
+            PLUGINS_ENABLED + PLUGINS_ENTRY +
             '      settings:\n        ssh_command: %s\n' % ssh_command_setting(FAKE_SSH_WORDS), encoding="utf-8")
         result_file = home / "result.json"
         env = {**os.environ, "HERMES_HOME": str(home), "HOME": str(user), "FAKE_CLAUDE_AGENTS": str(home / "agents.json"),
@@ -177,6 +204,7 @@ EXPECTED_FIRST = [
     (2, "user", "Fix the build " + HOSTILE),
     (3, "assistant", "I will look."),
     (4, "tool", "Bash"),
+    (5, "result", SECRET_OUT),
     (6, "assistant", "Done. [x](http://evil.example)"),
 ]
 
@@ -206,7 +234,7 @@ def test_a_listed_session_answers_with_its_conversation_from_its_transcript(prob
     data = got["json"]
     assert data["status"] == "ok" and data["host"] == "box1" and data["session"] == "3f9a1c20"
     assert texts(data["entries"]) == EXPECTED_FIRST
-    assert data["mark"] == 7 and data["reset"] is False
+    assert data["mark"] == 7 and data["reset"] is False and data["omitted"] is False
 
 
 def test_markup_in_the_session_text_is_returned_as_it_is(probe):
@@ -214,12 +242,54 @@ def test_markup_in_the_session_text_is_returned_as_it_is(probe):
     assert data["entries"][0]["text"].endswith(HOSTILE)
 
 
-def test_a_tool_call_has_its_name_only_and_no_input_or_result_leaves_the_host(probe):
-    got = value(probe, "by_short_id")
-    assert got["status"] == 200
+def test_a_tool_call_crosses_the_route_with_id_name_summary_and_input_and_its_result_pairs_by_id(probe):
+    data = value(probe, "by_short_id")["json"]
+    call = next(e for e in data["entries"] if e["kind"] == "tool")
+    assert (call["line"], call["id"], call["name"], call["summary"]) == (4, "t1", "Bash", SECRET_CMD)
+    assert SECRET_CMD in call["input"]
+    res = next(e for e in data["entries"] if e["kind"] == "result")
+    assert res == {"line": 5, "kind": "result", "toolUseId": "t1", "text": SECRET_OUT, "isError": False}
+
+
+def test_a_long_tool_input_and_a_long_tool_result_leave_the_host_cut_with_a_note(probe):
+    got = value(probe, "noise_session")
+    assert got["status"] == 200, got
+    entries = got["json"]["entries"]
+    call = next(e for e in entries if e["kind"] == "tool")
+    assert call["name"] == "Read" and call["summary"] == "/srv/noise/a.txt"
+    assert "A" * 100 in call["input"] and "A" * (TEXT_CAP + 1) not in call["input"]
+    assert TEXT_CAP < len(call["input"]) <= TEXT_CAP + 200, "cut at TEXT_CAP plus a note"
+    res = next(e for e in entries if e["kind"] == "result")
+    assert res["toolUseId"] == call["id"] and res["isError"] is False
+    assert res["text"].startswith("B" * TEXT_CAP) and "B" * (TEXT_CAP + 1) not in res["text"]
+    assert TEXT_CAP < len(res["text"]) <= TEXT_CAP + 200, "cut at TEXT_CAP plus a note"
+    assert "6000" in res["text"][TEXT_CAP:], "the note says how many characters were left out"
+    assert len(json.dumps(got["json"])) < 3 * TEXT_CAP, "the 20000 characters did not cross the route"
+
+
+def test_system_reminders_thinking_and_the_raw_tool_result_do_not_leave_the_host(probe):
+    got = value(probe, "noise_session")
+    assert got["status"] == 200, got
     dump = json.dumps(got["json"])
-    assert SECRET_CMD not in dump and SECRET_OUT not in dump
-    assert {"line": 4, "kind": "tool", "name": "Bash"} in got["json"]["entries"]
+    for secret in NOISE_SECRETS:
+        assert secret not in dump, secret
+    assert texts([e for e in got["json"]["entries"] if e["kind"] in ("user", "assistant")]) == [
+        (1, "user", "hello"), (3, "assistant", "ok"), (6, "user", got["json"]["entries"][-1]["text"])]
+    assert got["json"]["entries"][-1]["text"].startswith("before") and got["json"]["entries"][-1]["text"].endswith("after")
+
+
+def test_more_than_100_messages_answer_with_the_last_100_and_omitted_true(probe):
+    got = value(probe, "many_session")
+    assert got["status"] == 200, got
+    data = got["json"]
+    assert [e["text"] for e in data["entries"]] == ["m%d" % i for i in range(2, 102)]
+    assert data["omitted"] is True and data["mark"] == 101 and data["reset"] is False
+
+
+def test_a_read_from_the_mark_says_omitted_false(probe):
+    got = value(probe, "many_session_from_the_mark")
+    assert got["status"] == 200, got
+    assert got["json"]["entries"] == [] and got["json"]["omitted"] is False
 
 
 @pytest.mark.parametrize("step", ["by_name", "by_uuid"])
@@ -254,7 +324,7 @@ def test_a_mark_past_the_end_says_reset_and_returns_a_fresh_tail(probe):
     got = value(probe, "mark_past_the_end")
     assert got["status"] == 200, got
     assert got["json"]["reset"] is True and got["json"]["mark"] == 9
-    assert [e["line"] for e in got["json"]["entries"]] == [2, 3, 4, 6, 8, 9]
+    assert [e["line"] for e in got["json"]["entries"]] == [2, 3, 4, 5, 6, 8, 9]
 
 
 # --- what the route will not do --------------------------------------------------------------

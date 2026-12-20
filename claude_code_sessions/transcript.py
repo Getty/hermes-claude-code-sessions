@@ -1,9 +1,21 @@
-"""Reading a session's result from its Claude Code transcript, and choosing the target session.
+"""Reading a session's result and its conversation from its Claude Code transcript, and choosing the
+target session.
 
 The transcript lives on the host the session runs on, at
-`~/.claude/projects/<project dir>/<sessionId>.jsonl`; it is read with `tail` through the ssh
-layer (`remote.run`, argv list, no shell interpolation of our own). `claude logs` is terminal
-output with control characters and not used.
+`~/.claude/projects/<project dir>/<sessionId>.jsonl`; it is read with `tail` (and, for the
+conversation, `wc`, `head` and `awk`) through the ssh layer (`remote.run`, argv list, no shell
+interpolation of our own). `claude logs` is terminal output with control characters and not used.
+
+The conversation (`read_entries`, card k131) is the message model of the survey of Claude Code 2.1.337
+to 2.1.353 transcripts: user and assistant text, slash commands, bash-mode lines, peer messages, tool
+calls with their results, notices; thinking, meta lines, system reminders, attachments and every other
+line type stay on the host side of HTTP. A first read returns the last LAST_MESSAGES messages, looking back
+over at most MAX_WINDOW lines; a read from the mark that finds more than that (more than MAX_WINDOW lines,
+told by the line count before they travel, or more than LAST_MESSAGES messages) is a reset with the last
+messages instead. Tool input and result text, command and bash text and notices are cut to TEXT_CAP, user,
+assistant and peer text to TALK_CAP (card k132), command names and peer senders to SUMMARY_CAP; a line over
+LINE_CAP bytes is cut on the host before ssh; and every answer stays within ANSWER_BUDGET bytes of JSON, its
+oldest messages dropped (a read from the mark that would exceed it is a reset).
 """
 from __future__ import annotations
 
@@ -88,28 +100,47 @@ def read_result(remote: Remote, session: SessionInfo, n: int = 3) -> list[str]:
     return last_replies(done.out, n)
 
 
-# The conversation of a session, growing (card k108, docs/architecture.md 6.9 "Mitlesen").
-LAST_ENTRIES = 200    # a first read (or one after a reset) returns this many entries at most
-FIRST_WINDOW = 1000   # trailing lines of a first read; widened fourfold until LAST_ENTRIES or the file start
+# The conversation of a session, growing (card k108, docs/architecture.md 6.9 "Mitlesen"), in the message
+# model of card k131: the last LAST_MESSAGES messages, the noise hidden and long texts cut, all of it here,
+# before HTTP, and an overlong line cut on the host, before ssh.
+LAST_MESSAGES = 100     # a first read (or one after a reset) returns this many messages at most
+FIRST_WINDOW = 1000     # trailing lines of a first read; widened fourfold, only the earlier lines travel
+MAX_WINDOW = 16000      # trailing lines a first read widens to at most; then it answers with what it found
+TEXT_CAP = 4000         # characters of a tool's input and result, a command's args and output, bash, a notice
+TALK_CAP = 20000        # characters of a user, assistant or peer text
+SUMMARY_CAP = 200       # characters of a tool call's one-line summary, a command's name, a peer's sender
+LINE_CAP = 256 * 1024   # bytes of one transcript line; the host sends a longer one as `_CUT_LINE<bytes>`
+ANSWER_BUDGET = 2 * 1024 * 1024   # UTF-8 bytes of an answer's JSON (ensure_ascii off); the oldest messages go first
+_CUT_LINE = "hccs-line-cut "   # never the start of a JSON line
 
 # One call does it all, so the line count and the lines agree: `wc -l` counts the complete lines (a last
 # line without a newline may be half written and is left for the next read), the first output line is
-# "<count> <first line sent>", then exactly the lines from there to the count. $2 is the mark (-1: none):
-# from a mark only the lines after it travel; a mark past the count (the file was replaced or shrank),
-# and no mark, send the last $3 lines.
+# "<count> <first line sent>", then exactly the lines from there on. $2 is the mark (-1: none): from a mark
+# only the lines after it travel, when they are $7 at most; more of them (a reset), a mark past the count
+# (the file was replaced or shrank), and no mark, send the last $3 lines. $4 > 0 sends the $3 lines up to
+# line $4 instead (a widened first read). awk, in
+# the C locale so that length counts bytes, sends a line longer than $5 bytes as "$6<its bytes>": one line
+# for one line, the numbering stays. Git-Bash on a Windows host ships wc, tail, head and awk (gawk).
 _READ_LINES = r'''n=$(wc -l < "$1") || exit 3
 n=$((n))
-if [ "$2" -ge 0 ] && [ "$2" -le "$n" ]; then s=$(($2 + 1)); else s=$((n - $3 + 1)); fi
+e=$n
+if [ "$4" -gt 0 ]; then
+  [ "$4" -ge "$n" ] || e=$4
+  s=$((e - $3 + 1))
+elif [ "$2" -ge 0 ] && [ "$2" -le "$n" ] && [ $((n - $2)) -le "$7" ]; then s=$(($2 + 1))
+else s=$((n - $3 + 1)); fi
 [ "$s" -ge 1 ] || s=1
 printf '%s %s\n' "$n" "$s"
-[ "$n" -lt "$s" ] || tail -n +"$s" "$1" | head -n "$((n - s + 1))"
+[ "$e" -lt "$s" ] || tail -n +"$s" "$1" | head -n "$((e - s + 1))" |
+  LC_ALL=C awk -v c="$5" -v p="$6" 'length($0) > c + 0 { print p length($0); next } { print }'
 '''
 _HEAD = re.compile(r"([0-9]+) ([0-9]+)")
 
 
-def _read_lines(remote: Remote, session: SessionInfo, path: str, after: int, window: int):
+def _read_lines(remote: Remote, session: SessionInfo, path: str, after: int, window: int, until: int = 0):
     """(complete lines on the host, number of the first line sent, the lines sent)."""
-    done = _remote.run(remote, ["bash", "-c", _READ_LINES, "hccs", path, str(after), str(window)], cwd="~")
+    done = _remote.run(remote, ["bash", "-c", _READ_LINES, "hccs", path, str(after), str(window), str(until),
+                                str(LINE_CAP), _CUT_LINE, str(MAX_WINDOW)], cwd="~")
     if done.rc != 0:
         raise TranscriptError("cannot read transcript of session %s on %s: %s"
                               % (session.id, remote.host, done.err.strip() or "read failed"))
@@ -124,64 +155,360 @@ def _read_lines(remote: Remote, session: SessionInfo, path: str, after: int, win
     return int(found.group(1)), int(found.group(2)), lines
 
 
-def _line_entries(raw: str, number: int) -> list[dict]:
-    """The conversation in one transcript line: user text, assistant text, tool calls by name."""
+# --- what one line becomes --------------------------------------------------------------------
+
+_REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+_INTERRUPT = re.compile(r"\[Request interrupted by user[^\]\n]*\]")
+_PEER = re.compile(r"<cross-session-message\b([^>]*)>(.*?)</cross-session-message>", re.S)
+_ATTR = re.compile(r'([A-Za-z_][\w-]*)="([^"]*)"')
+
+# The input field a tool call's summary is taken from, the first one that has text.
+_SUMMARY_FIELDS = {
+    "Bash": ("description", "command"), "Read": ("file_path",), "Edit": ("file_path",), "Write": ("file_path",),
+    "Agent": ("description",), "SendMessage": ("to",), "Skill": ("skill",), "Grep": ("pattern",),
+    "Glob": ("pattern",), "WebFetch": ("url",), "WebSearch": ("query",),
+}
+
+
+def _tag(name: str, text: str) -> str | None:
+    found = re.search(r"<%s>(.*?)</%s>" % (name, name), text, re.S)
+    return found.group(1) if found else None
+
+
+def _shown(text: str) -> str:
+    """Text without its system-reminder blocks; where one was taken out, without the space around."""
+    clean = _REMINDER.sub("", text)
+    return clean.strip() if clean != text else clean
+
+
+def _cut(text: str, cap: int = TEXT_CAP) -> str:
+    """At most `cap` characters and a note of how many more there were."""
+    if len(text) <= cap:
+        return text
+    return text[:cap] + "\n[%d more characters left out]" % (len(text) - cap)
+
+
+def _output(text: str | None) -> str:
+    """A command's or bash's output without the blank lines around it ("" when it has none)."""
+    return text.strip("\n").rstrip() if text and text.strip() else ""
+
+
+def _blocks_text(content) -> str | None:
+    """A string as it is; text blocks joined by a newline, an image block as "[image]"; else None."""
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return None
+    parts = []
+    for block in content:
+        if not isinstance(block, dict):
+            continue
+        if block.get("type") == "text" and isinstance(block.get("text"), str):
+            parts.append(block["text"])
+        elif block.get("type") == "image":
+            parts.append("[image]")
+    return "\n".join(parts)
+
+
+def _short(text: str) -> str:
+    """At most SUMMARY_CAP characters, an ellipsis counted."""
+    return text if len(text) <= SUMMARY_CAP else text[:SUMMARY_CAP - 1] + "\u2026"
+
+
+def _summary(name: str, value) -> str:
+    """One line of at most SUMMARY_CAP characters naming what the call works on ("" for other tools)."""
+    if not isinstance(value, dict):
+        return ""
+    for field in _SUMMARY_FIELDS.get(name, ()):
+        found = value.get(field)
+        if isinstance(found, str) and found.strip():
+            return _short(" ".join(found.split()))
+    return ""
+
+
+def _input_text(value) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False, indent=2, default=str)
+
+
+def _cut_line_notice(number: int, size: str) -> dict:
     try:
-        item = json.loads(raw)
+        what = "%.1f MB" % (int(size) / (1024 * 1024))
     except ValueError:
+        what = "more than %d KB" % (LINE_CAP // 1024)
+    return {"line": number, "kind": "notice",
+            "text": "A transcript line of %s was left out: lines over %d KB are not read."
+                    % (what, LINE_CAP // 1024)}
+
+
+def _task_notice(number: int, text: str) -> dict:
+    summary = " ".join((_tag("summary", text) or "").split()) or "Task notification"
+    status = " ".join((_tag("status", text) or "").split())
+    return {"line": number, "kind": "notice", "text": _cut("%s (%s)" % (summary, status) if status else summary)}
+
+
+def _peer(number: int, text: str) -> dict | None:
+    found = _PEER.search(text)
+    if found is None:
+        return None
+    attrs = dict(_ATTR.findall(found.group(1)))
+    return {"line": number, "kind": "peer", "from": _short(attrs.get("from-name") or attrs.get("from") or ""),
+            "text": _cut(_shown(found.group(2)).strip(), TALK_CAP)}
+
+
+def _results(number: int, content: list) -> list[dict]:
+    out = []
+    for block in content:
+        if isinstance(block, dict) and block.get("type") == "tool_result":
+            tid = block.get("tool_use_id")
+            out.append({"line": number, "kind": "result", "toolUseId": tid if isinstance(tid, str) else "",
+                        "text": _cut(_shown(_blocks_text(block.get("content")) or "")),
+                        "isError": block.get("is_error") is True})
+    return out
+
+
+def _user_items(item: dict, number: int) -> list[dict]:
+    if item.get("isCompactSummary"):
         return []
-    if not isinstance(item, dict) or item.get("isMeta"):
-        return []
-    kind = item.get("type")
     message = item.get("message")
     content = message.get("content") if isinstance(message, dict) else None
-    if kind == "user":
-        if isinstance(content, list):
-            content = "\n".join(b["text"] for b in content
-                                if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str))
-        if isinstance(content, str) and content.strip():
-            return [{"line": number, "kind": "user", "text": content}]
+    if isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
+        return _results(number, content)
+    text = _blocks_text(content)
+    if text is None:
         return []
-    if kind != "assistant" or not isinstance(content, list):
+    if item.get("isMeta"):
+        peer = _peer(number, text)
+        if peer is not None:
+            return [peer]
+        return [_task_notice(number, text)] if "<task-notification>" in text else []
+    if "<task-notification>" in text:
+        return [_task_notice(number, text)]
+    name = _tag("command-name", text)
+    if name is not None:
+        return [{"line": number, "kind": "command", "name": _short(name.strip()),
+                 "args": _cut(_tag("command-args", text) or "")}]
+    if "<local-command-stdout>" in text:
+        return [{"line": number, "kind": "_stdout", "text": _cut(_output(_tag("local-command-stdout", text)))}]
+    command = _tag("bash-input", text)
+    if command is not None:
+        return [{"line": number, "kind": "bash", "command": _cut(command)}]
+    if "<bash-stdout>" in text or "<bash-stderr>" in text:
+        parts = [_output(_tag("bash-stdout", text)), _output(_tag("bash-stderr", text))]
+        return [{"line": number, "kind": "_bash_out", "text": _cut("\n".join(p for p in parts if p))}]
+    shown = _shown(text)
+    if not shown.strip():
+        return []
+    if _INTERRUPT.fullmatch(shown.strip()):
+        return [{"line": number, "kind": "notice", "text": shown.strip()}]
+    return [{"line": number, "kind": "user", "text": _cut(shown, TALK_CAP)}]
+
+
+def _assistant_items(item: dict, number: int) -> list[dict]:
+    message = item.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if item.get("isMeta") or not isinstance(content, list):
         return []
     out = []
     for block in content:
         if not isinstance(block, dict):
             continue
-        if block.get("type") == "text" and isinstance(block.get("text"), str) and block["text"].strip():
-            out.append({"line": number, "kind": "assistant", "text": block["text"]})
+        if block.get("type") == "text" and isinstance(block.get("text"), str):
+            shown = _shown(block["text"])
+            if shown.strip():
+                out.append({"line": number, "kind": "assistant", "text": _cut(shown, TALK_CAP)})
         elif block.get("type") == "tool_use" and isinstance(block.get("name"), str):
-            out.append({"line": number, "kind": "tool", "name": block["name"]})
+            tid, value = block.get("id"), block.get("input")
+            out.append({"line": number, "kind": "tool", "id": tid if isinstance(tid, str) else "",
+                        "name": block["name"], "summary": _summary(block["name"], value),
+                        "input": _cut(_input_text(value))})
     return out
 
 
+def _queued_prompt(item: dict, number: int) -> list[dict]:
+    """A prompt a human typed while the session was busy (a queued_command attachment)."""
+    att = item.get("attachment")
+    if not (isinstance(att, dict) and att.get("type") == "queued_command" and att.get("commandMode") == "prompt"
+            and isinstance(att.get("origin"), dict) and att["origin"].get("kind") == "human"):
+        return []
+    text = _blocks_text(att.get("prompt"))
+    shown = _shown(text) if text is not None else ""
+    return [{"line": number, "kind": "user", "text": _cut(shown, TALK_CAP)}] if shown.strip() else []
+
+
+def _line_items(raw: str, number: int) -> list[dict]:
+    """The entries of one transcript line; `_stdout` and `_bash_out` are the output of the command or bash
+    line before them, joined to it by `_entries`."""
+    if raw.startswith(_CUT_LINE):
+        return [_cut_line_notice(number, raw[len(_CUT_LINE):].strip())]
+    try:
+        item = json.loads(raw)
+    except ValueError:
+        return []
+    if not isinstance(item, dict):
+        return []
+    kind = item.get("type")
+    if kind == "user":
+        return _user_items(item, number)
+    if kind == "assistant":
+        return _assistant_items(item, number)
+    if kind == "attachment":
+        return _queued_prompt(item, number)
+    if kind == "system" and item.get("subtype") == "compact_boundary":
+        content = item.get("content")
+        text = content.strip() if isinstance(content, str) and content.strip() else "Conversation compacted"
+        return [{"line": number, "kind": "notice", "text": _cut(text)}]
+    return []
+
+
 def _entries(lines: list[str], start: int) -> list[dict]:
-    return [e for i, raw in enumerate(lines) for e in _line_entries(raw, start + i)]
+    """The entries of consecutive lines, the first of them line `start`. An output line goes to the command
+    (or bash) entry before it when only hidden lines lie between; else it is a notice of its own."""
+    out: list[dict] = []
+    waiting = None   # the last entry, when it is a command or bash line without its output yet
+    for i, raw in enumerate(lines):
+        for item in _line_items(raw, start + i):
+            kind = item["kind"]
+            if kind in ("_stdout", "_bash_out"):
+                if waiting is not None and waiting["kind"] == ("command" if kind == "_stdout" else "bash"):
+                    if item["text"]:
+                        waiting["output"] = item["text"]
+                elif item["text"]:
+                    out.append({"line": item["line"], "kind": "notice", "text": item["text"]})
+                waiting = None
+                continue
+            out.append(item)
+            waiting = item if kind in ("command", "bash") else None
+    return out
+
+
+# --- the window -------------------------------------------------------------------------------
+
+
+def _last_messages(entries: list[dict], at_start: bool, final: bool = False):
+    """`(answer, omitted)` of a first read, or None when the lines read are too few to tell. `final` (the
+    lines reach back MAX_WINDOW) takes what they hold instead of None, with `omitted` True.
+
+    A result paired with a call among the lines read is no message: it goes with its call, and is dropped
+    when the call is left out. A result without its call among them is a message of its own only when the
+    lines reach back to the file start (its call was never written); otherwise its call lies further back,
+    outside the answer, and it is dropped. Telling whether older messages exist takes one more message than
+    LAST_MESSAGES, or the file start."""
+    calls = {e["id"] for e in entries if e["kind"] == "tool" and e["id"]}
+
+    def counts(e):
+        return e["kind"] != "result" or (at_start and e["toolUseId"] not in calls)
+
+    picked = 0
+    begin = len(entries)
+    omitted = False
+    for i in range(len(entries) - 1, -1, -1):
+        if counts(entries[i]):
+            if picked == LAST_MESSAGES:
+                omitted = True
+                break
+            picked += 1
+            begin = i
+    else:
+        if not at_start:
+            if not final:
+                return None
+            omitted = True
+    answer = entries[begin:]
+    shown_calls = {e["id"] for e in answer if e["kind"] == "tool" and e["id"]}
+    return [e for e in answer if e["kind"] != "result" or e["toolUseId"] in shown_calls or counts(e)], omitted
+
+
+def _message_count(entries: list[dict]) -> int:
+    """The messages among `entries`: all but the results whose call is among them."""
+    calls = {e["id"] for e in entries if e["kind"] == "tool" and e["id"]}
+    return sum(1 for e in entries if e["kind"] != "result" or e["toolUseId"] not in calls)
+
+
+def _size(value) -> int:
+    return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
+
+
+def _answer(entries: list[dict], mark: int, reset: bool, omitted: bool) -> dict:
+    """The answer of a first read or a reset, within ANSWER_BUDGET: over it the oldest messages are dropped, a
+    call with its results, and `omitted` is True."""
+    sizes = [_size(e) + 2 for e in entries]   # ", " between two entries
+    total = _size({"entries": [], "mark": mark, "reset": reset, "omitted": False}) + sum(sizes)
+    keep = [True] * len(entries)
+    results_of: dict[str, list[int]] = {}
+    for i, e in enumerate(entries):
+        if e["kind"] == "result" and e["toolUseId"]:
+            results_of.setdefault(e["toolUseId"], []).append(i)
+    i = 0
+    while total > ANSWER_BUDGET and i < len(entries):
+        if keep[i]:
+            dropped = [i] + (results_of.get(entries[i]["id"], []) if entries[i]["kind"] == "tool" and entries[i]["id"]
+                             else [])
+            for j in dropped:
+                if keep[j]:
+                    keep[j] = False
+                    total -= sizes[j]
+            omitted = True
+        i += 1
+    return {"entries": [e for e, k in zip(entries, keep) if k], "mark": mark, "reset": reset, "omitted": omitted}
+
+
+def _first_read(remote: Remote, session: SessionInfo, path: str, read):
+    """(mark, entries, omitted) of a first read from `read`, the (count, start, lines) of the last FIRST_WINDOW
+    lines: while they hold too few messages, the lines before them are added, three times as many as were
+    read so far each time, until the file start or MAX_WINDOW lines (then what they hold is the answer)."""
+    for _attempt in range(3):
+        count, start, lines = read
+        mark = start - 1 + len(lines)
+        window = FIRST_WINDOW
+        while True:
+            found = _last_messages(_entries(lines, start), start <= 1, window >= MAX_WINDOW)
+            if found is not None:
+                return mark, found[0], found[1]
+            more = min(window * 3, MAX_WINDOW - window)
+            window += more
+            now, first, earlier = _read_lines(remote, session, path, -1, more, until=start - 1)
+            if now < count or first - 1 + len(earlier) != start - 1:
+                break   # replaced or shrunk while read: read it anew
+            start, lines = first, earlier + lines
+        read = _read_lines(remote, session, path, -1, FIRST_WINDOW)
+    raise TranscriptError("cannot read transcript of session %s on %s: it changed while it was read"
+                          % (session.id, remote.host))
 
 
 def read_entries(remote: Remote, session: SessionInfo, after: int | None = None) -> dict:
-    """The session's conversation from its transcript on the host: `{"entries", "mark", "reset"}`.
+    """The session's conversation from its transcript on the host: `{"entries", "mark", "reset", "omitted"}`.
 
-    Entries are `{"line", "kind": "user"|"assistant", "text"}` and `{"line", "kind": "tool", "name"}`
-    (never a tool's input or result), `line` the 1-based line of the file. `mark` is the number of
-    complete lines read through; `after=mark` returns only what came after it, and only those lines
-    cross ssh. Without `after`, or with one past the end of the file (`reset` True), the last
-    LAST_ENTRIES entries. A transcript that cannot be read raises TranscriptError.
+    Entries have `line` (the 1-based line of the file) and `kind`: `user`/`assistant`/`notice` {text},
+    `command` {name, args, output?}, `bash` {command, output?}, `peer` {from, text}, `tool` {id, name,
+    summary, input} and `result` {toolUseId, text, isError}, in file order (tests/unit/
+    test_transcript_messages.py). `mark` is the number of complete lines read through; `after=mark` returns
+    only what came after it, and only those lines cross ssh, results whose call came earlier included.
+    Without `after`, or with one past the end of the file (`reset` True), the last LAST_MESSAGES messages
+    and the results of their calls; `omitted` says older messages were left out. A read from the mark is
+    bounded too: more than MAX_WINDOW lines past it (seen in the line count, before they travel), more than
+    LAST_MESSAGES messages or an answer over ANSWER_BUDGET make it a reset. Every answer stays within
+    ANSWER_BUDGET, the oldest messages dropped. A transcript that cannot be read raises TranscriptError.
     """
     path = _transcript_path(session)
     if after is not None and (isinstance(after, bool) or not isinstance(after, int) or after < 0):
         raise ValueError("invalid mark: %r" % (after,))
-    window = FIRST_WINDOW
-    count, start, lines = _read_lines(remote, session, path, -1 if after is None else after, window)
-    reset = after is not None and after > count
-    if after is not None and not reset:
-        return {"entries": _entries(lines, start), "mark": start - 1 + len(lines), "reset": False}
-    while True:
+    read = _read_lines(remote, session, path, -1 if after is None else after, FIRST_WINDOW)
+    count, start, lines = read
+    if after is not None and after <= count and count - after <= MAX_WINDOW:
         entries = _entries(lines, start)
-        if len(entries) >= LAST_ENTRIES or start <= 1:
-            return {"entries": entries[-LAST_ENTRIES:], "mark": start - 1 + len(lines), "reset": reset}
-        window *= 4
-        count, start, lines = _read_lines(remote, session, path, -1, window)
+        plain = {"entries": entries, "mark": start - 1 + len(lines), "reset": False, "omitted": False}
+        if _message_count(entries) <= LAST_MESSAGES and _size(plain) <= ANSWER_BUDGET:
+            return plain
+        # Too much to append: a reset. The last messages lie in these lines (more than LAST_MESSAGES of them,
+        # or more than the budget holds), so they are not read again.
+        found, omitted = _last_messages(entries, start <= 1, final=True)
+        return _answer(found, plain["mark"], True, omitted)
+    mark, entries, omitted = _first_read(remote, session, path, read)   # the script sent the tail
+    return _answer(entries, mark, after is not None, omitted)
 
 
 def pick_target(entry: Entry, sessions: list[SessionInfo],

@@ -1,7 +1,7 @@
 """Runs inside the pinned Hermes (.dev/venv) with a throwaway HERMES_HOME; driven by test_transcript_live.py.
 Writes one JSON object to the file named by argv[1]. Not a test module.
 
-Loads the plugin as Hermes does, then reads `GET /api/plugins/claude_code_sessions/transcript` from the
+Loads the plugin as Hermes does, then reads `GET /api/plugins/claude-code-sessions/transcript` from the
 mounted dashboard app (FastAPI TestClient, loopback peer, session token): first without a mark until the
 session's reply is in (or the time is up), then once from that read's mark, then once more from the
 second one's. HOME is the real one (the `claude` of the login shell needs it); HERMES_HOME is the
@@ -16,10 +16,13 @@ import time
 import traceback
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from fakes import PLUGIN_ID, ROUTE_PREFIX  # noqa: E402
+
 home = Path(os.environ["HERMES_HOME"]).resolve()
 assert ".dev/" in str(home), "refusing to run against %s" % home
 
-PREFIX = "/api/plugins/claude_code_sessions"
+PREFIX = ROUTE_PREFIX
 HOST = os.environ["LIVE_HOST"]
 SESSION = os.environ["LIVE_SESSION"]
 TOKEN_TEXT = os.environ["LIVE_TOKEN"]
@@ -30,7 +33,7 @@ from hermes_cli.plugins import get_plugin_manager  # noqa: E402
 
 manager = get_plugin_manager()
 manager.discover_and_load()
-loaded = manager._plugins.get("claude_code_sessions")
+loaded = manager._plugins.get(PLUGIN_ID)
 out["loaded"] = loaded is not None and bool(getattr(loaded, "enabled", False)) and not getattr(loaded, "error", None)
 
 from fastapi.testclient import TestClient  # noqa: E402

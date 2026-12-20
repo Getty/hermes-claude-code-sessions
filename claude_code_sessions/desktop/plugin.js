@@ -11,10 +11,25 @@
 // on an OAuth remote and can drop for good; a frame quiets it again. Unmounting lets go of the socket
 // and every timer; the backend stops asking the hosts when nobody looks.
 //
+// The overview shows each host as one block of two columns (card k130): left the host (status dot, name,
+// session count or "unreachable"), right one row per agent, or the host's error, or "No sessions."; the
+// host cell runs down beside its rows, and from two agents up its name is written upright. Hosts keep the
+// order of the payload, rows the order of their host.
+//
 // A click on a session opens its conversation in the page (card k108): `ctx.rest('/transcript?…')` once,
 // then only what came after the mark of the last good answer, every 5 s while the session works and at
 // once when an overview frame shows it changed; one question at a time. Nothing is read without an open
 // conversation; back and unmounting end every read and timer of it.
+//
+// The conversation is the backend's message model (card k131): a first read brings the last 100 messages
+// (cut on the host and in the backend, never here) and, when older ones were left out, the page says so
+// above them. User and Claude text, a slash command as `/name args` with its output, a bash-mode line with
+// its output, a peer message "from <name>", notices; a tool call is a row with its name and one-line
+// summary, collapsed, and a click shows its input and its result (paired by id, also when the result came
+// in a later read; a failed one marks the row "error"); a result without its call is not shown. Reading
+// along keeps the newest KEEP_ENTRIES (300) entries in the view and then says older ones are left out. The
+// view scrolls by itself: it starts at the end and stays there when more arrives, unless the reader scrolled
+// up; a reset answer puts the reader back at the end.
 //
 // The conversation view is also where the human works in the session (card k109): a text box whose Send
 // posts `ctx.rest('/send')` (the backend sends it as the user's own words); Stop opens the UI kit's
@@ -35,10 +50,13 @@
 // reply, a permission request) is content, not markup: it is rendered as React text children or plain
 // string props only, never as HTML, Markdown, a link or an image.
 import { Badge, Button, ConfirmDialog, ROUTES_AREA, SIDEBAR_NAV_AREA, StatusDot, Textarea } from '@hermes/plugin-sdk'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
-const ID = 'claude_code_sessions'
+// The plugin id, the manifest name Hermes keys the plugin on (k129; plugin.yaml, dashboard/manifest.json,
+// hermes_host.PLUGIN_ID): Desktop's ctx.rest builds /api/plugins/<id>/ from it and keys the opt-in on it
+// (pinned Hermes apps/desktop/src/api/plugins.ts:115, plugins-store.ts:49,76-80).
+const ID = 'claude-code-sessions'
 const PATH = '/claude-sessions'
 const POLL_MS = 15000 // the fallback's tick
 const QUIET_MS = 30000 // no frame for longer than this: the socket is gone, the fallback asks
@@ -137,47 +155,70 @@ function SessionRow({ session, since, onOpen }) {
   })
 }
 
+// One host as a block of two columns (card k130): left a host cell of fixed width (status dot, name, session
+// count or the unreachable badge), right one SessionRow per agent, or the host's error, or "No sessions.".
+// The block is a flex row whose children stretch, so the cell runs down beside all rows of its host. From two
+// agents up the name is written upright, reading bottom to top. Width and writing mode are inline style:
+// Desktop compiles its Tailwind from its own sources, an arbitrary class like `[writing-mode:…]` may be
+// missing there. The name is never cut: it wraps anywhere inside the width and carries itself as title.
+const HOST_CELL_WIDTH = '10rem'
+
 function HostGroup({ row, generatedAt, since, onOpen }) {
   const sessions = row.sessions.filter(s => s !== null && typeof s === 'object')
   const reachable = row.reachable !== false
+  const upright = sessions.length >= 2
   const lastGood =
     typeof row.lastGoodAt === 'number' && typeof generatedAt === 'number'
       ? `last answer ${age((generatedAt - row.lastGoodAt) / 1000 + since)} ago`
       : 'no answer yet'
+  const dot = jsx(StatusDot, { tone: reachable ? 'good' : 'bad', className: 'shrink-0' })
+  const name = jsx('h2', {
+    className: 'text-sm font-semibold leading-snug',
+    title: text(row.host),
+    style: upright
+      ? { overflowWrap: 'anywhere', writingMode: 'vertical-rl', transform: 'rotate(180deg)' }
+      : { overflowWrap: 'anywhere' },
+    children: text(row.host)
+  })
+  const count = reachable
+    ? jsx('span', {
+        className: 'text-xs text-muted-foreground',
+        children: sessions.length === 1 ? '1 session' : `${sessions.length} sessions`
+      })
+    : jsx(Badge, { variant: 'destructive', children: 'unreachable' })
   return jsxs('section', {
-    className: 'flex flex-col gap-1',
+    className: 'flex min-w-0 border-b border-border/60 last:border-b-0',
     children: [
       jsxs('div', {
-        className: 'flex items-center gap-2',
-        children: [
-          jsx(StatusDot, { tone: reachable ? 'good' : 'bad' }),
-          jsx('h2', { className: 'text-sm font-semibold', children: text(row.host) }),
-          reachable
-            ? jsx('span', {
-                className: 'text-xs text-muted-foreground',
-                children: sessions.length === 1 ? '1 session' : `${sessions.length} sessions`
-              })
-            : jsx(Badge, { variant: 'destructive', children: 'unreachable' })
-        ]
+        className: 'flex flex-col items-start gap-1.5 border-r border-border/60 bg-muted/30 px-3 py-2.5',
+        style: { width: HOST_CELL_WIDTH, flexShrink: 0 },
+        children: upright
+          ? [jsxs('div', { className: 'flex items-center gap-2', children: [dot, count] }), name]
+          : [jsxs('div', { className: 'flex min-w-0 items-center gap-2', children: [dot, name] }), count]
       }),
-      reachable
-        ? null
-        : jsxs('div', {
-            className: 'flex flex-col gap-0.5 text-xs',
-            children: [
-              jsx('span', { className: 'whitespace-pre-wrap break-words text-destructive', children: text(row.error) }),
-              jsx('span', { className: 'text-muted-foreground', children: lastGood })
-            ]
-          }),
-      reachable && sessions.length === 0
-        ? jsx('div', { className: 'text-xs text-muted-foreground', children: 'No sessions.' })
-        : null,
-      sessions.length
-        ? jsx('ul', {
-            className: 'flex flex-col divide-y divide-border/50',
-            children: sessions.map((s, i) => jsx(SessionRow, { session: s, since, onOpen }, `${text(s.id)}:${i}`))
-          })
-        : null
+      jsxs('div', {
+        className: 'flex min-w-0 flex-1 flex-col px-3',
+        children: [
+          reachable
+            ? null
+            : jsxs('div', {
+                className: 'flex flex-col gap-0.5 py-2.5 text-xs',
+                children: [
+                  jsx('span', { className: 'whitespace-pre-wrap break-words text-destructive', children: text(row.error) }),
+                  jsx('span', { className: 'text-muted-foreground', children: lastGood })
+                ]
+              }),
+          reachable && sessions.length === 0
+            ? jsx('div', { className: 'py-2.5 text-xs text-muted-foreground', children: 'No sessions.' })
+            : null,
+          sessions.length
+            ? jsx('ul', {
+                className: 'flex flex-col divide-y divide-border/50',
+                children: sessions.map((s, i) => jsx(SessionRow, { session: s, since, onOpen }, `${text(s.id)}:${i}`))
+              })
+            : null
+        ]
+      })
     ]
   })
 }
@@ -200,14 +241,30 @@ function isWorking(session) {
   return !!session && (session.state === 'working' || (!session.state && session.status === 'busy'))
 }
 
+const isText = v => typeof v === 'string'
+const isTextOrNone = v => v === undefined || typeof v === 'string'
+
+/** One entry of the transcript answer (card k131; fields in tests/unit/test_transcript_messages.py). */
 function isEntry(e) {
-  return (
-    e !== null &&
-    typeof e === 'object' &&
-    Number.isInteger(e.line) &&
-    (((e.kind === 'user' || e.kind === 'assistant') && typeof e.text === 'string') ||
-      (e.kind === 'tool' && typeof e.name === 'string'))
-  )
+  if (e === null || typeof e !== 'object' || !Number.isInteger(e.line)) return false
+  switch (e.kind) {
+    case 'user':
+    case 'assistant':
+    case 'notice':
+      return isText(e.text)
+    case 'command':
+      return isText(e.name) && isTextOrNone(e.args) && isTextOrNone(e.output)
+    case 'bash':
+      return isText(e.command) && isTextOrNone(e.output)
+    case 'peer':
+      return isText(e.from) && isText(e.text)
+    case 'tool':
+      return isText(e.name) && isTextOrNone(e.id) && isTextOrNone(e.summary) && isTextOrNone(e.input)
+    case 'result':
+      return isText(e.toolUseId) && isText(e.text)
+    default:
+      return false
+  }
 }
 
 function isTranscript(data) {
@@ -222,31 +279,114 @@ function isTranscript(data) {
   )
 }
 
-const SPEAKER = { user: 'User', assistant: 'Claude' }
+// The backend's transcript.LAST_MESSAGES: a first read (or a reset one) brings this many messages at most.
+const LAST_MESSAGES = 100
+// Reading along keeps at most this many entries in the view, the newest; older ones go, and the note says so.
+const KEEP_ENTRIES = 300
+// A reader this close to the end of the conversation is at its end, and is kept there when more arrives.
+const AT_END_PX = 8
+const LABEL = 'text-xs font-semibold text-muted-foreground'
+const BODY = 'whitespace-pre-wrap break-words text-sm'
+const CODE = 'whitespace-pre-wrap break-words font-mono text-xs'
 
-function Entry({ entry }) {
-  if (entry.kind === 'tool') {
-    return jsxs('li', {
-      className: 'flex min-w-0 items-baseline gap-2 text-xs text-muted-foreground',
-      children: [
-        jsx('span', { children: 'Tool' }),
-        jsx('span', { className: 'min-w-0 break-all font-mono', children: text(entry.name) })
-      ]
-    })
-  }
+/** A labelled block of the conversation: who said it, then what. */
+function said(label, body, className = BODY, extra = null) {
   return jsxs('li', {
     className: 'flex min-w-0 flex-col gap-0.5',
+    children: [jsx('span', { className: LABEL, children: label }), jsx('div', { className, children: body }), extra]
+  })
+}
+
+/** A tool call: a row with its name and summary, collapsed; a click shows its input and its result. */
+function ToolCall({ entry, result }) {
+  const [open, setOpen] = useState(false)
+  const failed = !!result && result.isError === true
+  const toggle = () => setOpen(o => !o)
+  const caption = 'text-[0.6875rem] font-semibold uppercase tracking-wide text-muted-foreground'
+  return jsxs('li', {
+    className: 'flex min-w-0 flex-col gap-1',
     children: [
-      jsx('span', { className: 'text-xs font-semibold text-muted-foreground', children: SPEAKER[entry.kind] }),
-      jsx('div', { className: 'whitespace-pre-wrap break-words text-sm', children: text(entry.text) })
+      jsxs('div', {
+        className: 'flex min-w-0 cursor-pointer select-none items-baseline gap-2 text-xs text-muted-foreground hover:text-foreground',
+        role: 'button',
+        tabIndex: 0,
+        'aria-expanded': open,
+        title: open ? 'Hide input and result' : 'Show input and result',
+        onClick: toggle,
+        onKeyDown: event => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            toggle()
+          }
+        },
+        children: [
+          jsx('span', { className: 'shrink-0', children: open ? '\u25be' : '\u25b8' }),
+          jsx('span', { className: 'shrink-0 font-mono font-medium', children: text(entry.name) }),
+          entry.summary ? jsx('span', { className: 'min-w-0 truncate', title: text(entry.summary), children: text(entry.summary) }) : null,
+          failed ? jsx(Badge, { variant: 'destructive', className: 'shrink-0', children: 'error' }) : null
+        ]
+      }),
+      open
+        ? jsxs('div', {
+            className: 'flex min-w-0 flex-col gap-1 border-l-2 border-border pl-3',
+            children: [
+              jsx('span', { className: caption, children: 'Input' }),
+              jsx('div', { className: CODE, children: text(entry.input) || '(none)' }),
+              jsx('span', { className: caption, children: 'Result' }),
+              jsx('div', {
+                className: failed ? `${CODE} text-destructive` : CODE,
+                children: result ? result.text || '(empty)' : 'No result yet.'
+              })
+            ]
+          })
+        : null
     ]
   })
 }
 
-/** The conversation of one session, read from its transcript and read on while it changes. */
+const SPEAKER = { user: 'User', assistant: 'Claude' }
+
+/** One entry, its text as text children only. A result is shown under its call, never on its own. */
+function Entry({ entry, results }) {
+  switch (entry.kind) {
+    case 'tool':
+      return jsx(ToolCall, { entry, result: entry.id ? results.get(entry.id) : undefined })
+    case 'command':
+      return said(
+        'Command',
+        entry.args ? `${entry.name} ${entry.args}` : entry.name,
+        CODE,
+        entry.output ? jsx('div', { className: `${CODE} text-muted-foreground`, children: entry.output }) : null
+      )
+    case 'bash':
+      return said(
+        'Shell',
+        `$ ${entry.command}`,
+        CODE,
+        entry.output ? jsx('div', { className: `${CODE} text-muted-foreground`, children: entry.output }) : null
+      )
+    case 'peer':
+      return said(`from ${entry.from}`, entry.text)
+    case 'notice':
+      return jsx('li', {
+        className: 'whitespace-pre-wrap break-words text-center text-xs italic text-muted-foreground',
+        children: entry.text
+      })
+    case 'user':
+    case 'assistant':
+      return said(SPEAKER[entry.kind], entry.text)
+    default:
+      return null
+  }
+}
+
+/** The conversation of one session, read from its transcript and read on while it changes. It starts at
+ *  its end and keeps a reader who is at the end there when more arrives; one who scrolled up stays put. */
 function Conversation({ ctx, host, id, session }) {
-  const [view, setView] = useState({ entries: [], error: null, loaded: false })
+  const [view, setView] = useState({ entries: [], omitted: false, dropped: false, error: null, loaded: false })
   const reader = useRef(null)
+  const box = useRef(null) // the scrolling element
+  const atEnd = useRef(true) // whether the reader was at the end at the last scroll
   const sig = signature(session)
   const seen = useRef(sig)
   const working = isWorking(session)
@@ -265,7 +405,18 @@ function Conversation({ ctx, host, id, session }) {
             if (r.gone || !isTranscript(data)) return // a malformed answer changes nothing
             r.mark = data.mark
             const fresh = from === null || data.reset === true
-            setView(v => ({ entries: fresh ? data.entries : [...v.entries, ...data.entries], error: null, loaded: true }))
+            if (fresh) atEnd.current = true
+            setView(v => {
+              const all = fresh ? data.entries : [...v.entries, ...data.entries]
+              const over = all.length > KEEP_ENTRIES
+              return {
+                entries: over ? all.slice(-KEEP_ENTRIES) : all,
+                omitted: fresh ? data.omitted === true : v.omitted,
+                dropped: over || (!fresh && v.dropped),
+                error: null,
+                loaded: true
+              }
+            })
           },
           err => {
             if (!r.gone) setView(v => ({ ...v, error: errorText(err) }))
@@ -306,19 +457,52 @@ function Conversation({ ctx, host, id, session }) {
     }, READ_MS)
   }, [ctx, host, id, working])
 
-  const { entries, error, loaded } = view
+  const { entries, dropped, error, loaded } = view
+  const omitted = view.omitted || dropped
+
+  // After an answer is shown: to the end, when the reader was there (a scroll event keeps `atEnd`).
+  useLayoutEffect(() => {
+    const el = box.current
+    if (el && atEnd.current) el.scrollTop = el.scrollHeight
+  }, [entries])
+
+  const onScroll = event => {
+    const el = box.current || event.currentTarget
+    if (el) atEnd.current = el.scrollHeight - el.clientHeight - el.scrollTop <= AT_END_PX
+  }
+
+  // A result goes under its call (paired by id, also across reads); one whose call is not shown is not shown.
+  const results = new Map()
+  for (const e of entries) if (e.kind === 'result') results.set(e.toolUseId, e)
+  const shownCount = entries.filter(e => e.kind !== 'result').length
   return jsxs('div', {
-    className: 'flex min-w-0 flex-col gap-3',
+    className: 'flex min-h-0 min-w-0 flex-1 flex-col gap-3',
     children: [
       error ? jsx('div', { className: 'whitespace-pre-wrap break-words text-sm text-destructive', children: error }) : null,
       !loaded && !error ? jsx('div', { className: 'text-sm text-muted-foreground', children: 'Reading the transcript…' }) : null,
-      loaded && entries.length === 0
+      loaded && shownCount === 0 && !omitted
         ? jsx('div', { className: 'text-sm text-muted-foreground', children: 'Nothing said yet.' })
         : null,
-      entries.length
-        ? jsx('ol', {
-            className: 'flex flex-col gap-3',
-            children: entries.map((e, i) => jsx(Entry, { entry: e }, `${e.line}:${i}`))
+      shownCount || omitted
+        ? jsxs('div', {
+            ref: box,
+            onScroll,
+            className: 'min-h-0 flex-1 overflow-y-auto',
+            style: { minHeight: '12rem' },
+            children: [
+              omitted
+                ? jsx('div', {
+                    className: 'pb-3 text-center text-xs text-muted-foreground',
+                    children: dropped
+                      ? `Older messages are left out: the view keeps the newest ${KEEP_ENTRIES} entries.`
+                      : `Older messages are left out: the view starts with the last ${LAST_MESSAGES}.`
+                  })
+                : null,
+              jsx('ol', {
+                className: 'flex flex-col gap-3',
+                children: entries.map((e, i) => (e.kind === 'result' ? null : jsx(Entry, { entry: e, results }, `${e.line}:${i}`)))
+              })
+            ]
           })
         : null
     ]
@@ -791,7 +975,7 @@ function OverviewPage({ ctx }) {
   return jsxs('div', {
     className: 'flex h-full min-h-0 flex-col gap-4 overflow-auto p-4',
     children: [
-      jsx('h1', { className: 'text-base font-semibold', children: 'Claude sessions' }),
+      jsx('h1', { className: 'text-base font-semibold', children: 'Claude Code Sessions' }),
       error ? jsx('div', { className: 'whitespace-pre-wrap break-words text-sm text-destructive', children: error }) : null,
       !data && !error ? jsx('div', { className: 'text-sm text-muted-foreground', children: 'Asking the hosts…' }) : null,
       data && data.hosts.length === 0
@@ -800,20 +984,23 @@ function OverviewPage({ ctx }) {
             children: 'No hosts registered yet; add one with claude_hosts add.'
           })
         : null,
-      data
-        ? data.hosts.map((row, i) =>
-            jsx(
-              HostGroup,
-              {
-                row,
-                generatedAt: data.generatedAt,
-                since,
-                onOpen: s =>
-                  setOpen({ host: text(row.host), id: text(s.id), name: s.name ? text(s.name) : null, folder: text(s.folder) })
-              },
-              `${row.host}:${i}`
+      data && data.hosts.length
+        ? jsx('div', {
+            className: 'flex shrink-0 flex-col overflow-hidden rounded-lg border border-border',
+            children: data.hosts.map((row, i) =>
+              jsx(
+                HostGroup,
+                {
+                  row,
+                  generatedAt: data.generatedAt,
+                  since,
+                  onOpen: s =>
+                    setOpen({ host: text(row.host), id: text(s.id), name: s.name ? text(s.name) : null, folder: text(s.folder) })
+                },
+                `${row.host}:${i}`
+              )
             )
-          )
+          })
         : null
     ]
   })
@@ -821,10 +1008,11 @@ function OverviewPage({ ctx }) {
 
 export default {
   id: ID,
+  name: 'Claude Code Sessions', // what Desktop shows for the plugin (runtime-loader.ts:476)
   register(ctx) {
     ctx.registerMany([
       { id: 'page', area: ROUTES_AREA, data: { path: PATH }, render: () => jsx(OverviewPage, { ctx }) },
-      { id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: PATH, label: 'Claude sessions', codicon: 'server-process' } }
+      { id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: PATH, label: 'Claude Code Sessions', codicon: 'server-process' } }
     ])
   }
 }

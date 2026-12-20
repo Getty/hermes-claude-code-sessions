@@ -1,33 +1,47 @@
 """A session's conversation read from its transcript, growing (card k108, docs/architecture.md 6.9
-"Mitlesen"). The step beyond `transcript.read_result`'s "last replies": every user and assistant text
-and every tool call by name, each with its line number, and a mark to read on from.
+"Mitlesen"), reworked by card k131 (k128 part 3): the last 100 MESSAGES, clean. This file holds the
+window, the mark and the line/ssh behaviour; what a line becomes (kinds, hidden noise, caps) is in
+tests/unit/test_transcript_messages.py.
 
 ssh is replaced by tests/fake_ssh (and tests/fake_ssh_windows for one test), which runs the command
 locally with HOME in tmp_path; the transcript is a hand-written file under
 `<home>/.claude/projects/<dir>/<sessionId>.jsonl`. No Claude Code session is started. The module is
 imported inside each test: a missing function must fail the tests, not skip them.
 
-Decisions of the test writer (not of the maintainer); the worker takes these names and shapes:
-- `transcript.read_entries(remote, session, after=None) -> {"entries": [...], "mark": int, "reset": bool}`;
-  `session` is a `SessionInfo` (cwd and sessionId taken from it, the sessionId checked like
-  `_checked_uuid` before any ssh, a missing cwd a ValueError); a transcript that cannot be read raises
-  `TranscriptError`, like `read_result`; a negative `after` is a ValueError (before any ssh).
-- An entry is a dict. `{"line": N, "kind": "user" | "assistant", "text": str}` for text, and
-  `{"line": N, "kind": "tool", "name": str}` for a tool call: nothing else in it (no input, no result).
-  `line` is the 1-based physical line of the transcript file. Entries come in file order (a line with
-  several blocks gives its entries in block order, all with that line).
-- Conversation: a `user` line whose message content is a string, or text blocks (joined with a newline);
-  an `assistant` line's `text` blocks (one entry each) and `tool_use` blocks (one entry each, `name`
-  only). Everything else is skipped: tool results (user lines with `tool_result` blocks), `isMeta` user
-  lines, `thinking`, `summary`, `system`, `attachment` and every other line type, lines that are not
-  JSON or not an object, empty text.
+Decisions of the test writer (not of the maintainer); the worker takes these names and shapes. They
+replace the k108 decisions where they differ (200 entries -> 100 messages, a tool call by name only ->
+the model of k131, `{"entries", "mark", "reset"}` -> plus `omitted`):
+- `transcript.read_entries(remote, session, after=None) -> {"entries": [...], "mark": int, "reset": bool,
+  "omitted": bool}`; `session` is a `SessionInfo` (cwd and sessionId taken from it, the sessionId checked
+  like `_checked_uuid` before any ssh, a missing cwd a ValueError); a transcript that cannot be read
+  raises `TranscriptError`, like `read_result`; a negative `after` is a ValueError (before any ssh).
+- Module constant `transcript.LAST_MESSAGES = 100` (replaces `LAST_ENTRIES = 200`).
+- An entry is a dict with `line` (the 1-based physical line of the file) and `kind`; the kinds and their
+  fields are in test_transcript_messages.py. Entries come in file order (a line with several blocks gives
+  its entries in block order, all with that line).
+- A MESSAGE is an entry that is not a `result` whose `tool` call (`toolUseId` = the call's `id`) is in the
+  same answer. A first read (no `after`, or a reset) returns the last LAST_MESSAGES messages and every
+  `result` of a tool call in them; a `result` whose call is not in the answer is not returned (the answer
+  never starts with a result whose call was cut off). `omitted` is True when messages older than the
+  answer exist (a first read or a reset that left some out), False when the answer reaches back to the
+  file's first message, however many noise lines lie before it, and False on every read from a mark.
 - `mark` is the number of complete lines (ended by a newline) the read went through, entries or noise.
   A last line without a newline may be half written: it is not read and not counted; the next read
   from the mark gets it whole.
-- No `after`: the last 200 entries (all of them when fewer), however many noise lines lie between.
-  `after=N`: only entries with `line > N`, `reset` False. `after` larger than the number of complete
-  lines (the file was replaced or shrank): `reset` True and the same answer as no `after` (last 200).
+- `after=N`: only entries with `line > N`, `reset` False, no cap on the count; a `result` whose call is
+  older comes alone (the page pairs it by `toolUseId`). `after` larger than the number of complete
+  lines (the file was replaced or shrank): `reset` True and the same answer as no `after`.
   `after` equal to the line count: no entries, `reset` False, the same mark.
+
+Decisions [Vorschlag, k128] of the main agent, card k131 review round (tests of the test writer):
+- Read from the mark is bounded. When more than LAST_MESSAGES (100) messages, or more than MAX_WINDOW
+  (16000) lines, lie past the mark, the answer is a reset: `reset` True, the last 100 messages as a first
+  read gives them, `omitted` True, `mark` at the end of the file. Fewer (100 messages exactly, 16000 lines
+  exactly): as before, only what came after, `reset` False, `omitted` False. A read from the mark whose
+  lines are many does not send them all over ssh (tests/unit/test_transcript_messages.py, "bounded").
+  This replaces the k108 rule "a read from a mark has no cap" (test_a_read_from_a_mark_has_no_cap_of_100
+  became ..._up_to_100_messages_...).
+- Every answer has a byte budget, ANSWER_BUDGET: tests/unit/test_transcript_messages.py.
 
 Not exercised on Windows (one test plays the Windows protocol through tests/fake_ssh_windows).
 """
@@ -129,34 +143,24 @@ def read(after=None, **kw):
 # --- what a conversation is -----------------------------------------------------------------
 
 
-def test_the_conversation_is_user_text_assistant_text_and_tool_calls_by_name_with_their_lines(home):
+def test_the_conversation_is_user_text_assistant_text_tool_calls_and_their_results_with_their_lines(home):
     write(home, [
         user("Fix the build"),                                       # 1
         assistant(text("I will look at it.")),                       # 2
-        assistant(tool_use("Bash")),                                 # 3
+        assistant(tool_use("Bash", command="make")),                 # 3
         tool_result(),                                               # 4
         assistant(text("It was the lockfile.")),                     # 5
     ])
 
     got = read()
 
-    assert set(got) == {"entries", "mark", "reset"}
-    assert got["entries"] == [
-        {"line": 1, "kind": "user", "text": "Fix the build"},
-        {"line": 2, "kind": "assistant", "text": "I will look at it."},
-        {"line": 3, "kind": "tool", "name": "Bash"},
-        {"line": 5, "kind": "assistant", "text": "It was the lockfile."},
-    ]
-    assert got["mark"] == 5 and got["reset"] is False
-
-
-def test_a_tool_call_carries_its_name_and_never_its_input_or_result(home):
-    write(home, [assistant(tool_use("Edit", file_path="/etc/x", old_string=SECRET_CMD)), tool_result()])
-
-    got = read()
-
-    assert got["entries"] == [{"line": 1, "kind": "tool", "name": "Edit"}]
-    assert SECRET_CMD not in json.dumps(got) and SECRET_OUT not in json.dumps(got)
+    assert set(got) == {"entries", "mark", "reset", "omitted"}
+    assert [(e["line"], e["kind"]) for e in got["entries"]] == [
+        (1, "user"), (2, "assistant"), (3, "tool"), (4, "result"), (5, "assistant")]
+    assert got["entries"][0]["text"] == "Fix the build"
+    assert got["entries"][2]["name"] == "Bash" and got["entries"][2]["id"] == "t1"
+    assert got["entries"][3]["toolUseId"] == "t1" and got["entries"][3]["text"] == SECRET_OUT
+    assert got["mark"] == 5 and got["reset"] is False and got["omitted"] is False
 
 
 def test_user_text_as_text_blocks_is_one_entry_and_a_string_stays_as_it_is(home):
@@ -181,7 +185,6 @@ def test_noise_is_skipped(home):
         json.dumps({"type": "attachment", "attachment": {"type": "text", "text": "an attachment"}}),
         json.dumps({"type": "file-history-snapshot", "snapshot": {}}),
         json.dumps({"type": "user", "isMeta": True, "message": {"role": "user", "content": "a meta line"}}),
-        tool_result("a tool result"),
         assistant({"type": "thinking", "thinking": "private thoughts", "signature": "x"}),
         assistant(text("")),
         assistant(text("   ")),
@@ -192,18 +195,17 @@ def test_noise_is_skipped(home):
 
     got = read()
 
-    assert got["entries"] == [{"line": 16, "kind": "user", "text": "the one user text"}]
-    assert got["mark"] == 16
+    assert got["entries"] == [{"line": 15, "kind": "user", "text": "the one user text"}]
+    assert got["mark"] == 15
 
 
 def test_a_line_with_text_and_a_tool_call_gives_both_in_block_order_with_the_same_line(home):
-    write(home, [assistant(text("before"), tool_use("Read"), text("after"))])
+    write(home, [assistant(text("before"), tool_use("Read", file_path="/a"), text("after"))])
 
-    assert read()["entries"] == [
-        {"line": 1, "kind": "assistant", "text": "before"},
-        {"line": 1, "kind": "tool", "name": "Read"},
-        {"line": 1, "kind": "assistant", "text": "after"},
-    ]
+    got = read()["entries"]
+
+    assert [(e["line"], e["kind"]) for e in got] == [(1, "assistant"), (1, "tool"), (1, "assistant")]
+    assert [got[0]["text"], got[1]["name"], got[2]["text"]] == ["before", "Read", "after"]
 
 
 def test_text_with_markup_and_non_ascii_comes_back_as_it_was_written(home):
@@ -213,7 +215,7 @@ def test_text_with_markup_and_non_ascii_comes_back_as_it_was_written(home):
     assert read()["entries"] == [{"line": 1, "kind": "user", "text": hostile}]
 
 
-# --- the last 200, and the mark ---------------------------------------------------------------
+# --- the last 100 messages, and the mark ---------------------------------------------------------------
 
 
 def long_file(home, pairs, noise_per=9):
@@ -227,22 +229,80 @@ def long_file(home, pairs, noise_per=9):
     return write(home, lines), lines
 
 
-def test_a_first_read_returns_the_last_200_entries_however_much_noise_lies_between(home):
-    _path, lines = long_file(home, 115)   # 230 entries over 2300 lines
+def test_the_window_is_one_hundred_messages(home):
+    assert tr().LAST_MESSAGES == 100
+
+
+def test_a_first_read_returns_the_last_100_messages_however_much_noise_lies_between(home):
+    _path, lines = long_file(home, 65)   # 130 messages over 1300 lines
 
     got = read()
 
-    assert len(got["entries"]) == 200
-    assert [e["text"] for e in got["entries"]][-2:] == ["q114", "a114"]
-    assert got["entries"][0]["text"] == "q15"          # 230 - 200 = 30 entries dropped = 15 pairs
+    assert len(got["entries"]) == 100
+    assert [e["text"] for e in got["entries"]][-2:] == ["q64", "a64"]
+    assert got["entries"][0]["text"] == "q15"          # 130 - 100 = 30 messages dropped = 15 pairs
     assert [e["line"] for e in got["entries"]] == sorted(e["line"] for e in got["entries"])
-    assert got["mark"] == len(lines) == 2300 and got["reset"] is False
+    assert got["mark"] == len(lines) == 1300 and got["reset"] is False
+    assert got["omitted"] is True
 
 
-def test_fewer_than_200_entries_are_all_returned(home):
+def test_exactly_100_messages_leave_nothing_out_and_the_noise_before_them_does_not_count(home):
+    write(home, noise(2500) + [user("m%d" % i) for i in range(100)])
+
+    got = read()
+
+    assert len(got["entries"]) == 100 and got["entries"][0]["text"] == "m0"
+    assert got["omitted"] is False
+
+
+def test_101_messages_leave_the_oldest_out_and_say_so(home):
+    write(home, [user("m%d" % i) for i in range(101)])
+
+    got = read()
+
+    assert [e["text"] for e in got["entries"]] == ["m%d" % i for i in range(1, 101)]
+    assert got["omitted"] is True
+
+
+def test_fewer_than_100_messages_are_all_returned_and_nothing_is_left_out(home):
     write(home, [user("one"), assistant(text("two"))])
 
-    assert [e["text"] for e in read()["entries"]] == ["one", "two"]
+    got = read()
+
+    assert [e["text"] for e in got["entries"]] == ["one", "two"] and got["omitted"] is False
+
+
+def pair(i):
+    """A tool call `c<i>` and its result, two lines."""
+    return [assistant({"type": "tool_use", "id": "c%d" % i, "name": "Bash", "input": {"command": "x"}}),
+            json.dumps({"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "c%d" % i, "content": "r%d" % i}]}})]
+
+
+def test_a_result_does_not_count_as_a_message_when_its_call_is_in_the_answer(home):
+    lines = [user("first")]
+    for i in range(100):
+        lines += pair(i)
+    write(home, lines)
+
+    got = read()
+
+    kinds = [e["kind"] for e in got["entries"]]
+    assert kinds.count("tool") == 100 and kinds.count("result") == 100 and "user" not in kinds
+    assert got["entries"][0]["kind"] == "tool" and got["entries"][0]["id"] == "c0"
+    assert got["omitted"] is True
+
+
+def test_the_answer_never_starts_with_a_result_whose_call_was_cut_off(home):
+    call = {"type": "tool_use", "id": "cut", "name": "Bash", "input": {"command": "x"}}
+    answer_of_the_call = json.dumps({"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "cut", "content": "orphan"}]}})
+    write(home, [assistant(call), answer_of_the_call] + [user("m%d" % i) for i in range(100)])
+
+    got = read()
+
+    assert [e["kind"] for e in got["entries"]] == ["user"] * 100
+    assert got["entries"][0]["text"] == "m0" and got["omitted"] is True
 
 
 def test_a_read_from_the_mark_returns_only_what_came_after(home):
@@ -253,9 +313,68 @@ def test_a_read_from_the_mark_returns_only_what_came_after(home):
     second = read(first["mark"])
 
     assert first["mark"] == 2
-    assert second["entries"] == [{"line": 3, "kind": "tool", "name": "Bash"},
-                                 {"line": 5, "kind": "assistant", "text": "a2"}]
-    assert second["mark"] == 5 and second["reset"] is False
+    assert [(e["line"], e["kind"]) for e in second["entries"]] == [(3, "tool"), (4, "result"), (5, "assistant")]
+    assert second["entries"][2]["text"] == "a2"
+    assert second["mark"] == 5 and second["reset"] is False and second["omitted"] is False
+
+
+def test_a_result_that_comes_after_its_call_in_a_later_read_comes_alone_with_the_id_to_pair_it(home):
+    path = write(home, [user("q"), assistant(tool_use("Bash"))])
+    first = read()
+    append(path, [tool_result("late result")])
+
+    second = read(first["mark"])
+
+    assert [e["kind"] for e in first["entries"]] == ["user", "tool"]
+    assert [(e["line"], e["kind"], e["toolUseId"], e["text"]) for e in second["entries"]] == [
+        (3, "result", "t1", "late result")]
+
+
+def test_a_read_from_a_mark_returns_what_came_after_up_to_100_messages_and_is_no_reset(home):
+    path = write(home, [user("q")])
+    first = read()
+    append(path, [user("m%d" % i) for i in range(100)])
+
+    second = read(first["mark"])
+
+    assert [e["text"] for e in second["entries"]] == ["m%d" % i for i in range(100)]
+    assert second["reset"] is False and second["omitted"] is False and second["mark"] == 101
+
+
+def test_more_than_100_messages_past_the_mark_are_a_reset_with_the_last_100(home):
+    path = write(home, [user("q")])
+    first = read()
+    append(path, [user("m%d" % i) for i in range(150)])
+
+    second = read(first["mark"])
+
+    assert second["reset"] is True and second["omitted"] is True
+    assert [e["text"] for e in second["entries"]] == ["m%d" % i for i in range(50, 150)]
+    assert second["mark"] == 151
+
+
+def test_101_messages_past_the_mark_are_already_a_reset(home):
+    path = write(home, [user("q")])
+    first = read()
+    append(path, [user("m%d" % i) for i in range(101)])
+
+    second = read(first["mark"])
+
+    assert second["reset"] is True and second["omitted"] is True
+    assert [e["text"] for e in second["entries"]] == ["m%d" % i for i in range(1, 101)]
+
+
+def test_a_call_and_its_result_do_not_count_twice_past_the_mark(home):
+    path = write(home, [user("q")])
+    first = read()
+    lines = []
+    for i in range(50):   # 50 calls and their 50 results: 50 messages
+        lines += pair(i)
+    append(path, lines)
+
+    second = read(first["mark"])
+
+    assert second["reset"] is False and second["omitted"] is False and len(second["entries"]) == 100
 
 
 def test_a_read_from_the_mark_with_nothing_new_returns_nothing_and_the_same_mark(home):
@@ -264,7 +383,7 @@ def test_a_read_from_the_mark_with_nothing_new_returns_nothing_and_the_same_mark
 
     again = read(first["mark"])
 
-    assert again == {"entries": [], "mark": first["mark"], "reset": False}
+    assert again == {"entries": [], "mark": first["mark"], "reset": False, "omitted": False}
 
 
 def test_noise_after_the_mark_moves_the_mark_without_entries(home):
@@ -274,7 +393,7 @@ def test_noise_after_the_mark_moves_the_mark_without_entries(home):
 
     got = read(first["mark"])
 
-    assert got == {"entries": [], "mark": 4, "reset": False}
+    assert got == {"entries": [], "mark": 4, "reset": False, "omitted": False}
 
 
 def test_a_mark_in_the_middle_returns_the_entries_after_it(home):
@@ -303,15 +422,16 @@ def test_a_mark_past_the_end_says_reset_and_returns_a_fresh_tail(home):
 
     assert got["reset"] is True
     assert [e["text"] for e in got["entries"]] == ["q", "a"]
-    assert got["mark"] == 2
+    assert got["mark"] == 2 and got["omitted"] is False
 
 
-def test_a_reset_tail_is_capped_at_200_too(home):
-    long_file(home, 115)
+def test_a_reset_tail_is_capped_at_100_messages_and_says_what_was_left_out(home):
+    long_file(home, 65)
 
     got = read(99999)
 
-    assert got["reset"] is True and len(got["entries"]) == 200 and got["mark"] == 2300
+    assert got["reset"] is True and len(got["entries"]) == 100 and got["mark"] == 1300
+    assert got["omitted"] is True
 
 
 def test_an_empty_transcript_has_no_entries_and_mark_zero_and_reads_on_from_zero(home):
@@ -321,7 +441,7 @@ def test_an_empty_transcript_has_no_entries_and_mark_zero_and_reads_on_from_zero
     append(path, [user("q"), assistant(text("a"))])
     second = read(first["mark"])
 
-    assert first == {"entries": [], "mark": 0, "reset": False}
+    assert first == {"entries": [], "mark": 0, "reset": False, "omitted": False}
     assert [e["text"] for e in second["entries"]] == ["q", "a"] and second["reset"] is False
 
 
@@ -337,7 +457,7 @@ def test_a_half_written_last_line_is_not_read_and_comes_whole_with_the_next_read
     second = read(first["mark"])
 
     assert [e["text"] for e in first["entries"]] == ["q"] and first["mark"] == 1
-    assert second["entries"] == [{"line": 2, "kind": "assistant", "text": "a long answer that is still being written"}]
+    assert [(e["line"], e["text"]) for e in second["entries"]] == [(2, "a long answer that is still being written")]
     assert second["mark"] == 2
 
 

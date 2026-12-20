@@ -11,6 +11,10 @@ Decisions of the test writer (not of the maintainer); the worker takes these:
   `_read_overview` does for `/overview`): it resolves host and session, reads, and returns the JSON object
   of the answer. The handler calls it through `asyncio.to_thread`: ssh must not run on the gateway's loop.
   `after` reaches it as an `int`, or `None` when the query has none.
+- k131: the answer of the read carries `omitted` (bool, True when older messages were left out of a first
+  read); the route and `_read_transcript` pass it through unchanged, next to `entries`, `mark`, `reset`
+  (shapes of the entries: tests/unit/test_transcript_messages.py). The limit to the last 100 messages is
+  the read's, on the way in: the route never gets a full transcript to cut down.
 """
 import asyncio
 import time
@@ -23,8 +27,10 @@ from fastapi import FastAPI  # noqa: E402
 
 from claude_code_sessions.dashboard import plugin_api  # noqa: E402
 
-ANSWER = {"status": "ok", "host": "box1", "session": "3f9a1c20", "mark": 3, "reset": False,
-          "entries": [{"line": 2, "kind": "user", "text": "hi"}]}
+ANSWER = {"status": "ok", "host": "box1", "session": "3f9a1c20", "mark": 3, "reset": False, "omitted": True,
+          "entries": [{"line": 2, "kind": "user", "text": "hi"},
+                      {"line": 3, "kind": "tool", "id": "t1", "name": "Bash", "summary": "ls", "input": "{}"},
+                      {"line": 4, "kind": "result", "toolUseId": "t1", "text": "a", "isError": False}]}
 
 
 def app():
@@ -132,3 +138,24 @@ def test_the_read_does_not_run_on_the_gateways_loop(monkeypatch):
 
     assert got.status_code == 200 and got.json() == ANSWER
     assert ticks >= 8, "the loop was blocked by the read: only %d ticks in 0.8 s" % ticks
+
+
+def test_the_answer_of_the_read_goes_through_with_omitted_and_every_entry_field(monkeypatch):
+    import importlib
+    from types import SimpleNamespace
+
+    transcript = importlib.import_module(plugin_api._package().__name__ + ".transcript")
+    info = SimpleNamespace(id="3f9a1c20")
+    found = SimpleNamespace(deps=SimpleNamespace(remote=lambda host: "remote of " + host))
+    monkeypatch.setattr(plugin_api, "_listed", lambda host, session: (found, None, info))
+    given = []
+
+    def read(remote, session, after=None):
+        given.append((remote, session, after))
+        return {"entries": ANSWER["entries"], "mark": 3, "reset": False, "omitted": True}
+
+    monkeypatch.setattr(transcript, "read_entries", read)
+
+    got = plugin_api._read_transcript("box1", "3f9a1c20", None)
+
+    assert got == ANSWER and given == [("remote of box1", info, None)]

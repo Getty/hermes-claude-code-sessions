@@ -13,17 +13,40 @@
 // - The request is `ctx.rest('/transcript?host=<host>&session=<id>')` with both values percent-encoded,
 //   `host` = the host row's `host`, `session` = the session's short `id`; later ones add `after=<mark>`,
 //   the `mark` of the last good answer. The answer is
-//   `{status:'ok', host, session, entries:[{line, kind:'user'|'assistant', text} | {line, kind:'tool',
-//   name}], mark, reset}` (tests/unit/test_transcript_entries.py); entries are appended in order, and a
-//   `reset: true` answer replaces what is shown.
-// - Entries are text children only (user and assistant text, the tool's name); a tool call shows its name
-//   and nothing else is there to show.
+//   `{status:'ok', host, session, entries, mark, reset, omitted}`, the entries of card k131 (kinds `user`,
+//   `assistant`, `command`, `bash`, `peer`, `tool`, `result`, `notice`; fields in
+//   tests/unit/test_transcript_messages.py); entries are appended in order, and a `reset: true` answer
+//   replaces what is shown.
+// - Entries are text children only, whatever the kind (no markup, no markdown, no link, no image, no
+//   innerHTML); user, assistant, notice, peer text and a command's or bash's output are shown as they are.
+//   A `command` shows `<name> <args>` (name carries its slash) and its output; a `bash` its command and
+//   output; a `peer` "from <from>" and its text.
+// - (k131) A `tool` is a row collapsed by default: its name and `summary` are shown, its `input` and its
+//   `result` are not in the page. The row is the nearest element with an `onClick` around the summary; a
+//   click shows the input and the paired result's text (paired by `result.toolUseId` = `tool.id`, also when
+//   the result came in a later read), a second click hides them again. The row shows an error mark
+//   (text matching /error/i) when the paired result has `isError`, collapsed too, and none otherwise. A
+//   `result` is no row of its own; one whose tool was never shown (call left out) is not shown at all.
+// - (k131) `omitted: true` in the first answer (or a `reset` one) shows a note (text matching /older/i and
+//   the number 100); it stays while the conversation grows and goes with a reset answer that has none.
+// - (k131) The conversation starts at the bottom: the scrolling element is the nearest element with a `ref`
+//   around the conversation's text (tests/desktop/fake-react.mjs gives it a stand-in DOM element, see
+//   `page.dom`). After an answer is shown `scrollTop` is at the end (scrollHeight - clientHeight or more); an
+//   answer that appends keeps it at the end only if the reader was at the end (within 8 px) before, and
+//   leaves `scrollTop` alone when the reader had scrolled up (the page's `onScroll` is what tells it, if it
+//   has one; the test calls it after every scroll of its own).
 // - Asking: once when opened (no `after`); every 5 s through `ctx.setInterval` while the session's overview
 //   state is `working`; once at once when an overview frame shows that session changed (any field but
 //   `ageS`; the backend repeats the same frame every 10 s, which is no change), also when it stopped
 //   working (the last read), and then never again until the next change. One question at a time: while an
 //   answer is pending no second one goes out. A failed or malformed answer changes nothing shown (an error
 //   text is shown for a failed one) and the next question still uses the last good mark.
+// - (k131 review round, decisions [Vorschlag, k128] of the main agent) A `reset: true` answer puts the reader back
+//   at the end, also one who had scrolled up (the content was replaced; the old position means nothing). The
+//   page keeps a bounded tail while reading along: at most `KEEP_ENTRIES = 300` entries in the view; when it
+//   drops older ones (entries of the answers that came first) it shows the omitted note (text matching
+//   /older/i), also when the backend said `omitted: false`. Up to 300 entries nothing is dropped and no note
+//   is shown. The test writer counts entries by their unique text; a tool row and its result count as one.
 // - Nothing is read before a session is opened, and nothing after the view is closed (back) or the page is
 //   unmounted; the view's timers are cleared then.
 import assert from 'node:assert/strict'
@@ -61,7 +84,7 @@ const OVERVIEW = overviewOf(S1, S2, S3)
 
 const U1 = { line: 2, kind: 'user', text: 'Fix the build in the lockfile' }
 const A1 = { line: 3, kind: 'assistant', text: 'I will look at the lockfile.' }
-const T1 = { line: 4, kind: 'tool', name: 'Bash' }
+const T1 = { line: 4, kind: 'tool', id: 't1', name: 'Bash', summary: 'Run the build', input: '{"command":"make build"}' }
 const A2 = { line: 6, kind: 'assistant', text: 'It was a stale lock.' }
 const FIRST = [U1, A1, T1, A2]
 const U2 = { line: 8, kind: 'user', text: 'and the tests?' }
@@ -128,6 +151,20 @@ async function backControl(page) {
   const found = page.elements().find(e => typeof e.props.onClick === 'function' && /back/i.test(page.text(e)))
   assert.ok(found, 'no back control (a clickable element whose text says "back")')
   return found
+}
+
+/** No element that could carry markup, a link or an image, and no prop that sets HTML. */
+function assertNoMarkup(page) {
+  const forbiddenTypes = new Set(['img', 'a', 'iframe', 'script', 'object', 'embed', 'MessageTextContent', 'SandboxedFrame'])
+  for (const el of page.elements()) {
+    assert.ok(!forbiddenTypes.has(el.type), `the page renders a ${el.type}`)
+    for (const [key, value] of Object.entries(el.props)) {
+      assert.ok(!['dangerouslySetInnerHTML', 'innerHTML', 'srcDoc'].includes(key), `${el.type} has ${key}`)
+      if (typeof value === 'string' && /^(href|src|to|url|action)$/i.test(key)) {
+        assert.ok(!/evil\.example|onerror/.test(value), `${el.type} ${key}=${value}`)
+      }
+    }
+  }
 }
 
 const deferred = () => {
@@ -204,7 +241,7 @@ test('what the session said ends up as text children: no markup, no markdown, no
   const nasty = [
     { line: 1, kind: 'user', text: '<img src=x onerror=alert(1)>' },
     { line: 2, kind: 'assistant', text: '[click](http://evil.example/x) ![i](http://evil.example/p.png) **bold** <script>alert(2)</script>' },
-    { line: 3, kind: 'tool', name: '<b>Bash</b> [x](http://evil.example)' }
+    { line: 3, kind: 'tool', id: 'x1', name: '<b>Bash</b> [x](http://evil.example)', summary: '', input: '' }
   ]
   const { h, page } = await start({ transcript: () => answer(nasty, 3) })
   await openSession(page, S1)
@@ -214,16 +251,7 @@ test('what the session said ends up as text children: no markup, no markdown, no
     const literal = e.text ?? e.name
     assert.ok(texts.some(t => t.includes(literal)), `${literal} is not shown as a text child`)
   }
-  const forbiddenTypes = new Set(['img', 'a', 'iframe', 'script', 'object', 'embed', 'MessageTextContent', 'SandboxedFrame'])
-  for (const el of page.elements()) {
-    assert.ok(!forbiddenTypes.has(el.type), `the page renders a ${el.type}`)
-    for (const [key, value] of Object.entries(el.props)) {
-      assert.ok(!['dangerouslySetInnerHTML', 'innerHTML', 'srcDoc'].includes(key), `${el.type} has ${key}`)
-      if (typeof value === 'string' && /^(href|src|to|url|action)$/i.test(key)) {
-        assert.ok(!/evil\.example|onerror/.test(value), `${el.type} ${key}=${value}`)
-      }
-    }
-  }
+  assertNoMarkup(page)
 })
 
 // --- reading on ----------------------------------------------------------------------------
@@ -473,4 +501,324 @@ test('another session opened after back starts from scratch: its own question, n
   assert.equal(q.has('after'), false, 'the mark of the first session was carried over')
   assert.ok(page.text().includes('cleanup question'))
   assert.ok(!page.text().includes(U1.text) && !page.text().includes(A2.text))
+})
+
+// --- k131: every kind, rendered clean ------------------------------------------------------
+
+const norm = t => t.replace(/\s+/g, ' ')
+const shown = page => norm(page.text())
+const C1 = { line: 20, kind: 'command', name: '/review', args: 'the lockfile', output: 'Reviewed 3 files' }
+const B1 = { line: 22, kind: 'bash', command: 'ls -l /srv', output: 'file-a file-b' }
+const P1 = { line: 24, kind: 'peer', from: 'p5-tickets', text: 'tests are green now' }
+const N1 = { line: 26, kind: 'notice', text: '[Request interrupted by user]' }
+const TOOL = { line: 30, kind: 'tool', id: 'toolu_1', name: 'Edit', summary: '/srv/dev/alpha/lock.json', input: '{"old_string":"OLD-LOCK","new_string":"NEW-LOCK"}' }
+const RESULT = { line: 31, kind: 'result', toolUseId: 'toolu_1', text: 'The file was updated: 1 change', isError: false }
+const BAD = { line: 33, kind: 'tool', id: 'toolu_2', name: 'Bash', summary: 'Run the failing step', input: '{"command":"false"}' }
+const BAD_RESULT = { line: 34, kind: 'result', toolUseId: 'toolu_2', text: 'exit status 1 from the step', isError: true }
+
+test('a command shows as /name args with its output, a bash line as its command and output', async () => {
+  const { page } = await start({ transcript: () => answer([C1, B1], 22) })
+  await openSession(page, S1)
+  page.check()
+  const text = shown(page)
+  assert.ok(text.includes('/review the lockfile'), `no "/review the lockfile" in: ${text}`)
+  assert.ok(text.includes('Reviewed 3 files'))
+  assert.ok(text.includes('ls -l /srv') && text.includes('file-a file-b'))
+})
+
+test('a command without output and a bash line without output show without trouble', async () => {
+  const { page } = await start({ transcript: () => answer([{ line: 1, kind: 'command', name: '/clear', args: '' }, { line: 2, kind: 'bash', command: 'true' }], 2) })
+  await openSession(page, S1)
+  page.check()
+  assert.ok(shown(page).includes('/clear') && shown(page).includes('true'))
+})
+
+test('a peer message shows who it is from, a notice shows its text', async () => {
+  const { page } = await start({ transcript: () => answer([P1, N1], 26) })
+  await openSession(page, S1)
+  page.check()
+  const text = shown(page)
+  assert.ok(text.includes('from p5-tickets') && text.includes(P1.text), `no peer message in: ${text}`)
+  assert.ok(text.includes(N1.text))
+})
+
+test('every kind is text children only: nothing a session said becomes markup, a link or an image', async () => {
+  const evil = '<img src=x onerror=alert(1)> [x](http://evil.example/x) ![i](http://evil.example/p.png) <script>1</script>'
+  const all = [
+    { line: 1, kind: 'user', text: 'u ' + evil },
+    { line: 2, kind: 'command', name: '/c' + evil, args: 'a ' + evil, output: 'o ' + evil },
+    { line: 3, kind: 'bash', command: 'b ' + evil, output: 'bo ' + evil },
+    { line: 4, kind: 'peer', from: 'f ' + evil, text: 'p ' + evil },
+    { line: 5, kind: 'notice', text: 'n ' + evil },
+    { line: 6, kind: 'tool', id: 'x', name: 'T', summary: 's ' + evil, input: 'i ' + evil },
+    { line: 7, kind: 'result', toolUseId: 'x', text: 'r ' + evil, isError: false }
+  ]
+  const { page } = await start({ transcript: () => answer(all, 7) })
+  await openSession(page, S1)
+  await click(clickableAround(page, 's <img'))
+  page.check()
+  assertNoMarkup(page)
+  const texts = page.textNodes().map(n => n.text).join('\n')
+  for (const lead of ['u ', 'a ', 'o ', 'b ', 'bo ', 'f ', 'p ', 'n ', 's ', 'i ', 'r ']) {
+    assert.ok(texts.includes(lead + evil), `"${lead}…" is not shown as text`)
+  }
+})
+
+// --- tool calls: collapsed, expandable, paired with their result ---------------------------
+
+test('a tool call is collapsed: name and summary shown, input and result not in the page', async () => {
+  const { page } = await start({ transcript: () => answer([A1, TOOL, RESULT, A2], 40) })
+  await openSession(page, S1)
+  page.check()
+  const text = shown(page)
+  assert.ok(text.includes('Edit') && text.includes(TOOL.summary))
+  assert.ok(!text.includes('OLD-LOCK') && !text.includes(RESULT.text), 'input or result shown while collapsed')
+  assert.ok(!text.includes('toolu_1'), 'the id is no text of the page')
+  assert.ok(text.includes(A1.text) && text.includes(A2.text))
+})
+
+test('a click on the tool row shows its input and its result, a second click hides them again', async () => {
+  const { page } = await start({ transcript: () => answer([A1, TOOL, RESULT, A2], 40) })
+  await openSession(page, S1)
+  const row = () => clickableAround(page, TOOL.summary, [A1.text, A2.text])
+  await click(row())
+  page.check()
+  assert.ok(shown(page).includes('OLD-LOCK') && shown(page).includes('NEW-LOCK'), 'input not shown after a click')
+  assert.ok(shown(page).includes(RESULT.text), 'result not shown after a click')
+  await click(row())
+  page.check()
+  assert.ok(!shown(page).includes('OLD-LOCK') && !shown(page).includes(RESULT.text), 'still shown after the second click')
+})
+
+test('the result is paired by id: two calls each show their own result, whatever the order', async () => {
+  const second = { line: 32, kind: 'tool', id: 'toolu_3', name: 'Read', summary: '/srv/dev/alpha/other.txt', input: '{}' }
+  const secondResult = { line: 33, kind: 'result', toolUseId: 'toolu_3', text: 'text of the other file', isError: false }
+  const { page } = await start({ transcript: () => answer([TOOL, second, secondResult, RESULT], 40) })
+  await openSession(page, S1)
+  await click(clickableAround(page, TOOL.summary, [second.summary]))
+  page.check()
+  assert.ok(shown(page).includes(RESULT.text))
+  assert.ok(!shown(page).includes(secondResult.text), 'the other call\'s result is shown under this one')
+})
+
+test('a result that comes in a later read is paired with the call shown before', async () => {
+  const answers = [answer([A1, TOOL], 31), answer([RESULT, A2], 33)]
+  const { h, page } = await start({ transcript: () => answers.shift() })
+  await openSession(page, S1)
+  await click(clickableAround(page, TOOL.summary, [A1.text]))
+  assert.ok(!shown(page).includes(RESULT.text))
+  h.clock.advance(5000)
+  await settle()
+  page.check()
+  assert.ok(shown(page).includes(RESULT.text), 'the late result is not shown under its call')
+  assert.ok(shown(page).includes(A2.text))
+})
+
+test('a result is no row of its own and one without a call on the page is not shown', async () => {
+  const orphan = { line: 5, kind: 'result', toolUseId: 'toolu_gone', text: 'text of a result whose call is out of the window', isError: false }
+  const { page } = await start({ transcript: () => answer([orphan, A1, TOOL, RESULT], 40) })
+  await openSession(page, S1)
+  page.check()
+  assert.ok(!shown(page).includes(orphan.text) && !shown(page).includes(RESULT.text))
+  assert.ok(shown(page).includes(A1.text))
+})
+
+test('a failed result marks its row as an error, also collapsed; a good one does not', async () => {
+  const { page } = await start({ transcript: () => answer([TOOL, RESULT, BAD, BAD_RESULT], 40) })
+  await openSession(page, S1)
+  page.check()
+  assert.match(page.text(clickableAround(page, BAD.summary, [TOOL.summary])), /error/i)
+  assert.doesNotMatch(page.text(clickableAround(page, TOOL.summary, [BAD.summary])), /error/i)
+  await click(clickableAround(page, BAD.summary, [TOOL.summary]))
+  assert.ok(shown(page).includes(BAD_RESULT.text))
+})
+
+// --- the note about older messages ----------------------------------------------------------
+
+const noteShown = page => /older/i.test(page.text()) && /100/.test(page.text())
+
+test('omitted: true shows a note that older messages are left out and how many are shown', async () => {
+  const { page } = await start({ transcript: () => answer(FIRST, 7, { omitted: true }) })
+  await openSession(page, S1)
+  page.check()
+  assert.ok(noteShown(page), `no note about older messages in: ${shown(page)}`)
+})
+
+test('no note when nothing was left out', async () => {
+  for (const over of [{ omitted: false }, {}]) {
+    const { page } = await start({ transcript: () => answer(FIRST, 7, over) })
+    await openSession(page, S1)
+    page.check()
+    assert.ok(!/older/i.test(page.text()), `a note without omitted: ${JSON.stringify(over)}`)
+    page.unmount()
+  }
+})
+
+test('the note stays while the conversation grows and a reset answer decides anew', async () => {
+  const answers = [answer(FIRST, 7, { omitted: true }), answer([U2], 9, { omitted: false }),
+    answer([A4], 3, { reset: true, omitted: false }), answer([A3], 5, { reset: true, omitted: true })]
+  const { h, page } = await start({ transcript: () => answers.shift() })
+  await openSession(page, S1)
+  h.clock.advance(5000)
+  await settle()
+  page.check()
+  assert.ok(noteShown(page), 'the note went when a read from the mark said omitted: false')
+  h.clock.advance(5000)
+  await settle()
+  page.check()
+  assert.ok(!/older/i.test(page.text()), 'the note stays after a reset answer without omitted')
+  h.clock.advance(5000)
+  await settle()
+  page.check()
+  assert.ok(noteShown(page), 'a reset answer with omitted: true shows it again')
+})
+
+// --- starting at the bottom ------------------------------------------------------------------
+
+const MANY = Array.from({ length: 30 }, (_, i) => ({ line: i + 1, kind: i % 2 ? 'assistant' : 'user', text: `message number ${i}` }))
+const MORE = Array.from({ length: 6 }, (_, i) => ({ line: 31 + i, kind: 'assistant', text: `later message ${i}` }))
+
+/** The scrolling element: the nearest one with a `ref` around the conversation's text. */
+function scroller(page, label = MANY[0].text) {
+  const named = page.textNodes().find(n => n.text.includes(label))
+  assert.ok(named, `the page does not show "${label}"`)
+  let node = named.parent
+  while (node && !node.props.ref) node = node.parent
+  assert.ok(node, 'no element with a ref around the conversation: nothing can be scrolled')
+  return { node, dom: page.dom(node) }
+}
+const bottom = dom => dom.scrollHeight - dom.clientHeight
+const scrollTo = ({ node, dom }, top) => {
+  dom.scrollTop = top
+  node.props.onScroll?.({ target: dom, currentTarget: dom })
+}
+
+test('a session opens scrolled to the bottom', async () => {
+  const { page } = await start({ transcript: () => answer(MANY, 30) })
+  await openSession(page, S1)
+  page.check()
+  const { dom } = scroller(page)
+  assert.ok(bottom(dom) > 1000, `the fake content does not overflow: ${bottom(dom)}`)
+  assert.ok(dom.scrollTop >= bottom(dom), `scrollTop ${dom.scrollTop} is not at the end ${bottom(dom)}`)
+})
+
+test('a read that appends keeps a reader at the bottom at the bottom', async () => {
+  const answers = [answer(MANY, 30), answer(MORE, 36)]
+  const { h, page } = await start({ transcript: () => answers.shift() })
+  await openSession(page, S1)
+  const before = scroller(page).dom.scrollHeight
+  h.clock.advance(5000)
+  await settle()
+  page.check()
+  const { dom } = scroller(page)
+  assert.ok(dom.scrollHeight > before, 'the answer did not grow the content')
+  assert.ok(dom.scrollTop >= bottom(dom), `scrollTop ${dom.scrollTop} is not at the new end ${bottom(dom)}`)
+})
+
+test('a reader a few pixels from the bottom counts as at the bottom', async () => {
+  const answers = [answer(MANY, 30), answer(MORE, 36)]
+  const { h, page } = await start({ transcript: () => answers.shift() })
+  await openSession(page, S1)
+  const s = scroller(page)
+  scrollTo(s, bottom(s.dom) - 5)
+  h.clock.advance(5000)
+  await settle()
+  page.check()
+  assert.ok(s.dom.scrollTop >= bottom(s.dom), `scrollTop ${s.dom.scrollTop} is not at the new end ${bottom(s.dom)}`)
+})
+
+test('a reader who scrolled up stays where they are when more arrives', async () => {
+  const answers = [answer(MANY, 30), answer(MORE, 36)]
+  const { h, page } = await start({ transcript: () => answers.shift() })
+  await openSession(page, S1)
+  const s = scroller(page)
+  scrollTo(s, 500)
+  h.clock.advance(5000)
+  await settle()
+  page.check()
+  assert.ok(shown(page).includes(MORE[5].text), 'the new messages are not shown')
+  assert.equal(s.dom.scrollTop, 500)
+})
+
+test('a reader 100 px above the bottom is a reader who scrolled up', async () => {
+  const answers = [answer(MANY, 30), answer(MORE, 36)]
+  const { h, page } = await start({ transcript: () => answers.shift() })
+  await openSession(page, S1)
+  const s = scroller(page)
+  const top = bottom(s.dom) - 100
+  scrollTo(s, top)
+  h.clock.advance(5000)
+  await settle()
+  assert.equal(s.dom.scrollTop, top)
+})
+
+test('a reader who scrolled up and came back to the bottom is followed again', async () => {
+  const answers = [answer(MANY, 30), answer(MORE.slice(0, 3), 33), answer(MORE.slice(3), 36)]
+  const { h, page } = await start({ transcript: () => answers.shift() })
+  await openSession(page, S1)
+  const s = scroller(page)
+  scrollTo(s, 500)
+  h.clock.advance(5000)
+  await settle()
+  assert.equal(s.dom.scrollTop, 500)
+  scrollTo(s, bottom(s.dom))
+  h.clock.advance(5000)
+  await settle()
+  page.check()
+  assert.ok(s.dom.scrollTop >= bottom(s.dom), `scrollTop ${s.dom.scrollTop} is not at the end ${bottom(s.dom)}`)
+})
+
+// --- a reset puts the reader back at the end -------------------------------------------------------
+
+test('a reset answer scrolls a reader who had scrolled up to the end', async () => {
+  const fresh = Array.from({ length: 30 }, (_, i) => ({ line: i + 1, kind: 'user', text: `fresh message ${i}` }))
+  const answers = [answer(MANY, 30), answer(fresh, 30, { reset: true })]
+  const { h, page } = await start({ transcript: () => answers.shift() })
+  await openSession(page, S1)
+  scrollTo(scroller(page), 500)
+  h.clock.advance(5000)
+  await settle()
+  page.check()
+  assert.ok(shown(page).includes(fresh[29].text), 'the reset answer is not shown')
+  const { dom } = scroller(page, fresh[0].text)
+  assert.ok(dom.scrollTop >= bottom(dom), `scrollTop ${dom.scrollTop} is not at the end ${bottom(dom)} after a reset`)
+})
+
+// --- the page keeps a bounded tail ------------------------------------------------------------------
+
+const KEEP = 300
+const batch = (from, n) => Array.from({ length: n }, (_, i) => ({
+  line: from + i + 1, kind: i % 2 ? 'assistant' : 'user', text: `entry-${String(from + i).padStart(4, '0')}-end`
+}))
+const kept = page => [...page.text().matchAll(/entry-(\d{4})-end/g)].map(m => Number(m[1]))
+
+test('up to 300 entries nothing is dropped and no note is shown', async () => {
+  const answers = [answer(batch(0, 100), 100), answer(batch(100, 100), 200), answer(batch(200, 100), 300)]
+  const { h, page } = await start({ transcript: () => answers.shift() })
+  await openSession(page, S1)
+  for (let i = 0; i < 2; i++) {
+    h.clock.advance(5000)
+    await settle()
+  }
+  page.check()
+  assert.deepEqual(kept(page), Array.from({ length: KEEP }, (_, i) => i))
+  assert.ok(!/older/i.test(page.text()), 'a note about older messages although nothing was dropped')
+})
+
+test('reading along keeps at most 300 entries, the newest, and shows the note about older ones', async () => {
+  const answers = [0, 100, 200, 300, 400].map(from => answer(batch(from, 100), from + 100))
+  const { h, page } = await start({ transcript: () => answers.shift() })
+  await openSession(page, S1)
+  for (let i = 0; i < 4; i++) {
+    h.clock.advance(5000)
+    await settle()
+  }
+  page.check()
+  const present = kept(page)
+  assert.ok(present.length <= KEEP, `${present.length} entries are in the view`)
+  assert.ok(present.length >= KEEP - 50, `the view dropped far more than needed: ${present.length}`)
+  assert.equal(present[present.length - 1], 499, 'the newest entry is not shown')
+  assert.ok(!present.includes(0), 'the oldest entry is still in the view')
+  assert.deepEqual(present, [...present].sort((a, b) => a - b), 'the order changed')
+  assert.ok(/older/i.test(page.text()), `no note about older messages in: ${shown(page)}`)
 })

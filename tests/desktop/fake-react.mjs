@@ -5,6 +5,14 @@
 // context providers (a context gives its default). A hook the page needs and this file lacks fails the
 // link with "does not provide an export named": ask the test writer (tests/ is not the worker's).
 //
+// Refs (card k131): a host node with a `ref` prop (a ref object or a function) gets a stand-in for its DOM
+// element, one per ref object, kept across renders: `{ scrollTop, scrollHeight, clientHeight }`. At every
+// render, before the effects run, `scrollHeight` is set to PX_PER_TEXT for each text in the node's subtree
+// (what the real DOM does when the content grows) and `clientHeight` stays what the test set (300 at
+// first). `scrollTop` is a plain property the page and the test both write (no clamping, no scroll event:
+// a test that plays a user scrolling sets it and calls the node's `onScroll` itself). `page.dom(node)`
+// returns the stand-in of a node that has a ref.
+//
 // `mount(element)` returns the handle the tests use; SDK components (see fake-sdk-base.mjs) render as
 // host nodes whose `type` is the component's name, so a test can see which one the page used.
 
@@ -165,7 +173,14 @@ function release(fiber) {
   }
 }
 
+export const PX_PER_TEXT = 100
+
+function textsIn(node) {
+  return typeof node === 'string' ? 1 : node.children.reduce((n, c) => n + textsIn(c), 0)
+}
+
 export function mount(element) {
+  const doms = new Map()
   const root = { fibers: new Map(), visited: new Set(), effects: [], scheduled: false, unmounted: false, error: null, tree: [] }
   root.schedule = () => {
     if (root.scheduled || root.unmounted) {
@@ -194,6 +209,30 @@ export function mount(element) {
         root.fibers.delete(id)
       }
     }
+    const attach = nodes => {
+      for (const n of nodes) {
+        if (typeof n === 'string') {
+          continue
+        }
+        const ref = n.props.ref
+        if (ref && (typeof ref === 'object' || typeof ref === 'function')) {
+          let dom = doms.get(ref)
+          if (!dom) {
+            dom = { scrollTop: 0, scrollHeight: 0, clientHeight: 300 }
+            doms.set(ref, dom)
+          }
+          dom.scrollHeight = PX_PER_TEXT * textsIn(n)
+          n.dom = dom
+          if (typeof ref === 'function') {
+            ref(dom)
+          } else {
+            ref.current = dom
+          }
+        }
+        attach(n.children)
+      }
+    }
+    attach(root.tree)
     for (const { h, fn, deps } of root.effects) {
       if (typeof h.cleanup === 'function') {
         h.cleanup()
@@ -243,6 +282,14 @@ export function mount(element) {
       }
       root.tree.forEach(n => (typeof n === 'string' ? out.push({ text: n, parent: null }) : visit(n)))
       return out
+    },
+    /** The stand-in DOM element of a node that has a `ref` prop (see the top of this file). */
+    dom: node => {
+      const found = node.props.ref && doms.get(node.props.ref)
+      if (!found) {
+        throw new Error('this node has no ref')
+      }
+      return found
     },
     text: node => (node === undefined ? root.tree.map(textOf).join(' ') : textOf(node)),
     /** Throws what a re-render threw (state set from an effect or a socket callback). */
