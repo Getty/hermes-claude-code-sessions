@@ -1,0 +1,28 @@
+---
+class: standard
+completed: 2026-12-20T21:41:10Z
+created: 2026-12-20T19:23:18Z
+id: 129
+priority: high
+started: 2026-12-20T19:33:52Z
+status: done
+tags:
+- desktop
+- webapp
+- rename
+title: Plugin name claude-code-sessions with a display label; handbook step that moves
+  an install from the old name (k128 part 1)
+updated: 2026-12-20T21:41:16Z
+---
+
+Part 1 of k128 (hub agentdev-k39). The manifest name (plugin.yaml, dashboard/manifest.json, Desktop plugin id) becomes claude-code-sessions, with a display label "Claude Code Sessions". Pin evidence at v1.0.7 (364f6582) that Hermes loads a hyphenated name (folder, import, dashboard module, route /api/plugins/<name>/, Desktop opt-in) and what hangs on the name; per place decide what moves along (toolset, skill id, confirm-gate key, log prefixes); tool names stay. Handbook (docs/windows-acceptance.md 6 and install/rollback): a PowerShell step that moves an existing install (plugin folder, plugins.enabled, plugins.entries.<name>, Desktop opt-in, plugin data); the hosts file <HERMES_HOME>/claude-code-sessions.yaml stays. Probe run once in a throwaway home under Linux (old 5f5d43f installed, host registered, moved, host still there, page under the new route). Red test first. Check: make test.
+
+2026-12-20 19:33 Pin check done (hccs-worker, read only, v1.0.7 364f6582). Hermes keys a top-level plugin on the manifest name (hermes_cli/plugins_manifest.py:604-605, plugin_identity.py:48-50); the module slug replaces - by _ (plugins_loader.py:927), so hermes_plugins.claude_code_sessions stays; route /api/plugins/<manifest name>/ (web_server_dashboard.py:1525-1529); Desktop ctx.rest uses the JS id (apps/desktop/src/api/plugins.ts:115), opt-in keyed on the id (plugins-store.ts:49,76-80), off by default (runtime-loader.ts:686); plugin-data dir agent-plugin-<slug>-<sha256(id)[:8]> (plugins_state.py:93-101) changes with the name; hosts file <HERMES_HOME>/claude-code-sessions.yaml does not (hermes_host.py:50,175-177). label: in plugin.yaml is accepted but shown nowhere at the pin (plugins_manifest.py:35); Desktop shows the desktop half's name (runtime-loader.ts:476). Decisions [Vorschlag, k128]: manifest name claude-code-sessions in plugin.yaml, dashboard/manifest.json, desktop plugin.js ID and hermes_host.PLUGIN_ID (a test keeps the four equal); label 'Claude Code Sessions' in plugin.yaml, manifest.json and plugin.js name, sidebar label and page heading too; repo package folder stays claude_code_sessions/ (importable, history), Makefile links it as plugins/claude-code-sessions, zip prefix claude-code-sessions/; toolset claude_code_sessions, aux task claude_code_sessions_judge, logger and thread names stay (saved toolset lists and model choices survive); confirm-gate key and wake header follow the plugin id. Automatic takeover: on load, copy the old plugin-data state.json into the new data dir when the new one has none (copy only, never delete); config moves by the handbook step (hermes config get/set). Step 2 (red tests) to hccs-test-writer.
+
+2026-12-20 19:53 Step 2 done (hccs-test-writer): tests/unit/test_plugin_id.py, tests/contract/test_state_takeover.py (+ probe), shared id/prefix constants in tests/fakes.py, existing tests on the new name; pytest 231 red for the old name in the code, 2311 green; desktop 3 red (id, name, labels). Step 3 (build) to hccs-worker.
+
+2026-12-20 21:08 Build done (hccs-worker): id claude-code-sessions in plugin.yaml, manifest.json, plugin.js, hermes_host.PLUGIN_ID; label Claude Code Sessions; confirm-gate key and wake header follow PLUGIN_ID; state takeover in HermesHost (copy only, exclusive create 0600); Makefile NAME; README; hermes-interfaces 8g. make doctor OK. Move step docs/windows-acceptance.md 6.5 (main). Replay of 6.5 under Linux (hccs-test-writer, throwaway home .dev/scratch/k128-move, Hermes v1.0.7): old 5f5d43f unpacked as plugins/claude_code_sessions, host box1 registered through the old plugin's claude_hosts with the fake ssh, old state written; moved by the same hermes config get/set calls from bash: config.yaml diff exactly two hunks (enabled list, new entries block), comments and other keys untouched; new plugin loads as claude-code-sessions, reads ssh_command from the new entry (old block inert), claude_hosts list still box1, hosts file hash unchanged, new plugin-data agent-plugin-claude-code-sessions-008f524a/state.json byte-equal to the old, old dir unchanged; /api/plugins/claude-code-sessions/overview 200 with token, 401 without, old prefix 404; rollback path restores the old state. Found: the plugins.enabled line in PowerShell 5.1 (ConvertFrom-Json emits the array as one object) would drop other entries; fixed in 6.5. PowerShell itself not run (no pwsh here). Review (hccs-reviewer): pass.
+
+Reviewed by hccs-reviewer (second round: all pass; make test on the exact tree 2641 pytest + 149 node, exit 0). Ready for the commit by hccs-release-manager.
+
+2026-12-20 21:41 Committed: 3013a34 (release-manager); 3013a34 = rename and takeover (k129), 84236ed = overview columns and session view (k130-k132). Not pushed.
