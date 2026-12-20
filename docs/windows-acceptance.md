@@ -860,7 +860,9 @@ an eine echte `claude --bg`-Sitzung an (k110). Die PowerShell-Form ist unter Lin
 2. `/claude-sessions <linux-host-2>`: nur dieser Rechner. `/claude-sessions gibtsnicht`: „unknown host
    gibtsnicht; known hosts: …“.
 3. Optional, nur wenn ein Messenger am Gateway hängt: in Telegram `/claude_sessions` (mit Unterstrich).
-   Festhalten, ob Namen mit `_` oder `*` dort formatiert erscheinen (bekannt, k114).
+   **Erwartet:** die Antwort steht dort in einem einzigen Codeblock, Namen mit `_`, `*` oder `[x](…)`
+   erscheinen als Text, nie formatiert oder als Link (k114). Im Desktop-Chat (Schritt 1) steht sie ohne
+   Codeblock, als reiner Text.
 
 Linux-Gegenstück: `tests/unit/test_command.py`, `tests/contract/test_command_contract.py`.
 
