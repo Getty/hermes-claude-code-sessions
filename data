@@ -1,0 +1,28 @@
+---
+class: standard
+completed: 2026-12-20T21:41:22Z
+created: 2026-12-20T19:23:23Z
+id: 130
+priority: high
+started: 2026-12-20T19:24:50Z
+status: done
+tags:
+- desktop
+- webapp
+- ui
+title: 'Overview in two columns: the host beside its agents, one row per agent, the
+  name upright along several (k128 part 2)'
+updated: 2026-12-20T21:41:28Z
+---
+
+Part 2 of k128 (hub agentdev-k39). Left the host, right its agents, one row each; a host with several agents spans their rows with its name written vertically. Hosts without a session and per-host errors stay visible. Works in Desktop and Webapp themes, light and dark (theme classes only, no own colours). Red test first in tests/desktop. Check: make test.
+
+2026-12-20 19:24 Step 1 (red tests) to hccs-test-writer. Design [Vorschlag, k128]: per host one block of two columns, left a fixed-width host cell (status dot, name, session count; per-host error and 'No sessions.' stay on the right), right one row per agent; the host cell stretches over its rows. Name upright (vertical, reading bottom to top) from two agents up, horizontal for zero or one. Layout values that Desktop's compiled CSS may lack (writing mode, fixed width) go as inline style; colours only through theme classes.
+
+2026-12-20 19:52 Step 1 done (hccs-test-writer): tests/desktop/overview-columns.test.mjs, 14 red on the old page. Step 2 done (hccs-worker): plugin.js overview only, 17/17 of the file green; classes checked against apps/desktop/src at v1.0.7. Next: review together with k129/k131.
+
+2026-12-20 21:08 Review (hccs-reviewer) on the whole k128 tree: pass. make test 2616 pytest + 146 node, exit 0.
+
+Reviewed by hccs-reviewer (second round: all pass; make test on the exact tree 2641 pytest + 149 node, exit 0). Ready for the commit by hccs-release-manager.
+
+2026-12-20 21:41 Committed: 84236ed (release-manager); 3013a34 = rename and takeover (k129), 84236ed = overview columns and session view (k130-k132). Not pushed.
