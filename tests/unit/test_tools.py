@@ -342,14 +342,17 @@ def env(tmp_path, monkeypatch):
             raise e.raises["claude_config.is_trusted"]
         return e.trusted.get(path, True)
 
+    def check_trust(remote, path):
+        return is_trusted(remote, path), path
+
     def pending_mcp_servers(remote, path):
         e.reads.append(("pending_mcp_servers", remote.host, path, len(e.log)))
         if "claude_config.pending_mcp_servers" in e.raises:
             raise e.raises["claude_config.pending_mcp_servers"]
         return list(e.pending.get(path, []))
 
-    def trust_folder(remote, path):
-        e.record("claude_config.trust_folder", (remote, path), {})
+    def trust_folder(remote, path, expect=None):
+        e.record("claude_config.trust_folder", (remote, path), {} if expect is None else {"expect": expect})
         e.trusted[path] = True
 
     def record_mcp_choice(remote, path, enable, disable):
@@ -457,7 +460,8 @@ def env(tmp_path, monkeypatch):
     # k68: the host side of the trust and MCP dialogs (claude_config is new; the tests that need it fail)
     if claude_config is not None:
         for name, fake in [("is_trusted", is_trusted), ("pending_mcp_servers", pending_mcp_servers),
-                           ("trust_folder", trust_folder), ("record_mcp_choice", record_mcp_choice)]:
+                           ("trust_folder", trust_folder), ("record_mcp_choice", record_mcp_choice),
+                           ("check_trust", check_trust)]:
             monkeypatch.setattr(claude_config, name, fake, raising=False)
     monkeypatch.setattr(sessions, "remote_home", remote_home_default, raising=False)
     # read_logs is new in k26
@@ -990,6 +994,18 @@ def test_start_untrusted_twice_is_an_error_without_a_third_try(env):
     assert len(env.calls("claude_config.trust_folder")) == 2
     assert len(env.calls("sessions.start")) == 2
     assert env.calls("watcher.track") == []
+
+
+def test_start_refused_as_untrusted_without_a_write_does_not_claim_the_trust_was_recorded(env):
+    """k149: the plugin took the folder for trusted and wrote nothing; Claude Code refuses it anyway."""
+    env.start_errors = [StartError("untrusted", UNTRUSTED_STDERR)]
+
+    out = env.call("claude_sessions", action="start", entry="alpha", prompt="los", confirm=True)
+
+    assert out["status"] == "error" and "Workspace not trusted" in out["error"] and ALPHA in out["error"], out
+    assert env.calls("claude_config.trust_folder") == [], "a trust nobody was asked for"
+    assert len(env.calls("sessions.start")) == 1, env.names()
+    assert not re.search(r"Vertrauen\s+(ist\s+)?(bereits\s+|schon\s+)?eingetragen", out["error"]), out
 
 
 def test_start_with_a_failed_start_does_not_retry(env):
@@ -2061,6 +2077,23 @@ def test_start_confirmed_after_the_servers_changed_asks_again_with_the_current_l
     assert out["status"] == "confirm_needed", out
     assert out["mcp_servers"] == ["k68dummy", "evil"], out
     assert env.log == [], env.names()
+
+
+def test_start_accepts_the_yes_to_the_servers_changed_description(env):
+    """k96: confirm with wrong servers, the dialog then shows the "servers changed" text, confirm with the
+    right ones: that yes covers the start."""
+    env.pending[ALPHA] = list(MCP_PENDING)
+    args = dict(action="start", entry="alpha", prompt="los")
+    env.call_ungated("claude_sessions", **args)
+    changed = hand_approved(env, "claude_sessions", **args, mcp_servers=["other"])
+    assert changed["status"] == "confirm_needed" and env.log == [], (changed, env.names())
+
+    shown = env.pass_the_gate("claude_sessions", {**args, "mcp_servers": list(MCP_PENDING), "confirm": True})
+    assert "nicht die bestätigten" in shown["message"], "the dialog did not show the changed text: %s" % shown
+    out = env.call_ungated("claude_sessions", **args, mcp_servers=list(MCP_PENDING), confirm=True)
+
+    assert out["status"] == "ok" and out["id"] == STARTED, out
+    assert len(env.calls("sessions.start")) == 1, env.names()
 
 
 def test_start_confirmed_with_servers_listed_but_none_pending_asks_again(env):

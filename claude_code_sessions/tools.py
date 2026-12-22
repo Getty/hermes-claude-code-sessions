@@ -536,7 +536,7 @@ def _confirmed_servers(args: dict) -> list[str] | None:
 
 
 def _start_description(host: str, folder: str, command: str, model: str | None, mode: str, trust: bool,
-                       servers: list[str], mcp: str, changed: bool) -> str:
+                       link_to: str | None, servers: list[str], mcp: str, changed: bool) -> str:
     # The command is always named: a claude_with_* starter sends the task to another provider (k98).
     parts = ["Sitzung auf %s im Ordner %s starten (Befehl %s%s, Modus %s)."
              % (host, folder, command, ", Modell %s" % model if model else "", mode)]
@@ -546,9 +546,11 @@ def _start_description(host: str, folder: str, command: str, model: str | None, 
         parts.append("Start im Modus bypassPermissions: die Sitzung fragt nichts und führt jedes Werkzeug "
                      "ohne Freigabe aus.")
     if trust:
-        parts.append("Claude Code auf %s vertraut dem Ordner %s noch nicht. Vertrauen heißt: die Hooks, "
+        # The real folder is what gets trusted, so the yes has to name it (k149).
+        parts.append("Claude Code auf %s vertraut dem Ordner %s noch nicht%s. Vertrauen heißt: die Hooks, "
                      "Einstellungen und MCP-Server des Projekts dürfen laufen. Das Plugin trägt das Vertrauen "
-                     "für genau diesen Ordner ein." % (host, folder))
+                     "für genau diesen Ordner ein."
+                     % (host, link_to or folder, " (%s ist ein Link dorthin)" % folder if link_to else ""))
     if servers:
         parts.append("Das Projekt bringt MCP-Server mit, die noch nicht freigegeben sind: %s. %s"
                      % (", ".join(servers),
@@ -566,6 +568,8 @@ def _sessions_start(args: dict, deps: Deps, approved: str | None = None) -> dict
         raise _rejected("model %r: nur A-Z a-z 0-9 . _ : [ ] / -, nicht mit - am Anfang" % model)
     reg = registry.load(deps.registry_path)
     host, entry = _place(args, reg)
+    if claude_config.has_control(entry.path):
+        raise _rejected("Der Pfad %r enthält ein Steuerzeichen; dort startet keine Sitzung." % entry.path)
     command = _text(args, "command", required=False) or entry.command or host.default_command
     if command not in host.commands:
         raise _rejected("Befehl %r steht nicht in der Erlaubnisliste von %s: %s"
@@ -588,18 +592,23 @@ def _sessions_start(args: dict, deps: Deps, approved: str | None = None) -> dict
     home = norm(_host_home(remote))
     folder = norm(home.rstrip("/") + entry.path[1:] if entry.path == "~" or entry.path.startswith("~/")
                   else entry.path)
+    home_error = ("%s auf %s ist das Home-Verzeichnis oder ein Ordner darüber: Claude Code vertraut ihm nie "
+                  "dauerhaft, dort startet keine Sitzung. Einen Projektordner im Home wählen."
+                  % (folder, host.alias))
     if _home_or_above(folder, home, windows=host.os == "windows"):
-        raise _rejected("%s auf %s ist das Home-Verzeichnis oder ein Ordner darüber: Claude Code vertraut ihm nie "
-                        "dauerhaft, dort startet keine Sitzung. Einen Projektordner im Home wählen."
-                        % (folder, host.alias))
+        raise _rejected(home_error)
     entry = dataclasses.replace(entry, path=folder, model=model or entry.model)
-    trusted = claude_config.is_trusted(remote, folder)
+    try:
+        trusted, real = claude_config.check_trust(remote, folder)
+    except claude_config.HomeFolderError:  # a link to it
+        raise _rejected(home_error) from None
+    link_to = None if claude_config.same_folder(real, folder, windows=host.os == "windows") else real
     pending = claude_config.pending_mcp_servers(remote, folder)
     # The yes covers what the dialog showed: the same command, model, mode, trust and waiting servers now
     # (k50); the confirming call names the servers it was shown (any order).
     def describe(changed: bool) -> str:
-        return _start_description(host.alias, folder, command, entry.model, mode, not trusted, pending, mcp,
-                                  changed)
+        return _start_description(host.alias, folder, command, entry.model, mode, not trusted, link_to,
+                                  pending, mcp, changed)
 
     needs_yes = mode == "bypassPermissions" or not trusted or bool(pending)
     covered = _approves(approved, describe(False)) or _approves(approved, describe(True))
@@ -609,7 +618,7 @@ def _sessions_start(args: dict, deps: Deps, approved: str | None = None) -> dict
                 "trust": not trusted, "mcp_servers": pending, "description": describe(changed)}
     hook_settings = permissions.install(remote)
     if not trusted:
-        claude_config.trust_folder(remote, folder)
+        claude_config.trust_folder(remote, folder, expect=real)
     if pending:
         claude_config.record_mcp_choice(remote, folder, pending if mcp == "enable" else [],
                                         pending if mcp == "disable" else [])
@@ -629,15 +638,16 @@ def _sessions_start(args: dict, deps: Deps, approved: str | None = None) -> dict
             if exc.kind != "untrusted" or trusted:
                 raise
             # A Claude Code process wrote its older copy of ~/.claude.json over ours: once more.
-            claude_config.trust_folder(remote, folder)
+            claude_config.trust_folder(remote, folder, expect=real)
             short_id = start()
     except sessions.StartError as exc:
         if exc.kind == "bypass_disclaimer":
             raise _Done("error", error=BYPASS_DISCLAIMER_ERROR % (host.alias, exc)) from None
         if exc.kind == "untrusted":
             raise _Done("error", error="Claude Code auf %s hält den Ordner %s weiter für nicht "
-                                       "vertrauenswürdig, obwohl das Vertrauen eingetragen ist: %s"
-                                       % (host.alias, folder, exc)) from None
+                                       "vertrauenswürdig%s: %s"
+                                       % (host.alias, folder, "" if trusted else
+                                          ", obwohl das Vertrauen eingetragen ist", exc)) from None
         raise
     # A session can die before its init although `claude --bg` printed its id (k82, a missing settings file).
     # Dead means: its logs are unreadable or name that file, and the host does not list it.

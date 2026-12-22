@@ -33,8 +33,10 @@ only the working ones, **All** everything.
 A host that does not answer says so with the time since its last answer; **Details** shows the error. The
 others are not held up.
 
-The hosts are asked only while the page is open: every 10 s while it is connected, and for a minute after
-its last request. Nothing runs when nobody looks.
+For this page the hosts are asked only while it is open: every 10 s while it is connected, and for a minute
+after its last request. Apart from the page, Hermes keeps asking a host while a session it started or follows
+there has not finished: every 5 s for permission requests, every 60 s for the list of sessions. While it waits
+for a late reply to a message it sent, it asks for the list every 5 s too.
 
 ## Reading a session
 
@@ -61,19 +63,20 @@ the reading stops.
 
 ## Working in a session
 
-Nothing is sent, stopped or answered without your click.
+The page sends, stops and answers nothing without your click.
 
 - **Send** sends what you typed as your own words and shows the reply. A reply that takes longer than the
   wait shows up in the conversation later. If the message did not demonstrably go out, the page says so and
   keeps your text for another try.
 - **Stop session** asks first, in a dialog that names the session's id, name and folder. Only your yes there
-  stops it, whoever started it.
+  stops it, whoever started it. Stopping also drops the session's open permission requests.
 - **Allow…** and **Deny** appear above the message box with the open permission requests of a session Hermes
   started, each with the reason and the command, or the tool and its input. **Allow…** asks first in a
   dialog that shows the command or input again. An input over 4096 characters is kept only up to there: box and
   dialog then say that it is cut and that Allow approves all of it. A plan over 16 KB is cut too, and says so. **Deny** answers at once and takes along what you typed beside it as the reason.
-- **Answer** appears instead when the session asks a question (`AskUserQuestion`): type your answer and
-  click it. It goes out as a deny with your answer as the message, as Claude Code expects.
+- **A question** has no button. A session Hermes started asks in plain text and shows **Has a question**:
+  type your answer into the message box and click **Send**. Hermes may answer it first where your own
+  instructions already cover it.
 
 If a request no longer waits when your answer arrives, the page says so and reads the list again.
 

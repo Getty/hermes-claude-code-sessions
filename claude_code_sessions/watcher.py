@@ -6,9 +6,10 @@ waiting for a reply, `resume` ensures the watcher of every host with a session t
 or stuck (the list actions call it, so a Hermes restart does not leave those unwatched). Every `POLL_S` the
 watcher reads the pending permission requests of the host and judges each request of a session it
 tracks once: allow/deny are answered at once and logged, nothing reaches the conversation; a doubt
-goes to the conversation as one line (`notify_doubt`) and always into the open events. A request
-belongs to the Hermes that started its session (k46): one of a session this Hermes does not track is
-left untouched (not judged, reported, answered or marked); the watcher lists again for an unknown
+goes to the conversation as one line (`notify_doubt`) and always into the open events. AskUserQuestion
+of an own session is denied without the judge, with the request to ask in plain text and end the turn
+(k48). A request belongs to the Hermes that started its session (k46): one of a session this Hermes
+does not track is left untouched (not judged, reported, answered or marked); the watcher lists again for an unknown
 session UUID only while a working tracked session does not know its UUID yet. Every `SESSIONS_S`
 (every `POLL_S` while
 a messenger is open) it lists the host's sessions: a tracked session that turns from working to
@@ -20,7 +21,11 @@ watcher lists for it and reads the spool (k93: it can have gone on and asked aga
 A working one that two consecutive listings show blocked
 at the permission prompt, with no request of it in the spool at either, hangs at Claude Code's own
 prompt (the hook gave up): reported once as stuck, it stays working; again only after it left that
-state. A late reply of an adopted messenger, or its end without one (also because its target
+state.
+A working one that is blocked and idle without `waitingFor`, with no request of it in the spool, asked
+in plain text and ended its turn: reported once as waiting for an answer, with the end of its last reply
+(k56, k57); it stays working; again only after it left that state.
+A late reply of an adopted messenger, or its end without one (also because its target
 left the listing, k58), wakes that conversation too.
 Whatever cannot wake its conversation goes into the open events (`inbox`, `drain`, `discard`).
 A listing that shows a tracked session finished clears its answered marker (k64, `mark_answered`).
@@ -161,14 +166,14 @@ def _one_line(text, limit: int = MAX_NAME, tail: bool = False) -> str:
 
 def _quote(text, tail: bool = False) -> str:
     """Session text as `> ` lines: control characters removed, at most MAX_QUOTE characters (the
-    last ones with `tail`, where a question sits at the end, k56)."""
+    last ones with `tail`, where a question sits at the end, k56); "" when nothing visible is left."""
     clean = str(text).replace("\r\n", "\n").replace("\r", "\n").replace("\t", " ")
     clean = _CONTROL.sub("", clean).strip("\n")
     if len(clean) > MAX_QUOTE and tail:
         clean = "[cut, %d characters in all] " % len(clean) + clean[-MAX_QUOTE:]
     elif len(clean) > MAX_QUOTE:
         clean = clean[:MAX_QUOTE] + " [cut, %d characters in all]" % len(clean)
-    return "\n".join("> " + line for line in clean.split("\n")) if clean else ""
+    return "\n".join("> " + line for line in clean.split("\n")) if clean.strip() else ""
 
 
 def _marked(header: str, quoted: str = "") -> str:
@@ -529,13 +534,14 @@ class Watcher:
                     replies = await asyncio.to_thread(transcript.read_result, self.remote, info)
                 except Exception as exc:
                     self._say("reply", "reading the last reply of %s on %s" % (short_id, self.host), exc)
-            quoted = [q for q in (_quote(info.name or ""), _quote(replies[-1]) if replies else "") if q]
-            text = _marked("Session %s on %s (entry %s)%s has finished (%s). Its name follows%s."
+            name, reply = _quote(info.name or ""), _quote(replies[-1]) if replies else ""
+            follows = {(True, True): " Its name follows, then its last reply.", (True, False): " Its name follows.",
+                       (False, True): " Its last reply follows."}.get((bool(name), bool(reply)), "")  # k99
+            text = _marked("Session %s on %s (entry %s)%s has finished (%s).%s"
                            % (_one_line(short_id), _one_line(self.host), _one_line(entry.name),
                               _FOLLOWED if record.get("followed") else "",
-                              _one_line(info.state or info.status or ""),
-                              ", then its last reply" if replies else ""),
-                           "\n".join(quoted))
+                              _one_line(info.state or info.status or ""), follows),
+                           "\n".join(q for q in (name, reply) if q))
             await self._deliver("finished", record.get("origin", ""), short_id, text)
         for short_id, record in await self._stuck(listing):
             # W2 header cap (600): with host and entry at MAX_NAME, 70 characters are left for the folder.

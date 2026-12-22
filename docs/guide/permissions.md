@@ -22,6 +22,9 @@ conversation (Hermes passes your answer on through `claude_inbox`) or on the
 you: approving it is yours. A plan over 16 KB is shown cut and says so: Allow approves all of it, and
 `claude attach <id>` on the session's host shows the whole plan.
 
+A question a session asks comes to Hermes as plain text. Hermes answers it only where your own instructions
+cover it, and otherwise asks you.
+
 A model you name when you start a session applies to that start only.
 
 ## Several Hermes on one host
@@ -37,8 +40,9 @@ host.
 ## Following a session you started yourself
 
 Ask Hermes, for example "tell me when the session docs on myserver is done". Hermes then watches it for its
-finish, a question it asks in plain text and a hang, and reports to the conversation you asked in. "Stop
-reporting on it" ends the reports (`unfollow`) and nothing else.
+finish, a question it asks in plain text and a hang. The report appears in the conversation you asked in if
+that is still open and you [allow it](install.md#let-sessions-wake-the-conversation); otherwise it waits in
+the inbox. "Stop reporting on it" ends the reports (`unfollow`) and nothing else.
 
 Its permission requests stay with whoever started it: Hermes never judges or answers them, and a session
 that waits at a prompt is reported once with `claude attach <id>`. Stopping it needs

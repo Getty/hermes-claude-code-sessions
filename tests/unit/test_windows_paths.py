@@ -254,6 +254,51 @@ def test_a_parent_key_in_the_host_file_means_trusted(remote, box):
 
 # --- the profile as the host's home ------------------------------------------------------------
 
+# --- k149: inside a git repository trust stops at its root -------------------------------------
+
+# Real Git-Bash spells a folder of the profile `/c/Users/jo/...` with `pwd -P` and `C:/Users/jo/...` with
+# `pwd -W`. Here that folder lies in `<home>/C:/Users/jo`: this gitbash spells the prefix back in the output,
+# and brings the `pwd -W` that /bin/bash does not have.
+PWD_W = r'''pwd() {
+  if [ "$1" != -W ]; then builtin pwd "$@"; return; fi
+  local p; p=$(builtin pwd -P)
+  case $p in
+    "$FAKE_REAL_HOME"/C:/*) printf '%s\n' "${p#"$FAKE_REAL_HOME"/}" ;;
+    "$FAKE_REAL_HOME"*) printf 'C:/Users/jo%s\n' "${p#"$FAKE_REAL_HOME"}" ;;
+    *) printf '%s\n' "$p" ;;
+  esac
+}
+export -f pwd
+'''
+GITBASH_DRIVE = GITBASH.replace(
+    'sed -z "s#', 'sed -z -e "s#$FAKE_REAL_HOME/C:/Users/jo#/c/Users/jo#g" -e "s#').replace(
+    "/bin/bash \"$@\"", PWD_W + "/bin/bash \"$@\"")
+
+
+@colon_names()
+@pytest.mark.parametrize("folder", ["C:/Users/jo/dev/repo/pkg", r"c:\Users\jo\dev\repo\pkg"],
+                         ids=["slash", "backslash"])
+@pytest.mark.parametrize("kind", ["dir", "file", "none"])
+@pytest.mark.parametrize("key, in_repo", [("C:/Users/jo/dev", False), ("C:/Users/jo/dev/repo", True)],
+                         ids=["above_root", "root"])
+def test_trust_on_a_windows_host_stops_at_the_repository_root(remote, box, tmp_path, folder, kind, key, in_repo):
+    from claude_code_sessions import claude_config
+    from claude_code_sessions.paths import norm_windows
+
+    write_script(tmp_path / "gitbash", GITBASH_DRIVE)
+    root = box / "C:" / "Users" / "jo" / "dev" / "repo"
+    (root / "pkg").mkdir(parents=True)
+    if kind == "dir":
+        (root / ".git").mkdir()
+    elif kind == "file":
+        (root / ".git").write_text("gitdir: C:/nowhere\n", encoding="utf-8")
+    (box / ".claude.json").write_text(json.dumps({"projects": {key: TRUSTED}}), encoding="utf-8")
+
+    # tools.start hands over the folder as C:/...; a backslash spelling is normalised there too
+    expected = True if kind == "none" else in_repo
+    assert claude_config.is_trusted(remote, norm_windows(folder)) is expected
+
+
 
 @pytest.mark.parametrize("said", ["/c/Users/jo", "/C/Users/jo", "C:/Users/jo", "C:\\Users\\jo", "c:/Users/jo/"])
 def test_remote_home_of_a_windows_host_is_the_profile_as_c_colon_slash(remote, monkeypatch, said):
@@ -775,3 +820,52 @@ def test_k84_an_ordinary_cwd_does_not_start_raising(cwd):
 
     want = "C:/Users/jo/" + ("proj.v2" if "v2" in cwd else ".config" if "config" in cwd else "proj")
     assert [s.cwd for s in sessions.sessions_for(entry(want), listed(cwd))] == [cwd]
+
+
+# --- k148: a .mcp.json in a parent folder, C:/... up to the drive root --------------------------
+
+
+def win_claude(box, tmp_path, monkeypatch):
+    """The fake `claude` of test_claude_config on the Windows host's login PATH."""
+    from test_claude_config import FAKE_CLAUDE, PARENT_MCP_LIST
+
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    write_script(bindir / "claude", FAKE_CLAUDE)
+    write_lf(box / ".bash_profile", profile_path_line(bindir))
+    (tmp_path / "mcp-list.txt").write_text(PARENT_MCP_LIST, encoding="utf-8")
+    monkeypatch.setenv("FAKE_CLAUDE_LOG", str(tmp_path / "claude.log"))
+    monkeypatch.setenv("FAKE_CLAUDE_MCP_LIST", str(tmp_path / "mcp-list.txt"))
+    monkeypatch.delenv("FAKE_CLAUDE_MODE", raising=False)
+    (box / "C:" / "Users" / "jo" / "dev" / "proj").mkdir(parents=True)
+
+
+@colon_names()
+@pytest.mark.parametrize("where", ["C:/Users/jo/dev", "C:/Users/jo", "C:"],
+                         ids=["parent", "home", "drive_root"])
+def test_k148_windows_finds_a_mcp_json_in_a_parent_up_to_the_drive_root(remote, box, tmp_path, monkeypatch, where):
+    from claude_code_sessions import claude_config
+
+    win_claude(box, tmp_path, monkeypatch)
+    (box / where / ".mcp.json").write_text("{}", encoding="utf-8")
+
+    found = claude_config.pending_mcp_servers(remote, "C:/Users/jo/dev/proj")
+
+    assert found == ["hccs-grand", "hccs-mid"]
+    [call] = [json.loads(line) for line in (tmp_path / "claude.log").read_text().splitlines()]
+    assert call["cwd"].endswith("/C:/Users/jo/dev/proj"), call
+
+
+@colon_names()
+@pytest.mark.parametrize("folder", ["C:/Users/jo/dev/proj", "C:/", "C:/Users/jo/nowhere"],
+                         ids=["folder", "drive_root", "missing_folder"])
+def test_k148_windows_search_without_a_mcp_json_ends_and_does_not_run_claude(remote, box, tmp_path, monkeypatch,
+                                                                             folder):
+    """A walk over `C:/...` as text must end at the drive (`dirname C:` is `.`, `dirname .` is `.`)."""
+    from claude_code_sessions import claude_config
+
+    win_claude(box, tmp_path, monkeypatch)
+
+    assert claude_config.pending_mcp_servers(remote, folder) == []
+
+    assert not (tmp_path / "claude.log").exists()

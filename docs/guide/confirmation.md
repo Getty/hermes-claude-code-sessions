@@ -10,7 +10,7 @@ These actions ask:
 - removing a session (this also deletes its worktree when that is safe)
 - stopping a session Hermes did not start
 - starting a session in `bypassPermissions`, in a folder Claude Code does not trust yet, or with project
-  MCP servers waiting for approval
+  MCP servers waiting for approval (a `.mcp.json` in a parent folder counts too)
 
 Everything else runs without the dialog: listing, starting in a trusted folder, sending, reading results,
 following, and stopping a session Hermes started.
@@ -18,7 +18,8 @@ following, and stopping a session Hermes started.
 ## How it works
 
 1. Hermes calls the tool without `confirm` and shows you what would happen; for a start that
-   includes the command and, if one is set, the model. Nothing runs yet.
+   includes the command and, if one is set, the model, and for a link the real folder that gets trusted.
+   Nothing runs yet.
 2. Hermes calls it again with `confirm: true` and the same arguments. Now Hermes puts that same description
    to you in its approval dialog: a prompt in the CLI, a card in Desktop, `/approve` in a messaging channel.
 3. The action runs only if you approve it there. If you deny it, or do not answer within

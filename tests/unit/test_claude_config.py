@@ -18,7 +18,9 @@ mean a typo (AttributeError, TypeError, NameError). `pending_mcp_servers` raises
 """
 import json
 import os
+import re
 import stat
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -322,6 +324,81 @@ def test_pending_mcp_servers_for_a_folder_that_does_not_exist_is_empty_without_r
     assert not (tmp_path / "claude.log").exists()
 
 
+# ---- pending_mcp_servers: a .mcp.json in a parent folder (card k148) ----------------------------
+
+# Recorded with Claude Code 2.1.355 (k148) in a throwaway tree, `claude mcp list` two folders below two
+# .mcp.json files; the same lines came one level down, with the child or the parent a git root, and below
+# and above the home folder.
+PARENT_MCP_LIST = """\
+Checking MCP server health…
+
+hccs-grand: true - ⏸ Pending approval (run `claude` here and approve when asked)
+hccs-mid: true - ⏸ Pending approval (run `claude` here and approve when asked)
+"""
+PARENT_NAMES = ["hccs-grand", "hccs-mid"]
+
+
+def mcp_json(folder):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / ".mcp.json").write_text('{"mcpServers": {"hccs-mid": {"command": "true"}}}', encoding="utf-8")
+
+
+def claude_calls(tmp_path):
+    log = tmp_path / "claude.log"
+    return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+
+@pytest.mark.parametrize("where, git_root", [
+    ("home/dev/mono", False),
+    ("home/dev", False),
+    ("home", False),
+    ("", False),
+    ("home/dev/mono", True),
+], ids=["parent", "grandparent", "home", "above_home", "child_is_a_git_root"])
+def test_pending_mcp_servers_finds_a_mcp_json_in_any_parent_folder(host, tmp_path, where, git_root):
+    child = host / "dev" / "mono" / "app"
+    child.mkdir(parents=True)
+    if git_root:
+        (child / ".git").mkdir()
+    mcp_json(tmp_path / where)
+    (tmp_path / "mcp-list.txt").write_text(PARENT_MCP_LIST, encoding="utf-8")
+
+    assert cfg().pending_mcp_servers(make_remote(), str(child)) == PARENT_NAMES
+
+    [call] = claude_calls(tmp_path)
+    assert call["argv"] == ["mcp", "list"]
+    assert Path(call["cwd"]).resolve() == child.resolve(), "claude must run in the folder of the session"
+
+
+@posix_only("a symbolic link needs a privilege on Windows")
+def test_pending_mcp_servers_follows_a_symlinked_folder_to_its_real_parents(host, tmp_path):
+    """Recorded (k148): `claude mcp list` in a link shows the servers above the link's target."""
+    mcp_json(tmp_path / "other")
+    (tmp_path / "other" / "app").mkdir()
+    link = host / "dev" / "link"
+    link.symlink_to(tmp_path / "other" / "app")
+
+    assert cfg().pending_mcp_servers(make_remote(), str(link)) == PENDING_NAMES
+
+
+def test_pending_mcp_servers_ignores_a_mcp_json_beside_or_below_the_folder(host, tmp_path):
+    work = host / "dev" / "proj"
+    mcp_json(work / "sub")
+    mcp_json(host / "dev" / "sibling")
+
+    assert cfg().pending_mcp_servers(make_remote(), str(work)) == []
+
+    assert claude_calls(tmp_path) == []
+
+
+def test_pending_mcp_servers_for_a_missing_folder_below_a_mcp_json_does_not_run_claude(host, tmp_path):
+    mcp_json(host / "dev")
+
+    assert cfg().pending_mcp_servers(make_remote(), str(host / "dev" / "nowhere")) == []
+
+    assert claude_calls(tmp_path) == []
+
+
 # ---- is_trusted ------------------------------------------------------------------------------
 
 def test_is_trusted_without_a_config_file_is_false(host):
@@ -534,3 +611,412 @@ def test_record_mcp_choice_takes_values_as_data_never_as_shell(host, tmp_path):
     data = json.loads(settings_file(odd).read_text(encoding="utf-8"))
     assert data["enabledMcpjsonServers"] == ["a'; touch %s/PWNED; '" % tmp_path]
     assert not (tmp_path / "PWNED").exists(), "a value was run as shell"
+
+
+# ---- record_mcp_choice: the folder's own trust key for `enable` (card k148) ----------------------
+
+# Seen with Claude Code 2.1.355 (k148): outside a git repository an enabled choice in a folder that only
+# a parent's trust covers is ignored and the session hangs at the MCP dialog; `disable` settles it.
+
+
+def git_mark(folder, kind="dir"):
+    """`.git` as a repository has it (a folder), or as a worktree or submodule has it (a file)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    if kind == "dir":
+        (folder / ".git").mkdir()
+    else:
+        (folder / ".git").write_text("gitdir: /nowhere/.git/worktrees/x\n", encoding="utf-8")
+
+
+def keys_trusted(*folders):
+    return trusted(**{str(folder): True for folder in folders})
+
+
+def file_state(f):
+    """Content and identity: a rewrite through temp file and rename gives a new inode."""
+    s = f.stat()
+    return f.read_bytes(), s.st_ino, s.st_mtime_ns
+
+
+def test_enable_below_a_trusted_parent_without_git_trusts_exactly_the_folder(host, work):
+    config = {"numStartups": 7, **keys_trusted(host / "dev")}
+    write_config(host, config)
+
+    cfg().record_mcp_choice(make_remote(), str(work), ["k68dummy"], [])
+
+    expected = json.loads(json.dumps(config))
+    expected["projects"][str(work)] = {"hasTrustDialogAccepted": True}
+    assert json.loads(config_file(host).read_text(encoding="utf-8")) == expected
+
+
+def test_disable_below_a_trusted_parent_without_git_writes_no_trust(host, work):
+    f = write_config(host, keys_trusted(host / "dev"))
+    before = file_state(f)
+
+    cfg().record_mcp_choice(make_remote(), str(work), [], ["k68dummy"])
+
+    assert file_state(f) == before
+
+
+@pytest.mark.parametrize("kind", ["dir", "file"])
+@pytest.mark.parametrize("root", ["dev/proj", "dev"], ids=["git_in_the_folder", "git_above"])
+def test_enable_in_a_git_repository_below_a_trusted_folder_writes_no_trust(host, work, root, kind):
+    git_mark(host / root, kind)
+    f = write_config(host, keys_trusted(host))
+    before = file_state(f)
+
+    cfg().record_mcp_choice(make_remote(), str(work), ["k68dummy"], [])
+
+    assert file_state(f) == before
+
+
+def test_enable_below_a_trusted_repository_root_writes_no_trust(host, work):
+    git_mark(host / "dev")
+    f = write_config(host, keys_trusted(host / "dev"))
+    before = file_state(f)
+
+    cfg().record_mcp_choice(make_remote(), str(work), ["k68dummy"], [])
+
+    assert file_state(f) == before
+
+
+def test_enable_in_a_folder_with_its_own_trust_key_does_not_write_the_config(host, work):
+    f = write_config(host, keys_trusted(host / "dev", work))
+    before = file_state(f)
+
+    cfg().record_mcp_choice(make_remote(), str(work), ["k68dummy"], [])
+
+    assert file_state(f) == before
+
+
+def test_enable_in_a_folder_nobody_trusts_writes_no_trust(host, work):
+    f = write_config(host, keys_trusted(host / "elsewhere"))
+    before = file_state(f)
+
+    cfg().record_mcp_choice(make_remote(), str(work), ["k68dummy"], [])
+
+    assert file_state(f) == before
+
+
+# ---- is_trusted: inside a git repository trust stops at its root (card k149) --------------------
+
+# Seen with Claude Code 2.1.355 (k149): a repository below a trusted folder is refused by `claude --bg`
+# ("Workspace not trusted").
+
+
+@pytest.fixture
+def repo(host):
+    """(folder above, repository root, folder two levels inside)."""
+    above = host / "dev"
+    root = above / "repo"
+    inner = root / "pkg" / "app"
+    inner.mkdir(parents=True)
+    return above, root, inner
+
+
+@pytest.mark.parametrize("kind", ["dir", "file"])
+@pytest.mark.parametrize("asked", ["root", "inner"])
+def test_is_trusted_ignores_a_key_above_the_repository_root(host, repo, kind, asked):
+    above, root, inner = repo
+    git_mark(root, kind)
+    write_config(host, keys_trusted(above, host))
+
+    assert cfg().is_trusted(make_remote(), str({"root": root, "inner": inner}[asked])) is False
+
+
+@pytest.mark.parametrize("kind", ["dir", "file"])
+@pytest.mark.parametrize("key", ["root", "between", "folder"])
+def test_is_trusted_counts_the_keys_from_the_folder_up_to_the_repository_root(host, repo, key, kind):
+    _above, root, inner = repo
+    git_mark(root, kind)
+    write_config(host, keys_trusted({"root": root, "between": inner.parent, "folder": inner}[key]))
+
+    assert cfg().is_trusted(make_remote(), str(inner)) is True
+
+
+def test_is_trusted_stops_at_the_nearest_repository(host, repo):
+    """A nested repository (submodule, clone inside a clone): the outer root's key does not reach in."""
+    _above, root, inner = repo
+    git_mark(root)
+    git_mark(inner.parent, "file")
+    write_config(host, keys_trusted(root))
+
+    assert cfg().is_trusted(make_remote(), str(inner)) is False
+
+
+def test_is_trusted_without_a_repository_takes_any_existing_ancestor(host, repo):
+    above, root, inner = repo
+    git_mark(above / "other")  # a repository beside the folder changes nothing
+    write_config(host, keys_trusted(host))
+
+    assert cfg().is_trusted(make_remote(), str(inner)) is True
+
+
+@posix_only("a symbolic link needs a privilege on Windows")
+def test_is_trusted_finds_the_own_key_of_a_symlinked_repository(host, repo):
+    """Asked with a link, `trust_folder` writes the key of the real path, and the next start, asking with
+    the link again, finds it."""
+    _above, root, _inner = repo
+    git_mark(root)
+    link = host / "link"
+    link.symlink_to(root)
+
+    cfg().trust_folder(make_remote(), str(link))
+
+    assert cfg().is_trusted(make_remote(), str(link)) is True
+
+
+def test_is_trusted_takes_an_empty_git_folder_as_a_root(host, repo):
+    """No HEAD, nothing inside: Claude Code stops there all the same (seen with 2.1.355, k149)."""
+    above, root, inner = repo
+    (root / ".git").mkdir()
+
+    write_config(host, keys_trusted(above))
+    assert cfg().is_trusted(make_remote(), str(inner)) is False
+    write_config(host, keys_trusted(root))
+    assert cfg().is_trusted(make_remote(), str(inner)) is True
+
+
+# ---- is_trusted: worktrees and submodules, as git itself lays them out (card k149) ---------------
+
+
+def git(folder, *args):
+    """Real git without the maintainer's configuration and without an outer repository's variables."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                    "-c", "protocol.file.allow=always", "-C", str(folder), *args],
+                   env=env, check=True, capture_output=True)
+
+
+def new_repo(folder):
+    folder.mkdir(parents=True)
+    git(folder, "init", "-q")
+    git(folder, "commit", "-q", "--allow-empty", "-m", "first")
+    return folder
+
+
+@pytest.fixture
+def worktree(host):
+    """(main repository root, root of its worktree, folder inside the worktree). The two lie under
+    different parents, so that no key above one reaches the other."""
+    main = new_repo(host / "dev" / "main")
+    tree = host / "trees" / "topic"
+    git(main, "worktree", "add", "-q", "--detach", str(tree))
+    (tree / "pkg").mkdir()
+    return main, tree, tree / "pkg"
+
+
+@pytest.mark.parametrize("key", ["main_root", "own_root"])
+@pytest.mark.parametrize("asked", ["root", "inner"])
+def test_is_trusted_a_worktree_by_the_main_repositorys_root_key_or_its_own(host, worktree, key, asked):
+    main, tree, inner = worktree
+    write_config(host, keys_trusted({"main_root": main, "own_root": tree}[key]))
+
+    assert cfg().is_trusted(make_remote(), str({"root": tree, "inner": inner}[asked])) is True
+
+
+@pytest.mark.parametrize("key", ["dev", "trees"], ids=["above_the_main_repository", "above_the_worktree"])
+def test_is_trusted_a_worktree_not_by_a_key_above_either_repository_folder(host, worktree, key):
+    _main, _tree, inner = worktree
+    write_config(host, keys_trusted(host / key))
+
+    assert cfg().is_trusted(make_remote(), str(inner)) is False
+
+
+def test_is_trusted_ignores_a_copied_git_file_the_main_repository_does_not_name(host, worktree):
+    """Anyone can put a `.git` file into a folder; it must not borrow the main repository's trust."""
+    main, tree, _inner = worktree
+    copy = host / "trees" / "copy"
+    copy.mkdir()
+    (copy / ".git").write_bytes((tree / ".git").read_bytes())
+    write_config(host, keys_trusted(main))
+
+    assert cfg().is_trusted(make_remote(), str(copy)) is False
+
+
+def test_is_trusted_a_submodule_not_by_the_outer_repositorys_key(host):
+    library = new_repo(host / "src" / "library")
+    outer = new_repo(host / "dev" / "outer")
+    git(outer, "submodule", "add", "-q", str(library), "sub")
+    assert (outer / "sub" / ".git").is_file(), "not the layout of a submodule"
+    write_config(host, keys_trusted(outer))
+
+    assert cfg().is_trusted(make_remote(), str(outer / "sub")) is False
+
+
+# ---- trust through a symbolic link: the real path counts (card k149) ----------------------------
+
+# Seen with Claude Code 2.1.355 (k149): a key spelled through a symbolic link never counts.
+
+
+@posix_only("a symbolic link needs a privilege on Windows")
+@pytest.mark.parametrize("asked", ["link", "real"])
+def test_is_trusted_ignores_a_key_spelled_through_a_symlink(host, work, asked):
+    link = host / "link"
+    link.symlink_to(work)
+    write_config(host, keys_trusted(link))
+
+    assert cfg().is_trusted(make_remote(), str({"link": link, "real": work}[asked])) is False
+
+
+@posix_only("a symbolic link needs a privilege on Windows")
+def test_is_trusted_looks_up_the_real_path_of_a_symlinked_folder(host, work):
+    link = host / "link"
+    link.symlink_to(work)
+    write_config(host, keys_trusted(work))
+
+    assert cfg().is_trusted(make_remote(), str(link)) is True
+
+
+@posix_only("a symbolic link needs a privilege on Windows")
+def test_trust_folder_through_a_symlink_writes_the_real_path_only(host, work):
+    link = host / "link"
+    link.symlink_to(work)
+    write_config(host, {"numStartups": 1})
+
+    cfg().trust_folder(make_remote(), str(link))
+
+    assert json.loads(config_file(host).read_text(encoding="utf-8"))["projects"] == {
+        str(work): {"hasTrustDialogAccepted": True}}
+
+
+@posix_only("a symbolic link needs a privilege on Windows")
+@pytest.mark.parametrize("target", ["home", "above_home", "filesystem_root"])
+def test_trust_folder_refuses_a_link_to_the_home_folder_or_above(host, tmp_path, target):
+    """That trust would reach every project of the user."""
+    link = host / "dev" / "innocent"
+    link.symlink_to({"home": host, "above_home": tmp_path, "filesystem_root": Path("/")}[target])
+    f = write_config(host, {"numStartups": 1})
+    before = file_state(f)
+
+    with raises_real_error():
+        cfg().trust_folder(make_remote(), str(link))
+
+    assert file_state(f) == before
+    assert not lock_dir(host).exists()
+
+
+def test_is_trusted_takes_one_ssh_call_in_a_repository(host, repo, monkeypatch):
+    _above, root, inner = repo
+    git_mark(root)
+    write_config(host, keys_trusted(root))
+    calls = []
+    real = cfg().run
+
+    def counting(remote, argv, **kw):
+        calls.append(argv)
+        return real(remote, argv, **kw)
+
+    monkeypatch.setattr(cfg(), "run", counting)
+
+    assert cfg().is_trusted(make_remote(), str(inner)) is True
+    assert len(calls) == 1, calls
+
+
+# ---- a made-up .git file borrows no trust (card k149) -------------------------------------------
+
+
+@posix_only("the made-up files name posix paths")
+@pytest.mark.parametrize("gitdir", ["fake", "worktrees/evil"], ids=["beside", "named_like_a_worktree"])
+@pytest.mark.parametrize("spelled", ["absolute", "relative"])
+def test_is_trusted_ignores_a_made_up_git_folder_inside_the_folder_itself(host, gitdir, spelled):
+    """A download can carry all of it: `.git` names a folder of its own, that one names a trusted
+    repository as its common directory and points back. The repository knows nothing of it."""
+    main = new_repo(host / "dev" / "main")
+    evil = host / "downloads" / "evil"
+    fake = evil / gitdir
+    fake.mkdir(parents=True)
+    write_lf(evil / ".git", "gitdir: ./%s\n" % gitdir)
+    paths = {"commondir": main / ".git", "gitdir": evil / ".git"}
+    for name, target in paths.items():
+        write_lf(fake / name, "%s\n" % (target if spelled == "absolute" else os.path.relpath(target, fake)))
+    write_config(host, keys_trusted(main))
+
+    assert cfg().is_trusted(make_remote(), str(evil)) is False
+
+
+# ---- control characters in a folder path (card k149) --------------------------------------------
+
+
+@posix_only("Windows allows no control character in a name")
+@pytest.mark.parametrize("name", ["a\nb", "proj\n", "a\rb", "a\tb", "a\x1b[2Jb", "a\x7fb"],
+                         ids=["newline", "trailing_newline", "return", "tab", "escape", "delete"])
+@pytest.mark.parametrize("where", ["named", "real"])
+def test_trust_folder_refuses_a_control_character_and_writes_nothing(host, name, where):
+    """`where`: the path as given holds it, or only the target of a plainly named link. A trailing
+    newline is the sharp case: `$(...)` drops it, and the answer is the sibling without it."""
+    target = host / "dev" / name
+    target.mkdir(parents=True)
+    (host / "dev" / "proj").mkdir(exist_ok=True)
+    link = host / "shortcut"
+    link.symlink_to(target)
+    f = write_config(host, {"numStartups": 1})
+    before = file_state(f)
+
+    with raises_real_error():
+        cfg().trust_folder(make_remote(), str({"named": target, "real": link}[where]))
+
+    assert file_state(f) == before
+    assert not lock_dir(host).exists()
+
+
+# ---- the k148 own-trust write stays on the path that was checked (card k149) --------------------
+
+
+@posix_only("a symbolic link needs a privilege on Windows")
+@pytest.mark.parametrize("after", range(1, 9))
+def test_record_mcp_choice_never_trusts_another_folder_than_the_checked_one(host, monkeypatch, after):
+    """The link is pointed elsewhere after the `after`-th call to the host. Only a folder below the
+    trusted one was ever checked and found covered; the other one must never get a trust key."""
+    checked = host / "dev" / "checked"
+    other = host / "elsewhere" / "other"
+    checked.mkdir(parents=True)
+    other.mkdir(parents=True)
+    link = host / "shortcut"
+    link.symlink_to(checked)
+    write_config(host, keys_trusted(host / "dev"))
+    calls = []
+    real = cfg().run
+
+    def retargeting(remote, argv, **kw):
+        done = real(remote, argv, **kw)
+        calls.append(argv)
+        if len(calls) == after:
+            link.unlink()
+            link.symlink_to(other)
+        return done
+
+    monkeypatch.setattr(cfg(), "run", retargeting)
+
+    try:
+        cfg().record_mcp_choice(make_remote(), str(link), ["k68dummy"], [])
+    except sessions_mod().SessionError:
+        pass  # refusing because the folder changed is fine
+
+    projects = json.loads(config_file(host).read_text(encoding="utf-8"))["projects"]
+    assert set(projects) <= {str(host / "dev"), str(checked)}, projects
+
+
+# ---- the walk up to the root (card k149) --------------------------------------------------------
+
+
+@posix_only("reads the posix root")
+@pytest.mark.parametrize("call, name", [("is_trusted", ".git"), ("pending_mcp_servers", ".mcp.json")])
+def test_the_walk_to_the_root_never_tests_a_double_slash_path(host, work, monkeypatch, call, name):
+    """`$d/.git` with d=/ is `//.git`, which Git-Bash reads as a network path."""
+    traces = []
+    real = cfg().run
+
+    def tracing(remote, argv, **kw):
+        done = real(remote, [argv[0], argv[1], "set -x\n" + argv[2], *argv[3:]], **kw)
+        traces.append(done.err)
+        return done
+
+    monkeypatch.setattr(cfg(), "run", tracing)
+
+    getattr(cfg(), call)(make_remote(), str(work))
+
+    trace = "".join(traces)
+    assert re.search(r"-[ef] /%s\b" % re.escape(name), trace), "the root was not looked at:\n" + trace
+    assert "//" + name not in trace, trace

@@ -65,8 +65,8 @@ from claude_code_sessions.dashboard import plugin_api  # noqa: E402
 from claude_code_sessions.messenger import Delivery, Reply  # noqa: E402
 
 # Part B reuses the fakes of test_tools (pytest puts tests/unit on sys.path; the module is the one collected).
-from test_tools import (ASK_DOUBT, DOUBT, FINISHED, PLAN_DOUBT, PLAN_FULL, S_A, S_B, S_OUT, env,  # noqa: E402,F401
-                        followed_record, spool_request, track_record)
+from test_tools import (ASK_DOUBT, DOUBT, FINISHED, PLAN_DOUBT, PLAN_FULL, S_A, S_ASKING, S_B, S_OUT,  # noqa: E402,F401
+                        env, followed_record, spool_request, track_record)
 
 
 @pytest.fixture(autouse=True)
@@ -558,6 +558,23 @@ def test_send_with_no_result_in_time_and_the_default_fake_close_is_not_sent(env,
     out = plugin_api._do_send(page, "box1", S_A.id, "Stand?")
 
     assert out["status"] == "not_sent", out
+
+
+@pytest.mark.parametrize("closed,marked", [
+    (Delivery(sent=False, reply=None, idle=False, error="closed"), False),
+    (Delivery(sent=True, reply=None, idle=False, error=None), True),
+], ids=["close_did_not_send", "close_confirms_the_send"])
+def test_a_page_send_to_an_asking_session_marks_it_answered_only_when_closing_confirms_the_send(
+        env, page, monkeypatch, closed, marked):
+    """k64 on the page path (k115): no reply within the wait, so what close() yields decides the marker."""
+    env.sessions["box1"] = [S_ASKING]
+    env.delivery = None
+    closing_yields(monkeypatch, closed)
+
+    plugin_api._do_send(page, "box1", S_ASKING.id, "Ja, so")
+
+    assert len(env.calls("messenger.start_delivery")) == 1, env.names()
+    assert bool(watcher.answered(env.hermes.state, "box1", S_ASKING.id)) is marked
 
 
 def test_send_to_a_session_the_host_does_not_list_is_not_found_and_sends_nothing(env, page):

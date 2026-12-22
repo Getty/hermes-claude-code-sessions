@@ -156,9 +156,13 @@ neuen Ordner an zwei Dialogen an, die das Plugin selbst beantwortet, nach dem Ja
 - **Vertrauen.** `--bg` lehnt einen nie bestätigten Ordner ab („Workspace not trusted …"). Ein
   Flag gibt es nicht; die Doku von Claude Code nennt den Schlüssel `projects["<Ordner>"]
   .hasTrustDialogAccepted` in `~/.claude.json` („Trust without a dialog"). Das Plugin prüft vor dem
-  Start, ob der Ordner oder ein Elternordner vertraut ist.
+  Start, ob der Ordner oder ein Elternordner vertraut ist; in einem git-Repository zählen nur der Ordner und seine
+  Elternordner bis zur Wurzel des Repositorys, denn weiter schaut `--bg` nicht; ein git-Worktree gilt auch über die
+  Wurzel seines Haupt-Repositorys als vertraut. Schlüssel ist der echte Pfad: einen über einen Symlink geschriebenen
+  beachtet Claude Code nicht. Ein Link auf das Home oder darüber wird abgelehnt (k149, live 2.1.355).
 - **Projekt-MCP-Server** (`.mcp.json`). Die Sitzung hängt sonst nach wenigen Sekunden am Dialog
-  „new MCP servers found". Hat der Ordner eine `.mcp.json`, liest das Plugin die offenen Server vor
+  „new MCP servers found". Hat der Ordner oder ein Ordner darüber eine `.mcp.json` (Claude Code
+  sucht bis zur Wurzel, über git-Grenzen und das Home hinweg, dem echten Pfad nach; k148), liest das Plugin die offenen Server vor
   dem Start aus `claude mcp list` im Ordner, nur die Zeilen „Pending approval" (die übrigen nennen
   Server des Nutzers mit Pfaden und werden nicht weitergegeben).
 
@@ -169,7 +173,9 @@ die git-Wurzel: das Engste, was der Nutzer bestätigt hat; es reicht für `--bg`
 MCP-Wahl wie der Dialog in `<Ordner>/.claude/settings.local.json` fest (`enabledMcpjsonServers`,
 mit `mcp: "disable"` `disabledMcpjsonServers`), dauerhaft, damit der nächste Start nicht wieder
 fragt. Das Ja gilt genau den gezeigten Servern: der bestätigende Aufruf gibt `mcp_servers` zurück,
-und weicht die Liste inzwischen ab, fragt `start` neu. Dann startet es ohne weiteres Zutun. Der
+und weicht die Liste inzwischen ab, fragt `start` neu. Dann startet es ohne weiteres Zutun. Ist nur ein
+Elternordner vertraut und kein git-Repository im Spiel, zählt die Freigabe der Server erst mit einem eigenen Schlüssel
+des Ordners; das Plugin trägt ihn dann mit ein, was nichts erweitert (k148). Der
 Ordner wird vorher normalisiert (`.`, `..`, doppelte `/`); in dieser Form ist er Schlüssel. Hermes nutzt dafür nie `terminal` oder tmux auf dem
 Rechner (k54).
 
@@ -410,6 +416,19 @@ Nachricht abgelehnt (k48); `claude_inbox answer` lehnt `allow` darauf ab, die An
 `deny` mit Text. MCP-Werkzeuge mit `requiresUserInteraction` übergehen ebenfalls jedes `allow`; die
 Sitzung bleibt an Claude Codes eigener Abfrage stehen, und Hermes meldet das als Hänger (§6.4
 Stufe 3).
+
+Eine eigene Sitzung, die wartet, ohne dass eine Abfrage von ihr im Spool liegt (k38, k56, k57):
+
+- **Sie fragt im Klartext** (`blocked` + `idle`, kein `waitingFor`): Sie hat ihren Zug mit einer Frage beendet. Hermes meldet
+  sie einmal je Frage als „wartet auf eine Antwort“, mit dem Ende der letzten Antwort (oder dem Hinweis, dass sie
+  nicht lesbar war); geantwortet wird mit `send`. Dahin führt auch `AskUserQuestion`: Der Watcher lehnt diese
+  Abfrage ohne Modell ab (k48), mit der Bitte, die Frage als Text zu stellen und den Zug zu beenden.
+- **Sie hängt an Claude Codes eigener Abfrage** (`waitingFor: "permission prompt"` in zwei Listen nacheinander): Der Hook hat
+  aufgegeben, oder Claude Code überging seine Antwort (oben). Hermes meldet das einmal als Hänger, mit
+  `claude attach <id>`, und erst wieder, wenn sie den Zustand verlassen hatte; ein neuer Watcher (nach einem
+  Neustart) kann denselben Hänger noch einmal melden.
+
+Der MCP-Dialog (6.1) wird für sich gemeldet; ein anderes `waitingFor` einer eigenen Sitzung meldet der Watcher nicht.
 
 ### 6.5 Rückmeldungen an den Maintainer
 

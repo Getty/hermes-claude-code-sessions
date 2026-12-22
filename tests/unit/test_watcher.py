@@ -2642,6 +2642,68 @@ def test_failed_finish_header_stays_within_the_cap_with_real_names(machine, fail
     assert any("issue with the selected model" in line for line in quoted), quoted
 
 
+# --- k99: the finished header says exactly what follows ------------------------------------------------
+
+NOTHING_TO_QUOTE = [pytest.param("", id="empty"), pytest.param("\x1b\x07\x00", id="control_characters"),
+                    pytest.param("\n\r\n", id="line_breaks"), pytest.param("\t \t", id="blanks")]
+
+
+def failed_finish(machine, monkeypatch, *, name, reply, host=HOST, entry_name=ENTRY.name, followed=False):
+    """The one finished text of a session that failed with this name and this last reply."""
+    from claude_code_sessions import transcript, watcher
+    monkeypatch.setattr(transcript, "read_result", lambda remote, session, n=3: ["Earlier.", reply])
+    hermes = FakeHermes()
+    entry = replace(ENTRY, name=entry_name, host=host)
+    if followed:
+        followed_by_hand(hermes, host=host, entry=entry)
+    else:
+        watcher.track(hermes.state, host, A_WORK.id, entry=entry, task=TASK, origin=ORIGIN)
+    machine([[A_WORK], [replace(A_FAILED, name=name)], []], host=host)
+    run_watcher(hermes, remote=Remote(host=host))
+    [text] = finished_texts(hermes)
+    return text
+
+
+@pytest.mark.parametrize("reply", NOTHING_TO_QUOTE)
+def test_finished_header_announces_no_reply_when_nothing_of_it_is_quoted(machine, monkeypatch, reply):
+    text = failed_finish(machine, monkeypatch, name="alpha-run", reply=reply)
+
+    assert assert_quoted(text, A_WORK.id) == ["alpha-run"]
+    head = text.split("\n")[0]
+    assert "last reply" not in head, head
+    assert "name follows" in head, head
+
+
+@pytest.mark.parametrize("name", [None, "", "\x1b\x07"], ids=["none", "empty", "control_characters"])
+def test_finished_header_of_a_session_without_a_name_does_not_announce_a_name(machine, monkeypatch, name):
+    text = failed_finish(machine, monkeypatch, name=name, reply="model gone")
+
+    assert assert_quoted(text, A_WORK.id) == ["model gone"]
+    head = text.split("\n")[0]
+    assert "name follows" not in head.lower(), "Hermes would read the first reply line as the name: %s" % head
+    assert "last reply" in head, "the quoted line is not announced as the reply: %s" % head
+
+
+@pytest.mark.parametrize("reply", NOTHING_TO_QUOTE)
+def test_finished_header_announces_nothing_when_nothing_is_quoted(machine, monkeypatch, reply):
+    text = failed_finish(machine, monkeypatch, name=None, reply=reply)
+
+    assert assert_quoted(text, A_WORK.id) == []
+    head = text.split("\n")[0]
+    assert "follows" not in head and "last reply" not in head, head
+
+
+@pytest.mark.parametrize("followed", [False, True], ids=["own", "followed"])
+@pytest.mark.parametrize("name,reply", [("alpha-run", "model gone"), ("alpha-run", ""), (None, "model gone"),
+                                        (None, "")], ids=["name_reply", "name_only", "reply_only", "neither"])
+def test_every_form_of_the_finished_header_stays_within_the_cap(machine, monkeypatch, name, reply, followed):
+    long_host, long_entry = "h" * 250, "e" * 250
+    text = failed_finish(machine, monkeypatch, name=name, reply=reply, host=long_host, entry_name=long_entry,
+                         followed=followed)
+
+    assert_quoted(text, A_WORK.id, host=shown(long_host))  # holds the 600 character cap
+
+
 # --- k102: following a session this Hermes did not start (architecture 6.8, k39 of the hub) ----------
 #
 # The test writer's choices (the worker builds to them; the interface is the card's):

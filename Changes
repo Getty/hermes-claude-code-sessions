@@ -19,7 +19,8 @@ Revision history for hermes-claude-code-sessions
     (5 s for permission requests, 60 s for the session listing); the plugin
     has no settings for them. A machine that does not answer is one log line
     per kind of failure and hour, and one when it is back; only an unexpected
-    error logs a traceback.
+    error logs a traceback. The header of a finished report announces only the
+    name and reply that are quoted below it.
   - Deliver a message to a session over a `claude -p` stream-json run: the
     message sits raw between BEGIN/END hccs-msg-<16hex> marker lines, the
     check that it arrived forgives CRs and trailing line breaks, and stray
@@ -52,18 +53,24 @@ Revision history for hermes-claude-code-sessions
     cannot be read is skipped and logged once, and the other requests are
     still judged; an input nested too deeply is shown cut.
   - Start checks, before it starts, whether the folder is trusted by the
-    host's Claude Code and whether project MCP servers (.mcp.json) wait for
-    approval. It asks once (confirm_needed: host, folder, command, model if
+    host's Claude Code and whether project MCP servers (.mcp.json, the
+    folder's own or a parent folder's) wait for approval. Inside a git
+    repository trust reaches a folder only from the folder up to the
+    repository's root (a worktree also counts its main repository's root), so
+    a new clone below a trusted folder is asked for; when trust is asked for a
+    link, the question names the real folder. A path with a control character
+    is refused. It asks once (confirm_needed: host, folder, command, model if
     set, mode, trust, servers; a claude_with_* command sends the task to
     another provider); after the user's yes the plugin answers both
     first-start dialogs on the host itself (the folder's
     hasTrustDialogAccepted in ~/.claude.json, the MCP choice in
     .claude/settings.local.json), so nobody opens the folder by hand. The yes
     covers what was shown; a change asks again. The home folder, / and its
-    parents are refused; the bypassPermissions disclaimer and a missing login
-    are reported clearly. A session still held by the MCP dialog is reported
-    instead of counted as working (start warning, inbox kind stuck). The
-    shipped skill forbids terminal or tmux on the host for these dialogs.
+    parents are refused, also through a link; the bypassPermissions disclaimer
+    and a missing login are reported clearly. A session still held by the MCP
+    dialog is reported instead of counted as working (start warning, inbox
+    kind stuck). The shipped skill forbids terminal or tmux on the host for
+    these dialogs.
   - The ssh_command setting (default ["ssh"], a program plus fixed arguments,
     e.g. Windows OpenSSH) sets the ssh every remote call uses; the hosts file
     is always <HERMES_HOME>/claude-code-sessions.yaml. An ssh program that is
@@ -85,8 +92,8 @@ Revision history for hermes-claude-code-sessions
   - Text sent to a remote command over ssh arrives as exactly its UTF-8,
     also when Hermes runs on Windows: the permission hook script and the
     answers reach the remote machine with LF line ends, so bash runs them.
-  - On Windows the ssh calls start without a console window, so Hermes
-    Desktop opens none per call.
+  - On Windows the ssh calls start with the flag that suppresses a console
+    window; windows were still seen there (k138).
   - claude_hosts add detects a Windows host (probe `uname -s`, Windows_NT
     from busybox-w32 counts too) and records its os and the Git for
     Windows bash found in the registry (REG_SZ values only, read as
