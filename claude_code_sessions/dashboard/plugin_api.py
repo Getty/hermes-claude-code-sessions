@@ -20,7 +20,8 @@
 - WebSocket `/events`: the same object as its first frame, then again whenever what a page shows
   changes, and the latest one again (from memory, no ssh) after `overview.TICK_S` without a frame, so
   the page can tell a quiet socket from a dead one. A connected socket is a viewer: the poll runs while
-  it is open.
+  it is open. A reload of the plugin is a new module copy with its own overview, so an open socket looks
+  the overview up again every `PUSH_CHECK_S` and moves over (card k121).
 
 Hermes imports this file as the lone module `hermes_dashboard_plugin_claude-code-sessions` (after
 the manifest name, `web_server_dashboard.py:1518`; no package, so no relative imports, 8f.3). It
@@ -111,6 +112,11 @@ def _tick_s() -> float:
     return importlib.import_module(_package().__name__ + ".overview").TICK_S
 
 
+def _socket_view():
+    """What an open socket looks up on every tick: the overview and its poll interval."""
+    return _overview(), _tick_s()
+
+
 def _read_overview() -> dict:
     found = _overview()
     found.touch()
@@ -126,19 +132,34 @@ async def get_overview():
         raise HTTPException(status_code=500, detail="%s: %s" % (type(exc).__name__, exc)) from None
 
 
-def _listed(host: str, session: str):
+def _listed(host: str, session: str, max_age_s: float | None = None):
     """`(overview, registry host, SessionInfo)` of `session` (short id, name or UUID) on `host`: the host
-    must be in the calling profile's registry (else 404, no ssh), the session one the host lists (the
-    overview's listing, reused while fresh; else 404). A host that does not answer is a 502."""
-    registry = importlib.import_module(_package().__name__ + ".registry")
+    must be in the calling profile's registry (else 404, no ssh), the session one the host lists (else 404).
+    The overview's listing is reused while younger than `max_age_s`, by default the poll's interval, so a page
+    reading on does not list the host more often than the poll does; a session a reused listing lacks may be
+    new: the host is asked once more (card k113).
+    A host that does not answer is a 502."""
+    package = _package().__name__
+    registry = importlib.import_module(package + ".registry")
+    overview = importlib.import_module(package + ".overview")
     found = _overview()
     known = registry.load(found.deps.registry_path).hosts.get(host)
     if known is None:
         raise HTTPException(status_code=404, detail="unknown host %r" % host)
-    answer = found.hosts(host=host)[0]
-    if answer.error is not None:
-        raise HTTPException(status_code=502, detail="%s: %s" % (host, answer.error))
-    info = next((i for i, _owner in answer.sessions if session in (i.id, i.name, i.session_id)), None)
+
+    def look(**how):
+        try:
+            answer = found.hosts(host=host, **how)[0]
+        except overview.UnknownHost as exc:   # removed since the check above
+            raise HTTPException(status_code=404, detail=str(exc)) from None
+        if answer.error is not None:
+            raise HTTPException(status_code=502, detail="%s: %s" % (host, answer.error))
+        info = next((i for i, _owner in answer.sessions if session in (i.id, i.name, i.session_id)), None)
+        return info, answer.reused
+
+    info, reused = look(max_age_s=overview.TICK_S if max_age_s is None else max_age_s)
+    if session and info is None and reused:
+        info, _reused = look(force=True)
     if not session or info is None:
         raise HTTPException(status_code=404, detail="%s lists no session %r" % (host, session))
     return found, known, info
@@ -175,7 +196,8 @@ def _read_attach(host: str, session: str) -> dict:
     built from the setting `ssh_command`, the registry host's os and the listed short id, quoted for the
     shell of the machine this backend runs on. Nothing runs it here."""
     attach = importlib.import_module(_package().__name__ + ".attach")
-    found, known, info = _listed(host, session)
+    overview = importlib.import_module(_package().__name__ + ".overview")
+    found, known, info = _listed(host, session, overview.REUSE_S)
     try:
         command = attach.attach_command(found.deps.hermes.ssh_command(), host, known.os, info.id,
                                         backend_os=attach.backend_os())
@@ -327,7 +349,7 @@ async def events(ws: WebSocket):
         return
     await ws.accept()
     try:
-        found = await asyncio.to_thread(_overview)
+        found, tick_s = await asyncio.to_thread(_socket_view)
     except Exception:
         log.warning("claude_code_sessions: the overview failed", exc_info=True)
         await ws.close(code=status.WS_1011_INTERNAL_ERROR)
@@ -338,6 +360,7 @@ async def events(ws: WebSocket):
         sent, payload = found.latest()   # this snapshot, or a newer one
         await ws.send_json(payload)
         sent_at = time.monotonic()
+        lookup_failed = False
         while True:
             try:
                 message = await asyncio.wait_for(ws.receive(), timeout=PUSH_CHECK_S)
@@ -345,8 +368,23 @@ async def events(ws: WebSocket):
                     return
             except TimeoutError:
                 pass
+            try:
+                now, tick_s = await asyncio.to_thread(_socket_view)
+                if now is not found:   # the plugin was reloaded: this viewer moves to the new overview
+                    old, found, sent = found, now, None   # `found` is the one the `finally` closes
+                    try:
+                        found.viewer_open()
+                    finally:
+                        old.viewer_close()
+                else:
+                    found.ensure_polling()   # stopped by an unload, allowed again
+                lookup_failed = False
+            except Exception:   # e.g. in the middle of a reload: go on with what we have, look again next tick
+                if not lookup_failed:
+                    log.warning("claude_code_sessions: an open socket could not look up the overview", exc_info=True)
+                lookup_failed = True
             seq, payload = found.latest()
-            if payload is not None and (seq != sent or time.monotonic() - sent_at >= _tick_s()):
+            if payload is not None and (seq != sent or time.monotonic() - sent_at >= tick_s):
                 await ws.send_json(payload)
                 sent, sent_at = seq, time.monotonic()
     except (WebSocketDisconnect, asyncio.CancelledError):

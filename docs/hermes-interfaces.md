@@ -714,23 +714,24 @@ reicht es weiter (`claude_code_sessions/__init__.py`, `command.py`). Werte am Pi
 | Klassische CLI, lokal | `"cli"` | `cli.py:1327-1331` | Zeilen ohne Codeblock |
 | Desktop, TUI über `slash.exec`/`command.dispatch` des `tui_gateway` | Quelle der Sitzung: `"desktop"` oder `"tui"` | `tui_gateway/methods_tools_plugin_commands.py:29`, `session_workdir.py:493-495`, `agent_factory.py:32-36` | Zeilen ohne Codeblock |
 | Messaging | `source.platform.value`: `"telegram"`, `"slack"`, `"discord"`, … | `gateway/run_inbound_hooks.py:403-407` | ein Codeblock |
-| Lokale Sitzung am Sitzungs-Gateway (Session Authority) | `"local"` | `gateway/session_commands.py:260` → `run_inbound_hooks.py:375-407`; `Platform.LOCAL`, `gateway/config.py:241` | ein Codeblock (siehe unten) |
+| Lokale Sitzung am Sitzungs-Gateway (Session Authority) | `"local"` | `gateway/session_commands.py:260` → `run_inbound_hooks.py:375-407`; `Platform.LOCAL`, `gateway/config.py:241` | Zeilen ohne Codeblock (siehe unten) |
 | unbekannter Wert, `""`, `None`, kein Schlüsselwort | | | ein Codeblock (sicherer Ausfall) |
 
 - **Codeblock:** ```` ``` ```` erste und letzte Zeile; jeder Backtick der Antwort wird zu U+02CB (der eigene Text des
   Plugins hat keinen), damit fremder Text den Block weder öffnen noch schließen kann.
-- **Ohne Codeblock** (`cli`, `tui`, `desktop`): die Oberflächen zeigen eine Befehlsantwort als reinen Text (unten),
-  Backticks bleiben, damit ein kopierter Name oder Ordner der echte ist.
+- **Ohne Codeblock** (`cli`, `tui`, `desktop`, `local`): die Oberflächen zeigen eine Befehlsantwort als reinen Text
+  (unten), Backticks bleiben, damit ein kopierter Name oder Ordner der echte ist.
 - **Auf jeder Oberfläche** ist kein Bild-Tag in der Antwort: `![` wird `! [`, `<img` (jede Schreibung) `< img`, über
   die ganze Antwort, weil ein Tag über zwei Felder einer Zeile oder zwei Zeilen reichen kann (Name `![a`, Ordner
   `b](http://…/x.png)`). Beide Muster am Pin brauchen die zwei Zeichen direkt nebeneinander, so wie jeder Markdown-
   und HTML-Parser; das Leerzeichen lässt den Text lesbar. Ausgeführt: `tests/contract/test_command_contract.py`
   prüft jede Antwort mit den Mustern des Pins.
-- **`"local"` (offen):** Am Sitzungs-Gateway ruft ein in einer lokalen Sitzung getippter Plugin-Befehl den Handler
-  über denselben Weg wie Messaging, mit `platform="local"`, und gibt die Rückgabe unverändert als `output` zurück
+- **`"local"` (entschieden, k120: Zeilen ohne Codeblock):** Am Sitzungs-Gateway ruft ein in einer lokalen
+  Sitzung getippter Plugin-Befehl den Handler über denselben Weg wie Messaging, mit `platform="local"`, und gibt die Rückgabe unverändert als `output` zurück
   (`gateway/session_commands.py:563`, kein Adapter, kein `extract_images`; gelesen). Welche Clients diesen Weg nehmen
   (wohl Desktop über `native_dial`, `apps/desktop/src/api/canonical-protocol.ts:1-3`, und die klassische CLI am geteilten
-  Gateway, `hermes_cli/gateway_plugin_commands.py:152`), ist nur gelesen; dort sind die Zaunzeilen sichtbar.
+  Gateway, `hermes_cli/gateway_plugin_commands.py:152`), ist nur gelesen, nicht ausgeführt. Sie zeigen die Ausgabe als
+  reinen Text, Zaunzeilen wären dort sichtbar; deshalb steht `local` in `PLAIN_TEXT_SURFACES` (`command.py`).
 
 "ausgeführt" in den Punkten unten heißt: eine Antwort im Codeblock mit Link, Bild, Hervorhebung, `<!channel>`,
 `MEDIA:`-Tag, vorhandenem lokalem Pfad, `|` und `$$` lief durch die genannten Funktionen am Pin

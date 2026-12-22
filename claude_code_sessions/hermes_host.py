@@ -178,7 +178,7 @@ class HermesHost:
         with _lock:
             _loaded += 1
         from . import overview
-        overview.allow_polls()  # a reload after an unload: the page's poll may run again
+        overview.allow_polls(self.registry_path)  # a reload after an unload: the page's poll may run again
 
     # --- configuration and state ---------------------------------------------------------------
 
@@ -241,8 +241,8 @@ class HermesHost:
             self._spawned.discard(future)
 
     def _unload(self) -> None:
-        """`ctx.on_unload` callback. Stops the overview's polls (also those a page still open holds;
-        card k117), cancels this host's tasks; the last host stops the loop."""
+        """`ctx.on_unload` callback. Stops the poll of this profile's overview (also one a page still open
+        holds; cards k117, k122), cancels this host's tasks; the last host stops the loop."""
         global _loaded
         with _lock:
             if self._unloaded:
@@ -251,7 +251,7 @@ class HermesHost:
             _loaded -= 1
             last = _loaded <= 0
         from . import overview
-        overview.stop_polls()
+        overview.stop_polls(self.registry_path)
         with self._spawned_lock:
             spawned = list(self._spawned)
         for future in spawned:
@@ -381,15 +381,17 @@ class _HomeState:
         self._state = state
         self._in_home = in_home
         self._taken_over = False
+        self._take_over_lock = threading.Lock()   # a second thread's first access waits for the copy (k134)
 
     def _take_over(self) -> None:
-        if self._taken_over:
-            return
-        self._taken_over = True   # tried once per PageHost; a failure leaves the state it has
-        try:
-            self._in_home(_take_over_state, self._state)
-        except Exception:
-            log.warning("claude_code_sessions: taking over the state of %s failed", OLD_PLUGIN_ID, exc_info=True)
+        with self._take_over_lock:
+            if self._taken_over:
+                return
+            try:
+                self._in_home(_take_over_state, self._state)
+            except Exception:
+                log.warning("claude_code_sessions: taking over the state of %s failed", OLD_PLUGIN_ID, exc_info=True)
+            self._taken_over = True   # tried once per PageHost; a failure leaves the state it has
 
     def get(self, key: str, default: Any = None) -> Any:
         self._take_over()

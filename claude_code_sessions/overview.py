@@ -11,8 +11,10 @@ tools call it after anything that changes what a listing shows).
 ssh runs only when someone looks (architecture 6.9): a call (`list`, the command) asks once;
 the page keeps a background poll going (`TICK_S`) while a socket viewer is connected or its last
 `GET` is younger than `VIEWER_LEASE_S`. The poll thread ends by itself when nobody looks, and when the
-plugin unloads (`stop_polls`, from `HermesHost`'s unload callback; card k117): then no poll starts, also
-for a page still open, until the plugin is loaded again (`allow_polls`).
+plugin unloads (`stop_polls`, from `HermesHost`'s unload callback; card k117): then no poll of that
+profile's overview starts, also for a page still open, until the plugin is loaded again (`allow_polls`).
+The stop holds in this module copy only (card k122): Hermes loads each profile's plugin as its own copy,
+and the page is served by the first profile's.
 
 The module calls `sessions`, `watcher` and the tools' per-host home cache through their modules,
 so the tests can replace them. Nothing here touches Hermes: the caller hands in `deps`, which is
@@ -40,6 +42,10 @@ VIEWER_LEASE_S = 60     # a GET keeps the poll going this long
 KIND = "claude"         # room for a second kind of session (architecture 6.9); nothing else is built
 
 
+class UnknownHost(ValueError):
+    """The registry has no such host (any more)."""
+
+
 @dataclass
 class HostAnswer:
     """One host's part of an overview: its sessions with the entry each belongs to, or the error."""
@@ -47,6 +53,7 @@ class HostAnswer:
     error: str | None = None
     last_good_at: int | None = None     # wall ms of this host's last good answer in this process
     sessions: list[tuple[sessions.SessionInfo, str | None]] = field(default_factory=list)
+    reused: bool = False                # an earlier answer, the host was not asked for this one
 
 
 def _daemon(fn: Callable[[], Any], name: str) -> None:
@@ -71,9 +78,10 @@ class _Query:
         _daemon(lambda: self._ask(deps, alias, entries), "claude_code_sessions-ask-%s" % alias)
 
     def _ask(self, deps, alias: str, entries: list[registry.Entry]) -> None:
-        # The hosts' homes are kept by the tools: one question per host and process, shared with them.
-        from . import tools
         try:
+            # The hosts' homes are kept by the tools: one question per host and process, shared with them.
+            # Inside the try: during a plugin reload the import itself can fail.
+            from . import tools
             remote = deps.remote(alias)
             self.listing = sessions.list_sessions(remote)
             self.home = tools._home(remote, entries)
@@ -110,9 +118,11 @@ class Overview:
 
     # --- asking the hosts ----------------------------------------------------------------------
 
-    def hosts(self, *, host: str | None = None, entry: str | None = None, force: bool = False) -> list[HostAnswer]:
+    def hosts(self, *, host: str | None = None, entry: str | None = None, force: bool = False,
+              max_age_s: float | None = None) -> list[HostAnswer]:
         """Every host of the registry in its order (only `host`, or only the host of `entry` with that
-        entry's sessions), each with its sessions and the entry they belong to, or its error."""
+        entry's sessions), each with its sessions and the entry they belong to, or its error. A good answer
+        younger than `max_age_s` (default REUSE_S) is reused, an error only while younger than REUSE_S."""
         reg = registry.load(self.deps.registry_path)
         only = None
         if entry is not None:
@@ -122,16 +132,16 @@ class Overview:
             aliases = [only.host]
         elif host is not None:
             if host not in reg.hosts:
-                raise ValueError("unknown host %r" % host)
+                raise UnknownHost("unknown host %r" % host)
             aliases = [host]
         else:
             aliases = list(reg.hosts)
-        answered = self._ask(aliases, reg, force)
+        answered = self._ask(aliases, reg, force, max_age_s)
         out = []
         for alias in aliases:
-            query, error, last_good = answered[alias]
+            query, error, last_good, reused = answered[alias]
             if error is not None:
-                out.append(HostAnswer(alias, error=error, last_good_at=last_good))
+                out.append(HostAnswer(alias, error=error, last_good_at=last_good, reused=reused))
                 continue
             entries = [only] if only else [e for e in reg.entries.values() if e.host == alias]
             matched = []
@@ -139,20 +149,21 @@ class Overview:
                 owner = next((e.name for e in entries if sessions.sessions_for(e, [info], query.home)), None)
                 if only is None or owner is not None:
                     matched.append((info, owner))
-            out.append(HostAnswer(alias, last_good_at=last_good, sessions=matched))
+            out.append(HostAnswer(alias, last_good_at=last_good, sessions=matched, reused=reused))
         return out
 
-    def _ask(self, aliases: list[str], reg: registry.Registry, force: bool) -> dict:
-        """alias -> (query, error, last good wall ms): reused, or asked now, all hosts together."""
+    def _ask(self, aliases: list[str], reg: registry.Registry, force: bool, max_age_s: float | None) -> dict:
+        """alias -> (query, error, last good wall ms, reused): reused, or asked now, all hosts together."""
         deadline_s = HOST_DEADLINE_S if self._deadline_s is None else self._deadline_s
         deadline = time.monotonic() + deadline_s   # real time: the threads wait in real time
         now = self._clock()
+        good_s = REUSE_S if max_age_s is None else max_age_s
         kept, waiting = {}, {}
         with self._lock:
             generation = self._generation
             for alias in aliases:
                 answer = self._answers.get(alias)
-                if not force and answer is not None and now - answer[0] < REUSE_S:
+                if not force and answer is not None and now - answer[0] < (good_s if answer[2] is None else REUSE_S):
                     kept[alias] = answer
                     continue
                 query = self._asking.get(alias)
@@ -179,7 +190,7 @@ class Overview:
                     self._answers[alias] = kept[alias]
             for alias in aliases:
                 _at, query, error = kept[alias]
-                out[alias] = (query, error, self._last_good.get(alias))
+                out[alias] = (query, error, self._last_good.get(alias), alias not in waiting)
         return out
 
     def invalidate(self) -> None:
@@ -253,9 +264,9 @@ class Overview:
         return self._viewers > 0 or (self._touched is not None and self._clock() - self._touched < VIEWER_LEASE_S)
 
     def ensure_polling(self) -> None:
-        """Start the background poll unless one runs or the plugin is unloaded."""
+        """Start the background poll unless one runs or this profile's plugin is unloaded."""
         with self._lock:
-            if self._polling or _stopped:
+            if self._polling or self._stopped():
                 return
             self._polling = True
         try:
@@ -265,13 +276,16 @@ class Overview:
                 self._polling = False
             raise
 
+    def _stopped(self) -> bool:
+        return str(self.deps.registry_path) in _stopped_paths
+
     def poll_loop(self) -> None:
         """Ask every host each TICK_S while someone looks; ends by itself when nobody does, and at the
         next tick after `stop_polls`."""
         try:
             while True:
                 with self._lock:
-                    if _stopped or not self._wanted():  # under the lock: a viewer arriving now starts a new loop
+                    if self._stopped() or not self._wanted():  # under the lock: a viewer arriving now starts a new loop
                         self._polling = False
                         return
                 try:
@@ -297,7 +311,7 @@ def _session(host: str, info: sessions.SessionInfo, owner: str | None, wall_ms: 
 
 _overviews: dict[str, Overview] = {}
 _overviews_lock = threading.Lock()
-_stopped = False    # the plugin is unloaded: no poll runs (stop_polls, allow_polls)
+_stopped_paths: set[str] = set()    # registry paths whose plugin is unloaded: no poll runs (stop_polls, allow_polls)
 
 
 def for_deps(deps) -> Overview:
@@ -311,25 +325,23 @@ def for_deps(deps) -> Overview:
         return found
 
 
-def stop_polls() -> None:
-    """The plugin unloads: every Overview's poll ends at its next tick, held leases or not, and none starts
-    until `allow_polls`. A host question already running finishes. Calls (`list`, the command, a GET) still ask."""
-    global _stopped
+def stop_polls(registry_path) -> None:
+    """The plugin of the profile with this registry unloads: the poll of its Overview ends at its next tick,
+    held leases or not, and none starts until `allow_polls`; other profiles' polls go on (k122). A host
+    question already running finishes. Calls (`list`, the command, a GET) still ask."""
     with _overviews_lock:
-        _stopped = True
+        _stopped_paths.add(str(registry_path))
 
 
-def allow_polls() -> None:
-    """The plugin is loaded (again): a lease starts the poll as before."""
-    global _stopped
+def allow_polls(registry_path) -> None:
+    """The plugin of that profile is loaded (again): a lease starts the poll as before."""
     with _overviews_lock:
-        _stopped = False
+        _stopped_paths.discard(str(registry_path))
 
 
 def reset() -> None:
     """Forget every Overview and allow polls again (tests). A poll thread of a forgotten one ends with its
     lease."""
-    global _stopped
     with _overviews_lock:
         _overviews.clear()
-        _stopped = False
+        _stopped_paths.clear()

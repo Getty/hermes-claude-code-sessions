@@ -13,8 +13,10 @@ from sessions and hosts the user does not control:
 
 - "cli" (cli.py:1327-1331 at the pin), "desktop" and "tui" (the session's source,
   tui_gateway/methods_tools_plugin_commands.py:29 with session_workdir.py:493-495 and
-  agent_factory.py:32-36) show a command reply as plain text: the lines above, as they are,
-  backticks included, so a name or folder copied from the line is the real one.
+  agent_factory.py:32-36), and "local" (a local session on the gateway's session authority,
+  gateway/session_commands.py:248-263, Platform.LOCAL; card k120) show a command reply as plain
+  text: the lines above, as they are, backticks included, so a name or folder copied from the line
+  is the real one.
 - Every other value (messaging: "telegram", "slack", "discord", ... from
   gateway/run_inbound_hooks.py:403-407), an unknown one, "" and a missing keyword: ONE fenced code
   block, "```" on the first and the last line. Outside a fence the messaging adapters render the text
@@ -49,7 +51,7 @@ DESCRIPTION = "Show the Claude Code sessions on every host, or on one host"
 
 FENCE = "```"
 BACKTICK_STAND_IN = "\u02cb"  # MODIFIER LETTER GRAVE ACCENT: no parser's markup, so no fence from foreign text
-PLAIN_TEXT_SURFACES = ("cli", "tui", "desktop")  # Hermes' `platform` values that show a reply as plain text
+PLAIN_TEXT_SURFACES = ("cli", "tui", "desktop", "local")  # Hermes' `platform` values that show a reply as plain text
 
 
 def claude_sessions(raw_args, deps, platform=None) -> str:

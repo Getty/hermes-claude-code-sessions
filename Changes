@@ -71,7 +71,8 @@ Revision history for hermes-claude-code-sessions
     newline in an alias, entry name or model of the hosts file is rejected.
     Writes to that file within one process take turns, and a replace refused
     because the file is open (Windows) is retried; two processes can still
-    lose a change.
+    lose a change. A saved hosts file keeps its own line ending; one with
+    mixed endings is saved as LF.
   - A question a session started by Hermes asks the user (AskUserQuestion)
     is denied without a model call, with the instruction to ask in plain
     text and end the turn; the denial tells it that Hermes answers on the
@@ -175,7 +176,9 @@ Revision history for hermes-claude-code-sessions
     the approved session goes on; a deny with a message keeps it in plan mode.
     claude_inbox answer refuses allow on AskUserQuestion, which Claude Code
     would ignore: the user's answer goes as a deny with the text. Checked live
-    with Claude Code 2.1.345.
+    with Claude Code 2.1.345. An allow carries no message to the session:
+    claude_inbox answer says so when one was given, and names claude_sessions
+    send.
   - The permission judge sees every field of a request except
     description, quoted as JSON, and a request goes to the user as a
     doubt, without a model call, when the tool is unknown (MCP tools,
@@ -227,20 +230,21 @@ Revision history for hermes-claude-code-sessions
   - Sessions page: a click on a tile opens the session's conversation, read
     from the session's transcript on its host: what you and Claude wrote,
     slash commands, shell lines, messages from other sessions and short
-    notices, with tool calls in a row folded into one line that opens to
-    each call, its input and result. It shows the last 10 messages, "Show
-    older messages" brings more up to the last 100 without moving you,
-    starts at the bottom and stays there while it reads on (unless you
-    scrolled up), and keeps the newest 300 entries; opened rows stay open.
-    Everything is plain text. Opening a long session does not crash Hermes
-    Desktop.
-  - /claude-sessions in a chat shows the overview as text: one block per
-    host, each session on one line with id, name, state, age, own, followed
-    or foreign, folder and entry. /claude-sessions <host> shows only that
-    host. It works in the CLI, Desktop and the messaging gateway. In a
-    messaging chat the answer is one code block, so a session name cannot
-    show as a link; the CLI, the TUI and Desktop show plain lines. Image
-    tags in a name or folder are broken on every surface.
+    notices, with tool calls in a row folded into one line that opens to each
+    call, its input and result. It shows the last 10 messages, "Show older
+    messages" brings more up to the last 100 without moving you, starts at the
+    bottom and stays there while it reads on (unless you scrolled up), and
+    keeps the newest 300 entries; opened rows stay open. Everything is plain
+    text. Opening a long session does not crash Hermes Desktop. An open
+    conversation asks its host for the session list no more often than the
+    overview does.
+  - /claude-sessions in a chat shows the overview as text: one block per host,
+    each session on one line with id, name, state, age, own, followed or
+    foreign, folder and entry. /claude-sessions <host> shows only that host.
+    It works in the CLI, Desktop and the messaging gateway. In a messaging
+    chat the answer is one code block, so a session name cannot show as a
+    link; the CLI, the TUI, Desktop and a local session on the gateway show
+    plain lines. Image tags in a name or folder are broken on every surface.
   - Sessions page: work in an open session. Send delivers what you typed as
     your own words and shows the reply; a message that did not demonstrably go
     out is reported and keeps your text. Stop session asks first in a dialog
@@ -258,9 +262,11 @@ Revision history for hermes-claude-code-sessions
     of the machine Hermes runs on; under PowerShell every word but the
     program and its options is in single quotes) with a Copy button and
     the hint that the terminal opens with Ctrl+`. Not exercised on Windows.
-  - Switching the plugin off ends the overview's background polling at its
-    next tick, also while a page is still open; ssh is no longer asked
-    every 10 s after that. Loading the plugin again lets it poll again.
+  - Switching the plugin off in the start profile ends that profile's
+    background polling at its next tick, also while a page is still open;
+    other profiles' pages go on. Switching it off in another profile leaves
+    that profile's open page polling. A page left open across a reload of the
+    plugin gets fresh data again without a click.
   - The plugin is called claude-code-sessions (shown as Claude Code
     Sessions): its folder under plugins/, plugins.enabled, plugins.entries,
     the route /api/plugins/claude-code-sessions/, the Desktop switch, the
@@ -279,6 +285,8 @@ Revision history for hermes-claude-code-sessions
   - claude_hosts add and scan stop after 300 s over all their ssh calls, below
     Hermes' 420 s tool deadline: add saves nothing when a check before saving
     runs out and names the step; cut later, the host is saved and the answer
-    says what is missing. Not exercised on Windows.
+    says what is missing. claude_sessions open has the same 300 s over all
+    hosts together; a host cut off or no longer asked is listed under errors.
+    Not exercised on Windows.
   - claude_sessions result takes host + session, as stop and remove do. Not
     exercised on Windows.

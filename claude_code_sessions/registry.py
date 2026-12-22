@@ -7,6 +7,7 @@ take turns (`_write_lock`); two processes that write at the same moment can stil
 """
 from __future__ import annotations
 
+import io
 import os
 import re
 import tempfile
@@ -314,9 +315,23 @@ def _replace(tmp: str, path: Path) -> None:
     os.replace(tmp, path)
 
 
+def _line_ending(path: Path) -> str:
+    """The line ending `path` is saved with: CRLF when every line of the file has it, else LF (k124)."""
+    try:
+        raw = path.read_bytes()
+    except FileNotFoundError:
+        return "\n"
+    crlf = raw.count(b"\r\n")
+    return "\r\n" if crlf and crlf == raw.count(b"\n") else "\n"
+
+
 def _write(path: Path, doc: CommentedMap) -> None:
-    """Validate the document, then replace `path` atomically (temp file in the same folder)."""
+    """Validate the document, then replace `path` atomically (temp file in the same folder). The file keeps
+    its own line ending."""
     _build(doc)
+    eol = _line_ending(path)
+    text = io.StringIO()
+    _yaml().dump(doc, text)
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         mode = os.stat(path).st_mode & 0o7777
@@ -327,8 +342,8 @@ def _write(path: Path, doc: CommentedMap) -> None:
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     try:
         os.chmod(tmp, mode)
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            _yaml().dump(doc, f)
+        with os.fdopen(fd, "w", encoding="utf-8", newline=eol) as f:
+            f.write(text.getvalue().replace("\r\n", "\n"))  # ruamel keeps the CR of a CRLF file in its comments
             f.flush()
             os.fsync(f.fileno())
         _replace(tmp, path)

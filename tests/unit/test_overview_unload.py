@@ -77,6 +77,7 @@ def wait_for(condition, seconds=3.0):
 
 @pytest.fixture
 def rig(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))   # k122: the HermesHost's registry is the watched one
     path = tmp_path / "claude-code-sessions.yaml"
     path.write_text(REGISTRY, encoding="utf-8")
     deps = SimpleNamespace(hermes=SimpleNamespace(state=Store()), registry_path=path,

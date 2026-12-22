@@ -124,7 +124,7 @@ Hermes-Profil; das Plugin liest sie bei jedem Aufruf neu, schreibt nur über eig
 prüft vor dem Schreiben, erhält Kommentare und lehnt ab statt zu raten, wenn die Datei ungültig
 ist. Gebaut: `<HERMES_HOME>/claude-code-sessions.yaml`, fest, keine Einstellung dafür (k25);
 Bibliothek `ruamel.yaml`. Schreiber eines Prozesses wechseln sich ab, und ein Ersetzen, das an einer offenen
-Datei scheitert (Windows), wird kurz wiederholt; zwischen Prozessen gibt es keine Sperre (k45).
+Datei scheitert (Windows), wird kurz wiederholt; zwischen Prozessen gibt es keine Sperre (k45). Die Datei behält ihre Zeilenenden, gemischte werden LF (k124).
 
 ## 6 Abläufe
 
@@ -361,6 +361,9 @@ steht es nur im Log. Bei Sitzungen, die außerhalb von Hermes enden, räumt es n
 nicht antwortet, ist eine Logzeile je Art des Fehlers und Stunde, seine Rückkehr eine; nur ein unerwarteter
 Fehler bringt einen Traceback (k87).
 
+Ein „erlauben“ trägt keine Nachricht an die Sitzung (Claude Code nimmt einen Text nur beim Ablehnen); das Ergebnis von
+`claude_inbox answer` sagt es und nennt `send` (k71).
+
 Kommt eine Art Abfrage wiederholt bei Hermes an, ist das ein Hinweis, die Regel im Projekt
 nachzutragen; Hermes schlägt das dem Maintainer vor, statt sie selbst zu behalten **[Vorschlag]**.
 
@@ -589,7 +592,11 @@ Backend-Teils alle 10 s ab (Takt), je Rechner mit 15 s Frist; ohne Besucher ende
 Watcher bleibt, wie er ist; er fragt nur seine Rechner ab, und die Seite braucht ihn nicht.
 `list` und `/claude-sessions` fragen beim Aufruf ab; ein Ergebnis, das jünger als 5 s ist, wird
 wiederverwendet. Grund: die Vorgabe aus §2 (keine Kosten, wenn nichts geschieht) gilt auch für die
-Seite; 10 s reichen, um „wartet auf Freigabe" zu sehen, ohne die Rechner zu belasten.
+Seite; 10 s reichen, um „wartet auf Freigabe" zu sehen, ohne die Rechner zu belasten. Das Mitlesen eines
+Transkripts nimmt eine Liste, die höchstens 10 s alt ist; fehlt die Sitzung darin, wird einmal neu gefragt, bevor es
+404 gibt (k113). Ein offener Socket folgt einem Neuladen des Plugins und stößt das Abfragen wieder an (k121); ein
+Entladen hält nur die Abfragen des eigenen Profils an (k122). Offen: Wird das Plugin in einem anderen Profil als dem
+Startprofil abgeschaltet, fragt dessen noch offene Seite weiter.
 
 **Push.** Der Backend-Teil schickt die ganze Übersicht über `ctx.socket('/events')` (eine
 WebSocket-Route des Plugins), sobald sie sich ändert, und einmal beim Verbinden; die Seite pollt dann
@@ -669,7 +676,7 @@ und Gateway-Chats (Telegram als `/claude_sessions`, Slack nur als `/hermes claud
 Ob er in Hermes Mobile erscheint, ist offen (dort nicht prüfbar). Namen und Ordner der Sitzungen sind
 fremder Text (6.9): Wo Hermes die Antwort als Markdown ausgibt (Telegram, Slack, Discord, jede
 unbekannte oder fehlende `platform`), steht sie in einem einzigen Codeblock, Backticks werden zu
-U+02CB; auf CLI, TUI und Desktop (`platform` `cli`, `tui`, `desktop`), die die Antwort als reinen Text
+U+02CB; auf CLI, TUI und Desktop (`platform` `cli`, `tui`, `desktop`, `local`; k120), die die Antwort als reinen Text
 zeigen, bleibt sie ohne Codeblock. Auf jeder Oberfläche bricht das Plugin Bild-Tags (`![` → `! [`,
 `<img` → `< img`), weil Hermes' Gateway sie auch aus Codeblöcken als Bild verschickt (k114,
 §8f.5a).
@@ -850,7 +857,8 @@ Eintrags hängen an Zeile, Art und Kennung, nicht an der Stelle (k133).
 darum eine Frist von 300 s über alle ihre ssh-Aufrufe zusammen (`Remote.deadline`). Läuft sie bei `add`
 vor dem Speichern ab, ist das Ergebnis `error` mit dem Schritt, gespeichert wird nichts; beim Prüfen des
 Botenbefehls wird der Rechner mit `messenger_ok: false` und dem Grund gespeichert; in der Suche ist er
-gespeichert, und `scan_error` nennt `scan` als nächsten Schritt.
+gespeichert, und `scan_error` nennt `scan` als nächsten Schritt. `open` hat dieselbe Frist über alle Rechner
+zusammen; ein abgeschnittener oder nicht mehr gefragter steht mit dem Grund in `errors` (k140).
 
 ### 7.1 Befehle erkennen [Entscheidung]
 

@@ -39,6 +39,7 @@ Decisions of the test writer (not of the maintainer); the worker takes these nam
   (tests/conftest.py calls it around every test).
 """
 import json
+import sys
 import threading
 import time
 from pathlib import Path
@@ -318,6 +319,24 @@ def test_a_host_that_errors_shows_the_error_and_the_time_of_its_last_good_answer
     parts.world.answers["box2"] = [S_G]
     again = rows(ov.snapshot())["box2"]
     assert again["reachable"] is True and again["error"] is None and again["lastGoodAt"] == int(parts.clock.wall() * 1000)
+
+
+def test_a_failing_import_of_tools_ends_the_query_with_an_error_for_that_host(parts, monkeypatch):
+    """A plugin reload can make `from . import tools` fail on the query's thread: the host is reported at
+    once, not after the deadline, and is asked again afterwards."""
+    import claude_code_sessions
+    from claude_code_sessions import tools  # noqa: F401 - loaded, so that the undo restores it
+
+    ov = parts.make(host_deadline_s=10)
+    with monkeypatch.context() as reload:
+        reload.setitem(sys.modules, "claude_code_sessions.tools", None)
+        reload.delattr(claude_code_sessions, "tools")
+        started = time.monotonic()
+        box1 = rows(ov.snapshot(host="box1"))["box1"]
+        elapsed = time.monotonic() - started
+    assert elapsed < 5, "the query hung for %.1f s, to the deadline" % elapsed
+    assert box1["reachable"] is False and "claude_code_sessions.tools" in box1["error"], box1
+    assert rows(ov.snapshot(host="box1", force=True))["box1"]["reachable"] is True
 
 
 # --- reuse ---------------------------------------------------------------------------------

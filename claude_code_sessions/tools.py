@@ -54,8 +54,9 @@ TOOLSET = "claude_code_sessions"
 # messenger need their share of that.
 REPLY_WAIT_CAP_S = 300
 
-# The bound over all ssh calls of `claude_hosts` `add` together, and over those of `scan` (k44), below the
-# same 420 s: the calls' own timeouts add up to more on a slow or large host.
+# The bound over all ssh calls of `claude_hosts` `add` together, over those of `scan` (k44) and over those of
+# `claude_sessions` `open` on all hosts (k140), below the same 420 s: the calls' own timeouts add up to more
+# on a slow or large host, or on several.
 ADD_DEADLINE_S = 300
 
 # Decisions shown by `claude_inbox permissions` unless `limit` says otherwise; the protocol keeps
@@ -898,9 +899,11 @@ def _sessions_open(args: dict, deps: Deps) -> dict:
     discovery.find_project([], project)  # checks the name (ValueError) before any ssh
     reg = registry.load(deps.registry_path)
     matches, errors = [], []
+    deadline = time.monotonic() + ADD_DEADLINE_S  # over all hosts: one it cuts or leaves out is an error (k140)
     for host in reg.hosts.values():
         try:
-            found = discovery.find_project([(host, deps.remote(host.alias))], project)
+            remote = dataclasses.replace(deps.remote(host.alias), deadline=deadline)
+            found = discovery.find_project([(host, remote)], project)
         except Exception as exc:  # one host down must not hide the others
             errors.append({"host": host.alias, "error": "%s: %s" % (host.alias, exc)})
             continue
@@ -1001,7 +1004,11 @@ def _inbox_answer(args: dict, deps: Deps) -> dict:
         judge.log_decision(state, request, judge.Verdict(decision, message or "vom Maintainer entschieden"),
                            by="maintainer")
     watcher.discard(state, [doubt["id"]])
-    return {"status": "ok", "id": doubt["id"], "decision": decision}
+    out = {"status": "ok", "id": doubt["id"], "decision": decision}
+    if decision == "allow" and message:  # Claude Code takes a hook's `message` with a deny only (k71)
+        out["note"] = ("Erlaubt, aber die message hat die Sitzung nicht erreicht: ein allow trägt keine Nachricht. "
+                       "Soll die Sitzung sie bekommen, mit claude_sessions send schicken.")
+    return out
 
 
 # --- dispatch --------------------------------------------------------------------------------
@@ -1226,7 +1233,8 @@ SCHEMAS: dict[str, dict] = {
         ["list", "permissions", "answer"],
         {"id": {"type": "string", "description": "answer: event id or request id"},
          "decision": {"type": "string", "enum": ["allow", "deny"]},
-         "message": {"type": "string", "description": "answer: optional note for the session"},
+         "message": {"type": "string", "description": "answer: optional note; only a deny carries it to the "
+                                                      "session"},
          **_BASIS,
          "limit": {"type": "integer", "description": "permissions: how many recent decisions (default %d)"
                                                      % DECISIONS_SHOWN}}),
