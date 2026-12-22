@@ -9,8 +9,12 @@ running, so any way of noticing it (the spool, the state) can satisfy these test
 clock.
 """
 import asyncio
+import importlib
 
 import pytest
+
+import plugin_copy
+import test_stop_drops_requests as stop_world
 
 from claude_code_sessions import permissions, sessions, tools, watcher
 from claude_code_sessions.remote import RemoteError
@@ -71,6 +75,18 @@ def test_a_down_host_whose_ssh_words_change_stays_one_line(passes):
                    "kex_exchange_identification: Connection closed by remote host") * 3:
         passes.go(RemoteError(HOST, "unreachable", detail))
     assert len(passes.lines()) == 1
+
+
+def test_errors_that_never_repeat_do_not_grow_the_memory_without_bound(passes):
+    for n in range(watcher.MAX_SAID * 3):
+        word = "".join(chr(ord("a") + int(digit)) for digit in str(n))   # digits alone would count as the same
+        passes.go(SessionError("odd " + word), seconds=1)
+    assert len(passes.watcher._said) <= watcher.MAX_SAID + 1
+    assert len(passes.lines()) == watcher.MAX_SAID + 1   # beyond the bound: one line for the type
+    passes.go(ValueError("new type"), seconds=1)
+    assert len(passes.lines()) == 1
+    passes.go(SessionError("later"), seconds=4000)
+    assert len(passes.watcher._said) == 1 and len(passes.lines()) == 1
 
 
 # --- (2) a doubt judged while its session is stopped or removed -----------------------------------
@@ -156,3 +172,44 @@ def test_stopping_another_session_meanwhile_keeps_the_doubt(rig, monkeypatch):
     assert ran
     assert [e["request_id"] for e in events(rig.hermes, "doubt")] == ["req-1"]
     assert len(rig.hermes.doubts) == 1
+
+
+def test_a_stop_through_another_module_copy_reaches_the_running_pass(rig, monkeypatch):
+    plugin_copy.load("hccs_k146_copy")
+    try:
+        other = importlib.import_module("hccs_k146_copy.watcher")
+        assert other is not watcher
+        ran = meanwhile(monkeypatch, rig.hermes, "ask_model",
+                        lambda: other.discard_doubts(rig.hermes.state, HOST, A_WORK.id))
+        rig.judge_pass()
+    finally:
+        plugin_copy.evict("hccs_k146_copy")
+    assert ran and events(rig.hermes, "doubt") == [] and rig.hermes.doubts == []
+
+
+def test_a_discard_before_a_pass_does_not_silence_the_next_doubt(rig):
+    """Guard: a resumed session asks again."""
+    watcher.discard_doubts(rig.hermes.state, HOST, A_WORK.id)
+    rig.judge_pass()
+    assert len(events(rig.hermes, "doubt")) == 1
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    return stop_world.World(tmp_path, monkeypatch)
+
+
+@pytest.mark.parametrize("drop_fails", [False, True], ids=["drop_works", "drop_fails"])
+def test_a_doubt_added_while_the_stop_cleans_up_is_discarded_too(world, monkeypatch, drop_fails):
+    world.two_sessions_ask()
+    real = permissions.drop
+
+    def drop(*args):
+        world.doubt("req-late", stop_world.A_WORK.id)
+        if drop_fails:
+            raise RuntimeError("the host hung up")
+        return real(*args)
+
+    monkeypatch.setattr(permissions, "drop", drop)
+    assert world.stop()["status"] == "ok"
+    assert world.doubts() == ["req-b"]

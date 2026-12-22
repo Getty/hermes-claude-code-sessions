@@ -10,12 +10,15 @@ from __future__ import annotations
 import json
 import re
 import secrets
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 from . import remote as _remote
 from .paths import is_drive_path, norm_windows
 from .registry import PERMISSION_MODES, Entry
 from .remote import Remote
+
+WORKTREES = "/.claude/worktrees/"  # below a project's folder: where Claude Code makes its worktrees (k59)
 
 _ID = re.compile(r"[0-9a-f]{8}")  # the short id `claude agents --json` reports and `--bg` prints
 _BACKGROUNDED = re.compile(r"backgrounded\s*\S?\s*([0-9a-f]{8})")
@@ -138,20 +141,43 @@ def _windows_folder(path: str | None) -> str | None:
         return None
 
 
-def sessions_for(entry: Entry, sessions: list[SessionInfo], home: str | None = None) -> list[SessionInfo]:
-    """The sessions whose cwd is the entry's folder. A Windows entry (`C:/...`, or `~/...` with a
-    home of that form) takes the cwd in any drive spelling and ignores case; a posix one compares
-    exactly."""
+def _claim(entry: Entry, cwd: str | None, home: str | None) -> int:
+    """How specific `entry` claims a session with this cwd: the length of its folder's path when the cwd is
+    that folder, or a worktree Claude Code made for it (`<folder>/.claude/worktrees/<name>`) or a folder
+    below one (k59); 0 when it does not. A Windows entry (`C:/...`, or `~/...` with a home of that form) takes
+    the cwd in any drive spelling and ignores case; a posix one compares exactly. Paths only, no host is asked."""
     path = entry.path
     if path == "~" or path.startswith("~/"):
         if not home:
-            return []
+            return 0
         path = (home.rstrip("/\\") if is_drive_path(home) else _norm(home)) + path[1:]
     if is_drive_path(path):
-        want = _windows_folder(path)
-        return [s for s in sessions if want is not None and _windows_folder(s.cwd) == want]
-    want = _norm(path)
-    return [s for s in sessions if s.cwd is not None and _norm(s.cwd) == want]
+        want, have = _windows_folder(path), _windows_folder(cwd)
+    else:
+        want, have = _norm(path), _norm(cwd) if cwd is not None else None
+    if want is None or have is None:
+        return 0
+    return len(want) if have == want or have.startswith(want.rstrip("/") + WORKTREES) else 0
+
+
+def sessions_for(entry: Entry, sessions: list[SessionInfo], home: str | None = None,
+                 others: Iterable[Entry] = ()) -> list[SessionInfo]:
+    """The sessions of the entry: those in its folder or in a worktree of it (`_claim`), without the ones
+    that a more specific entry of the same host among `others` has (its folder is that worktree)."""
+    rivals = [e for e in others if e.host == entry.host]
+    out = []
+    for s in sessions:
+        own = _claim(entry, s.cwd, home)
+        if own and all(_claim(e, s.cwd, home) <= own for e in rivals):
+            out.append(s)
+    return out
+
+
+def owner(entries: Iterable[Entry], session: SessionInfo, home: str | None = None) -> Entry | None:
+    """The one entry of `entries` (all of the session's host) it is shown under: the most specific, the first
+    of equals; None when it belongs to none."""
+    best = max(entries, key=lambda e: _claim(e, session.cwd, home), default=None)
+    return best if best is not None and _claim(best, session.cwd, home) else None
 
 
 def new_session_name(entry_name: str) -> str:

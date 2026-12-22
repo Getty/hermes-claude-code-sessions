@@ -244,6 +244,11 @@ class DeliveryHandle:
         self._finish.wait(timeout_s)
         self.close()
 
+    @property
+    def sent(self) -> bool:
+        """The send is confirmed (also while the messenger still waits for the reply)."""
+        return self._watch.sent is True
+
     def wait(self, seconds: float) -> Delivery | None:
         self._closed.wait(seconds)
         return self._delivery

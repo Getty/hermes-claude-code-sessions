@@ -9,6 +9,7 @@ page. That the running Hermes calls the other copy's unload callback is not show
 """
 import asyncio
 import concurrent.futures
+import contextvars
 import importlib
 import queue
 import threading
@@ -235,3 +236,46 @@ def test_an_open_socket_pushes_while_the_default_thread_pool_is_full(monkeypatch
         finally:
             release.set()
             sock.close()
+
+
+def test_the_sockets_own_thread_keeps_the_profile_and_ends_with_the_socket(monkeypatch):
+    """The dashboard binds the profile in the request's context; the look every `PUSH_CHECK_S` needs it."""
+    fastapi = pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from claude_code_sessions.dashboard import plugin_api
+    from test_overview_socket import FakeOverview
+
+    profile, looks, found = contextvars.ContextVar("profile", default=None), [], FakeOverview()
+
+    def allowed(ws):
+        profile.set("b")
+        return True
+
+    def view():
+        looks.append((profile.get(), threading.current_thread().name))
+        return found
+
+    monkeypatch.setattr(plugin_api, "_socket_allowed", allowed)
+    monkeypatch.setattr(plugin_api, "_overview", view)
+    monkeypatch.setattr(plugin_api, "PUSH_CHECK_S", 0.02)
+    app = fastapi.FastAPI()
+    app.include_router(plugin_api.router)
+
+    def socket_threads():
+        return [t for t in threading.enumerate() if t.name.startswith("claude_code_sessions-socket")]
+
+    def wait_for(condition):
+        end = time.monotonic() + 10
+        while time.monotonic() < end and not condition():
+            time.sleep(0.01)
+        return condition()
+
+    with TestClient(app).websocket_connect("/events") as sock:
+        sock.receive_json()
+        assert wait_for(lambda: len(looks) > 3), looks
+        sock.close()
+    assert {seen for seen, _ in looks} == {"b"}
+    ticks = {name for _, name in looks[1:]}
+    assert len(ticks) == 1 and ticks.pop().startswith("claude_code_sessions-socket"), looks
+    assert wait_for(lambda: not socket_threads()), "the socket's thread outlives the socket"

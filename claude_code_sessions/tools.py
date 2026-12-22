@@ -270,7 +270,10 @@ def _target(args: dict, deps: Deps, reg: registry.Registry):
     host, entry = _place(args, reg)
     remote = deps.remote(host.alias)
     listing = sessions.list_sessions(remote)
-    own = sessions.sessions_for(entry, listing, _home(remote, [entry]))
+    others = reg.entries.values()
+    # an entry that is a worktree folder can take a session from `entry` (k59): its `~` counts too
+    trees = [e for e in others if e.host == host.alias and sessions.WORKTREES in e.path.casefold()]
+    own = sessions.sessions_for(entry, listing, _home(remote, [entry, *trees]), others)
     return host, entry, remote, _choose(entry, own, _text(args, "session", required=False))
 
 
@@ -807,7 +810,10 @@ def _drop_waiting(deps: Deps, host: Host, remote: Remote, short_id: str, info: s
 
     def drop() -> None:
         try:
-            permissions.drop(remote, session_id, short_id)
+            try:
+                permissions.drop(remote, session_id, short_id)
+            finally:  # a watcher pass may have added a doubt since the first discard (k146)
+                watcher.discard_doubts(deps.hermes.state, host.alias, short_id)
         except Exception as exc:
             failed(exc)
         finally:
@@ -878,15 +884,15 @@ def _sessions_remove(args: dict, deps: Deps, approved: str | None = None) -> dic
 
 def _follow_entry(args: dict, reg: registry.Registry, host: Host, info: sessions.SessionInfo) -> Entry:
     """The entry a followed session is reported under (architecture 6.8): the `entry` named, else the
-    host's entry for its folder, else its folder as a temporary entry that is never saved (6.6). A `~`
-    entry matches only with the home this process already knows: following asks the host nothing but
-    its listing."""
+    host's entry it belongs to (`sessions.owner`), else its folder as a temporary entry that is never
+    saved (6.6). A `~` entry matches only with the home this process already knows: following asks the
+    host nothing but its listing."""
     named = reg.entries.get(_text(args, "entry", required=False) or "")
     if named is not None:
         return named
-    for entry in reg.entries.values():
-        if entry.host == host.alias and sessions.sessions_for(entry, [info], _homes.get(host.alias)):
-            return entry
+    found = sessions.owner([e for e in reg.entries.values() if e.host == host.alias], info, _homes.get(host.alias))
+    if found is not None:
+        return found
     try:
         return _temporary_entry(host, info.cwd or "")
     except _Done:  # no folder, or one in a spelling start would refuse: named after the session

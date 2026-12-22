@@ -26,7 +26,8 @@ A working one that is blocked and idle without `waitingFor`, with no request of 
 in plain text and ended its turn: reported once as waiting for an answer, with the end of its last reply
 (k56, k57); it stays working; again only after it left that state.
 A late reply of an adopted messenger, or its end without one (also because its target
-left the listing, k58), wakes that conversation too.
+left the listing, k58), wakes that conversation too; the end without one of a messenger whose target was
+stopped or removed through the plugin wakes nobody (k63).
 Whatever cannot wake its conversation goes into the open events (`inbox`, `drain`, `discard`).
 A listing that shows a tracked session finished clears its answered marker (k64, `mark_answered`).
 
@@ -40,6 +41,8 @@ The watcher ends when none of its host's tracked sessions is working (blocked on
 stuck and no messenger is open; a session that is done or failed stays tracked (its task and origin
 are kept for a later resume) until the host no longer lists it. What the watcher last saw of a
 session lives in the plugin state, so a later watcher does not report an old finish again.
+
+Every pass takes the ssh program from the plugin setting `ssh_command` as it is then (k28).
 
 Blocking calls (ssh, the model, Hermes' injection) run in `asyncio.to_thread`. Watcher threads and
 tool threads change the state under one process lock.
@@ -55,6 +58,7 @@ import re
 import secrets
 import threading
 import time
+import weakref
 from datetime import datetime, timezone
 from typing import Any
 
@@ -70,6 +74,12 @@ log = logging.getLogger(__name__)
 # every POLL_S, the host's sessions listed every SESSIONS_S (every POLL_S while a messenger is open).
 POLL_S = 5
 SESSIONS_S = 60
+
+# After its send is confirmed, a messenger whose target every listing shows finished is closed at this many
+# listings that began after the confirmation (k63): the turn was too short for a listing to show it working.
+# They come every POLL_S, so a session has some 20 s to pick up a queued message, which it normally does
+# within seconds.
+IDLE_LISTINGS = 4
 
 MAX_EVENTS = 200          # open events kept (oldest drop): Hermes' state has a 10 MB quota
 MAX_TEXT = 8000           # characters of an event text (a safeguard; the texts are bounded below)
@@ -123,6 +133,9 @@ _messengers: dict[tuple, list[dict]] = {}
 # taken before `_lock`, never while holding it.
 _passes: dict[object, tuple[str, set[str]]] = process_wide("watcher_passes", dict)
 _passes_lock = process_wide("watcher_passes_lock", threading.Lock)
+# The adopted messengers' targets: mark, set once the target was stopped or removed -> (host, short id) (k63).
+# Shared like `_passes` and under its lock; an entry goes with its messenger.
+_targets = process_wide("watcher_targets", weakref.WeakKeyDictionary)
 
 
 def _finished(info: sessions.SessionInfo) -> bool:
@@ -355,11 +368,16 @@ def drain(state) -> list[dict]:
 
 def discard_doubts(state, host: str, short_id: str) -> None:
     """Remove the open doubts of one session that was stopped or removed: nothing waits for them (k81). One
-    being judged right now reaches nobody either (k146); a later pass judges the session's requests as ever."""
+    being judged right now reaches nobody either (k146); a later pass judges the session's requests as ever.
+    The messengers waiting for its reply are marked: the watcher closes them on its next pass and reports only
+    a reply that closing still finds (k63). May be called again for the same stop."""
     with _passes_lock:
         for on_host, gone in _passes.values():
             if on_host == host:
                 gone.add(short_id)
+        for stopped, target in _targets.items():
+            if target == (host, short_id):
+                stopped.set()
     with _lock:
         discard(state, [ev.get("id") for ev in inbox(state) if ev.get("kind") == "doubt"
                         and ev.get("host") == host and ev.get("session") == short_id])
@@ -384,13 +402,19 @@ def adopt(hermes, handle, *, host: str, target_session_id: str, origin: str) -> 
     """Hand an open messenger (`messenger.DeliveryHandle`) to the watcher of `host` in `hermes`.
 
     The caller starts that watcher with `ensure`. The watcher closes the handle on a reply, when
-    the target turns idle after working, when the host no longer lists the target (k58), or when the
-    handle ran out of time.
+    the target finishes its turn or asks after working, when it stays finished for IDLE_LISTINGS after the
+    send was confirmed (k63), when the target was stopped or removed through the plugin (k63), when the host
+    no longer lists it (k58), or when the handle ran out of time.
     """
+    stopped = threading.Event()
+    with _passes_lock:
+        _targets[stopped] = (host, target_session_id)
     with _lock:
         _messengers.setdefault((hermes, host), []).append(
             {"handle": handle, "target": target_session_id, "origin": origin or "", "worked": False,
-             "at": time.monotonic()})
+             "at": time.monotonic(), "stopped": stopped,
+             # when the confirmed send was first seen, then the last listing counted; the number counted
+             "since": None, "idle": 0})
 
 
 def ensure(hermes, remote: Remote) -> concurrent.futures.Future:
@@ -456,6 +480,7 @@ class Watcher:
                     # inside the try: a state that cannot be read for one pass must not end the watcher
                     if self._end_if_idle():
                         return
+                    self._take_ssh_command()
                     interval = self.poll_s if self._open_messengers() else self.sessions_s
                     if self._listing is None or time.monotonic() - self._listed_at >= interval:
                         await self._list()
@@ -469,6 +494,13 @@ class Watcher:
                 await asyncio.sleep(self.poll_s)
         finally:
             self._unregister()
+
+    def _take_ssh_command(self) -> None:
+        """The Remote with the present `ssh_command`: Hermes saves a changed setting without reloading the
+        plugin (k28). A `hermes` without the setting keeps the Remote's own."""
+        ssh_command = getattr(self.hermes, "ssh_command", None)
+        if ssh_command is not None:
+            self.remote = dataclasses.replace(self.remote, ssh=ssh_command())
 
     # --- the log of failures (k87) -------------------------------------------------------------
 
@@ -913,16 +945,20 @@ class Watcher:
         for messenger in self._open_messengers():
             handle = messenger["handle"]
             delivery, gone = handle.wait(0), False
-            if delivery is None:
+            if delivery is None and messenger["stopped"].is_set():
+                delivery = await asyncio.to_thread(handle.close)
+            elif delivery is None:
+                if messenger["since"] is None and getattr(handle, "sent", False) is True:
+                    messenger["since"] = time.monotonic()
                 if self._listing_at < messenger["at"]:  # only what was seen since adoption
                     continue
                 info = by_id.get(messenger["target"])
                 gone = info is None  # the host no longer lists it: no reply can come (k58)
-                if not gone and not _finished(info):
+                if not gone and not self._ended_turn(info):
                     messenger["worked"] = True
                     continue
-                if not gone and not messenger["worked"]:  # idle, but it has not picked up the message yet
-                    continue
+                if not gone and not messenger["worked"] and not self._idle_since_sent(messenger):
+                    continue  # idle, but it may not have picked up the message yet
                 delivery = await asyncio.to_thread(handle.close)
             with _lock:
                 found = _messengers.get((self.hermes, self.host)) or []
@@ -930,7 +966,26 @@ class Watcher:
                     found.remove(messenger)
                 if not found:
                     _messengers.pop((self.hermes, self.host), None)
+            if messenger["stopped"].is_set() and (delivery is None or delivery.reply is None):
+                if delivery is not None and delivery.error:
+                    log.info("claude_code_sessions: the messenger to %s on %s, stopped meanwhile, reported: %s",
+                             _one_line(messenger["target"]), self.host, _one_line(delivery.error, 300))
+                continue
             await self._report_delivery(messenger, delivery, gone)
+
+    def _ended_turn(self, info: sessions.SessionInfo) -> bool:
+        """The session finished its turn, with a question too, unless a request of it is known to wait in
+        the spool: then it is in the middle of one."""
+        return _finished(info) or (_asks(info) and info.session_id not in (self._pending or ()))
+
+    def _idle_since_sent(self, messenger: dict) -> bool:
+        """The latest listing shows the target finished: count it if it began after the send was confirmed;
+        True at IDLE_LISTINGS of them (k63)."""
+        if messenger["since"] is None or self._listing_at <= messenger["since"]:
+            return False
+        messenger["since"] = self._listing_at
+        messenger["idle"] += 1
+        return messenger["idle"] >= IDLE_LISTINGS
 
     async def _report_delivery(self, messenger: dict, delivery, gone: bool) -> None:
         """Report the end of an adopted delivery; `gone`: it was closed because the host no longer lists

@@ -219,8 +219,9 @@ sieht keinen dieser Dialoge.
 `claude agents --json` per ssh. Beobachtete Felder (2.1.339): `id`, `cwd`, `kind`, `startedAt`,
 `sessionId`, `name`, `state` (`working`, `blocked`, `done`, `failed`), und **nicht immer**
 `pid`, `status` (`busy`, `idle`, `waiting`), `waitingFor` (z. B. `"permission prompt"`). Das
-Plugin verträgt fehlende Felder. Zuordnung zu Einträgen über `cwd`; Sitzungen außerhalb aller
-Einträge werden ebenfalls gezeigt.
+Plugin verträgt fehlende Felder. Zuordnung zu Einträgen über `cwd`: der Ordner des Eintrags oder ein Worktree
+von Claude Code darin (`.claude/worktrees/<name>` und darunter), der genaueste Eintrag gewinnt (k59); Sitzungen
+außerhalb aller Einträge werden ebenfalls gezeigt.
 
 ### 6.3 Schreiben: Bote pro Nachricht [Entscheidung]
 
@@ -262,6 +263,10 @@ Einträge werden ebenfalls gezeigt.
    sobald eine nach der Übernahme begonnene, gelungene Liste das Ziel nicht mehr zeigt, und meldet es
    einmal (`no_reply`; `error`, wenn das Senden nie bestätigt war). Eine beim Schließen gefundene
    Antwort zählt weiter als Antwort; eine misslungene Liste beendet nichts.
+10. **Die Zielsitzung antwortet nur im eigenen Text (k63):** Der Watcher beendet einen übernommenen Boten auch,
+   wenn das Ziel gearbeitet hat und dann fertig ist oder im Text fragt, und wenn es nach bestätigtem Senden vier
+   Listen lang (etwa 20 s) fertig dasteht, ohne je arbeitend gesehen worden zu sein. Nach `stop` oder `remove`
+   über das Plugin wird nur noch eine gefundene Antwort gemeldet, kein „keine Antwort“.
 
 Ob das Werkzeug bis zur Antwort blockiert oder nach bestätigtem Senden zurückkehrt und die Antwort
 später nachreicht (§6.5): **[Vorschlag]** kurz warten (einstellbar, Vorgabe etwa eine Minute),
@@ -491,7 +496,8 @@ Nach dem Gate (k4, `docs/hermes-interfaces.md` §9) entschieden **[Entscheidung,
 
 Was eine Sitzung zuletzt gesagt hat, liest das Plugin aus ihrem Transkript auf dem Rechner (Pfad
 aus `sessionId` und `cwd`, wie Claude Code ihn anlegt) und gibt die letzten Antworten des
-Assistenten zurück **[Vorschlag]**. `claude logs` ist Terminalausgabe mit Steuerzeichen und
+Assistenten zurück **[Vorschlag]**. Liegt es dort nicht, sucht derselbe ssh-Aufruf unter `~/.claude/projects/*/`
+nach der geprüften UUID: Wechselt eine Sitzung in einen Worktree, kann die Liste weiter den Startordner nennen (k59). `claude logs` ist Terminalausgabe mit Steuerzeichen und
 taugt dafür nicht.
 Angesprochen wird die Sitzung wie bei `stop` und `remove`: über den Eintrag, `host` + `path` oder
 `host` + `session` (Kurz-ID, Name oder UUID; k51). Steht sie nicht in der Liste: `not_found`.

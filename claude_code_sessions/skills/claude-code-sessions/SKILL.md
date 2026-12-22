@@ -42,7 +42,7 @@ but open permission requests: report the rest once; say those still wait, not th
   ("tell me when X on Y is done", "keep an eye on X"), never on your own; its finish, a question or
   a hang then reach this conversation. Its permissions stay with whoever started it: never answer
   them; a hang goes to the user as `claude attach <id>`. "Stop reporting": `claude_sessions` `unfollow`.
-- Several sessions in one folder: `ambiguous` with the list; ask the user, pass its `id` as `session`.
+- Several sessions in one folder or its worktrees: `ambiguous` with the list; ask the user, pass its `id` as `session`.
   It may list a single session; a message meant for an ended session never goes to a later one.
 
 The user asks how things stand: call `claude_sessions` `result` first, never `send` or `start`;
@@ -108,9 +108,9 @@ all waits in `claude_inbox` `list`. Expected messages never come: point the user
 
 - Hosts and entries live in `<HERMES_HOME>/claude-code-sessions.yaml`, a fixed path, read anew on
   every call. The user may edit it by hand; an invalid file is refused, never guessed at.
-- ssh fails, or the host needs another ssh (Windows' OpenSSH, `C:/Windows/System32/OpenSSH/ssh.exe`):
-  the plugin setting `ssh_command`, a JSON list of the program and its fixed arguments (default
-  `["ssh"]`), in Hermes' plugin settings or `hermes plugins config claude-code-sessions`.
+- ssh fails, or Hermes' machine needs another ssh (Windows' `C:/Windows/System32/OpenSSH/ssh.exe`): the
+  plugin setting `ssh_command`, for all hosts, a JSON list of the program and its fixed arguments
+  (default `["ssh"]`), in Hermes' plugin settings or `hermes plugins config claude-code-sessions`.
 - Windows as a host, or `add` fails there: walk the user through `references/windows-host.md` (`skill_view`).
 
 ## Statuses

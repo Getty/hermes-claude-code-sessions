@@ -173,6 +173,7 @@ class HermesHost:
         self._spawned_lock = threading.Lock()
         self._unloaded = False
         self._judge_task: str | None = None
+        self._ssh_refused: str | None = None  # the invalid `ssh_command` last warned about
         # In `register` Hermes has bound the profile's home; background work keeps that, nothing else.
         from hermes_constants import get_hermes_home
         self._home = str(get_hermes_home())
@@ -223,9 +224,15 @@ class HermesHost:
         """The ssh program and its fixed arguments from the plugin setting `ssh_command`.
 
         Every `Remote` runs it before its own `-o BatchMode=yes ...` (on Windows e.g. the path of
-        Windows' OpenSSH). Anything but a non-empty list of non-empty strings gives `("ssh",)`.
+        Windows' OpenSSH). Anything but a non-empty list of non-empty strings gives `("ssh",)`, with one
+        warning per value: a running watcher reads the setting on every pass (k28). A read costs about
+        0.5 ms: Hermes parses `config.yaml` again only after it changed.
         """
-        return _ssh_words(self._ctx.get_config("ssh_command", list(SSH_COMMAND_DEFAULT)))
+        value = self._ctx.get_config("ssh_command", list(SSH_COMMAND_DEFAULT))
+        refused = None if _is_ssh_command(value) else repr(value)
+        words = _ssh_words(value, warn=refused != self._ssh_refused)
+        self._ssh_refused = refused
+        return words
 
     # --- background work -----------------------------------------------------------------------
 
@@ -343,11 +350,15 @@ def _take_over_state(state) -> None:
     log.info("claude_code_sessions: took the state over from %s (%s); the old file stays", OLD_PLUGIN_ID, old)
 
 
-def _ssh_words(value) -> tuple[str, ...]:
-    if (not isinstance(value, list) or not value
-            or not all(isinstance(word, str) and word for word in value)):
-        log.warning("claude_code_sessions: setting ssh_command=%r is not a list of non-empty strings; "
-                    "using %s", value, list(SSH_COMMAND_DEFAULT))
+def _is_ssh_command(value) -> bool:
+    return isinstance(value, list) and bool(value) and all(isinstance(word, str) and word for word in value)
+
+
+def _ssh_words(value, warn: bool = True) -> tuple[str, ...]:
+    if not _is_ssh_command(value):
+        if warn:
+            log.warning("claude_code_sessions: setting ssh_command=%r is not a list of non-empty strings; "
+                        "using %s", value, list(SSH_COMMAND_DEFAULT))
         return SSH_COMMAND_DEFAULT
     return tuple(value)
 

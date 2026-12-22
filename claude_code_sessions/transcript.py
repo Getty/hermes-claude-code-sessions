@@ -2,7 +2,8 @@
 target session.
 
 The transcript lives on the host the session runs on, at
-`~/.claude/projects/<project dir>/<sessionId>.jsonl`; it is read with `tail` (and, for the
+`~/.claude/projects/<project dir>/<sessionId>.jsonl` (the project dir of the session's cwd, or
+another one: `_FIND`); it is read with `tail` (and, for the
 conversation, `wc`, `head` and `awk`) through the ssh layer (`remote.run`, argv list, no shell
 interpolation of our own). `claude logs` is terminal output with control characters and not used.
 
@@ -89,6 +90,20 @@ def _transcript_path(session: SessionInfo) -> str:
     return ".claude/projects/%s/%s.jsonl" % (project_dir_name(session.cwd), sid)
 
 
+# Put before a script that reads "$1", the path from the session's cwd: without a file there, $1 becomes the
+# newest file of that name (the checked UUID) in any project folder. A session can be listed with the folder
+# it was started in while its transcript lies under its worktree's, or the other way round (k59). With none,
+# $1 stays and the read names it.
+_FIND = r'''if [ ! -f "$1" ]; then
+  f=
+  for c in .claude/projects/*/"${1##*/}"; do
+    if [ -f "$c" ] && [ ! -L "$c" ] && { [ -z "$f" ] || [ "$c" -nt "$f" ]; }; then f=$c; fi
+  done
+  [ -z "$f" ] || set -- "$f" "${@:2}"
+fi
+'''
+
+
 def read_result(remote: Remote, session: SessionInfo, n: int = 3) -> list[str]:
     """The last `n` replies of the session, read from its transcript on the host.
 
@@ -96,7 +111,8 @@ def read_result(remote: Remote, session: SessionInfo, n: int = 3) -> list[str]:
     than returning an empty list: "no reply yet" and "no transcript" must stay apart.
     """
     path = _transcript_path(session)
-    done = _remote.run(remote, ["tail", "-n", str(TAIL_LINES), path], cwd="~")
+    done = _remote.run(remote, ["bash", "-c", _FIND + 'exec tail -n "$2" "$1"', "hccs", path, str(TAIL_LINES)],
+                       cwd="~")
     if done.rc != 0:
         raise TranscriptError("cannot read transcript of session %s on %s: %s"
                               % (session.id, remote.host, done.err.strip() or "tail failed"))
@@ -126,7 +142,7 @@ _CUT_LINE = "hccs-line-cut "   # never the start of a JSON line
 # line $4 instead (a widened first read). awk, in
 # the C locale so that length counts bytes, sends a line longer than $5 bytes as "$6<its bytes>": one line
 # for one line, the numbering stays. Git-Bash on a Windows host ships wc, tail, head and awk (gawk).
-_READ_LINES = r'''n=$(wc -l < "$1") || exit 3
+_READ_LINES = _FIND + r'''n=$(wc -l < "$1") || exit 3
 n=$((n))
 e=$n
 if [ "$4" -gt 0 ]; then

@@ -145,12 +145,14 @@ class Overview:
             if error is not None:
                 out.append(HostAnswer(alias, error=error, last_good_at=last_good, reused=reused))
                 continue
-            entries = [only] if only else [e for e in reg.entries.values() if e.host == alias]
+            entries = [e for e in reg.entries.values() if e.host == alias]
             matched = []
             for info in query.listing:
-                owner = next((e.name for e in entries if sessions.sessions_for(e, [info], query.home)), None)
-                if only is None or owner is not None:
-                    matched.append((info, owner))
+                if only is None:
+                    owner = sessions.owner(entries, info, query.home)
+                    matched.append((info, owner.name if owner else None))
+                elif sessions.sessions_for(only, [info], query.home, entries):
+                    matched.append((info, only.name))
             out.append(HostAnswer(alias, last_good_at=last_good, sessions=matched, reused=reused))
         return out
 
