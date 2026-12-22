@@ -116,7 +116,9 @@ Revision history for hermes-claude-code-sessions
     such a request that no longer waits says the same.
   - Stopping a session Hermes did not start needs confirm; the confirm
     question of stop and remove names the session's id, name and folder.
-  - A README says what the plugin does and how to install it; Hermes
+  - The README says what the plugin is for, what it needs, how to install it
+    and the first steps; the details (installation, Windows host, Sessions
+    page, confirmation, permission requests) are in docs/guide/. Hermes
     0.23.6's install scan rates the plugin safe.
   - plugin.yaml declares provides_tools, the three registered tools.
   - Every message Hermes sends a session (send, claude_inbox answer) names
@@ -137,17 +139,16 @@ Revision history for hermes-claude-code-sessions
     rejected and Hermes puts the question to the user. The mark clears
     when the session ends a turn without a question.
   - A guide for setting up a Windows host ships next to the Hermes skill
-    (references/windows-host.md, served through skill_view): OpenSSH
-    Server, key pair and key file (for an account that is not an
-    administrator the .ssh folder is created first, the key appended on a
-    new line, then icacls), ssh-agent, the host key accepted with
-    StrictHostKeyChecking=accept-new, DefaultShell, Git for Windows,
-    Claude Code, localhost, and the check with claude_hosts add. With
-    cmd.exe and Git-Bash every step of the flow ran live; Windows
-    PowerShell 5.1 partly, pwsh 7 not. Hermes runs no admin command; the
-    user does, and the README has a Windows host section with
-    Requirements and Status. The missing-Git-for-Windows message says
-    the plugin needs it.
+    (references/windows-host.md, served through skill_view): OpenSSH Server,
+    key pair and key file (for an account that is not an administrator the
+    .ssh folder is created first, the key appended on a new line, then
+    icacls), ssh-agent, the host key accepted with
+    StrictHostKeyChecking=accept-new, DefaultShell, Git for Windows, Claude
+    Code, localhost, and the check with claude_hosts add. With cmd.exe and
+    Git-Bash every step of the flow ran live; Windows PowerShell 5.1 partly,
+    pwsh 7 not. Hermes runs no admin command; the user does, and the README's
+    Windows host section links docs/guide/windows-host.md. The
+    missing-Git-for-Windows message says the plugin needs it.
   - With two Hermes on one host (profiles, or Linux and Hermes Desktop),
     each judges, reports and answers only the permission requests of
     sessions it started; it leaves the others untouched, with no doubt

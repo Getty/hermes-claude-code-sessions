@@ -1,208 +1,158 @@
 # hermes-claude-code-sessions
 
-A [Hermes Agent](https://github.com/NousResearch/hermes-agent) plugin that lets Hermes work with
-Claude Code sessions: start them, talk to them, see how they stand, stop and remove them, on
-the machine Hermes runs on or on any other machine it reaches over ssh.
+A plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent) that lets you run your
+[Claude Code](https://code.claude.com/docs) sessions through Hermes.
 
-It adds three tools and a skill that tells Hermes how to use them:
+You tell Hermes "start a session in the web shop project and fix the login test". Hermes starts Claude
+Code in the background, on any machine it reaches over ssh, passes your messages on, answers routine
+permission requests, and keeps track of which session is finished or needs you.
 
-- `claude_hosts`: the machines and the project folders on them ("entries"), found by a scan
-  for folders with a `CLAUDE.md` and kept in `<HERMES_HOME>/claude-code-sessions.yaml`. A scan
-  suggests at most 25 folders, alphabetically; `project` (part of a folder name) narrows them.
-- `claude_sessions`: list, start (`claude --bg`; a `model` you name applies to that start only),
-  send a message to, read the result of, stop and remove sessions; follow a running session Hermes
-  did not start, when you ask for it, and let it go again (`follow`, `unfollow`). The list says per
-  session whether Hermes started it, follows it or neither (`tracking`).
-- `claude_inbox`: what came back while nobody asked: late replies, finished sessions (a failed
-  one with its last reply, say an unknown model), stuck sessions and permission requests.
-
-A background watcher follows the sessions Hermes started. A small hook on each host passes
-their permission requests to Hermes, which allows or denies them against the session's task;
-only requests it is in doubt about go to you, and you answer them through `claude_inbox`. A plan a
-session asks to have approved (`ExitPlanMode`) always goes to you, whole: approving it is yours.
-A request belongs to the Hermes that started its session: a second Hermes on the same host
-(another profile or machine, say Hermes Desktop beside a Linux Hermes) leaves it alone, and its
-`claude_inbox` `answer` rejects it. If the starting Hermes is closed or has lost its state, nobody
-answers: the hook gives up after 600 s at most, and the session waits at its own permission prompt
-(`claude attach` on that host).
-
-A followed session (one Hermes did not start) is watched the same way for its finish, a question it
-asks in plain text and a hang, reported to the conversation you asked in. Its permission requests stay
-with whoever started it: Hermes never judges or answers them, and a session that waits at a prompt
-is reported once with `claude attach <id>`. Stopping it needs your yes, as for any session Hermes
-did not start; `unfollow` only ends the reports.
-
-## Confirmation
-
-Taking up a host, saving entries, removing a session, stopping one Hermes did not start, and
-starting one in `bypassPermissions`, in a folder Claude Code does not trust yet or with project MCP
-servers waiting need your yes, and the yes is Hermes' own approval dialog, not the model's word.
-Hermes first calls the tool without `confirm` and shows you what would happen; when it calls again
-with `confirm: true` and the same arguments, Hermes puts that same description to you in its
-approval dialog (CLI prompt, Desktop card, or `/approve` on a messaging channel), and the action
-runs only if you approve it there. Deny, or no answer within `approvals.timeout`, and nothing
-happens. A `confirm: true` without that preview first is blocked; each preview serves one approval,
-and "always" in the dialog applies to that one call only (it leaves an unused entry in
-`command_allowlist`).
-
-The dialog does not appear when you have switched approvals off for Hermes as a whole: approvals
-off (`approvals.mode: off`, also the Desktop switch), YOLO (`--yolo`, `HERMES_YOLO_MODE`), `/yolo`
-in a session, `hermes -z`, or `approvals.single_query_mode`, `approvals.cron_mode` or
-`approvals.unattended_mode` set to `approve`. Then these actions run on the model's
-`confirm: true` after the preview: that is your global choice, and the plugin follows it.
+**Contents:** [Requirements](#requirements) · [Install](#install) · [First steps](#first-steps) ·
+[What you get](#what-you-get) · [Status](#status) · [Guides](#guides)
 
 ## Requirements
 
-- Hermes Agent 0.23.6 or later (`requires_hermes` in `plugin.yaml`), with the Python it ships;
-  the plugin needs nothing Hermes does not bring (the standard library and `ruamel.yaml`).
-- On each host: Claude Code with `claude --bg` and `claude agents` (tried with 2.1.339 on
-  Linux and 2.1.340 on a Windows test machine). A Linux host also needs bash, and the ssh
-  user's login shell must be bash, zsh or sh: `claude_hosts add` refuses a host where it is
-  fish, tcsh or another shell that changes the command line; a Windows host
-  needs the OpenSSH Server, Git for Windows (the plugin's scripts run in Git-Bash) and
-  `claude.exe` from the native installer, see "Windows host" below. The plugin puts a small
-  permission hook script there; nothing else is installed.
-- ssh from the Hermes machine to each host without a password prompt (keys or agent from your
-  normal ssh configuration; the plugin runs ssh with `BatchMode=yes` and stores no credentials).
+- **Hermes Agent 0.23.6 or later.** The plugin needs no further Python packages.
+- **ssh without a password prompt** (key or agent) from the Hermes machine to every machine Claude Code
+  runs on. That includes the machine Hermes itself runs on: it is taken up as the host `localhost`.
+- **On each of these hosts, Claude Code**, installed and logged in, with `claude --bg` and
+  `claude agents` (tried with 2.1.339 on Linux and 2.1.340 on Windows).
+  - Linux: bash, and bash, zsh or sh as the login shell.
+  - Windows: see [Windows host](#windows-host) below.
+
+Try the login first; it must work without asking anything:
+
+```
+ssh myserver exit
+```
+
+`myserver` is a name from your ssh configuration. A different user name or port belongs there too, since
+the plugin takes a plain name, not `user@host`.
+
+### Windows host
+
+A Windows machine can be a host too. It needs the OpenSSH Server with a key login, Git for Windows, and
+Claude Code from the native installer. You set these up once yourself:
+[step-by-step guide](docs/guide/windows-host.md).
 
 ## Install
 
-The plugin lives in the subfolder `claude_code_sessions` of this repository, so name it in
-the install command:
+1. Install the plugin. It lives in a subfolder of this repository, so the command names it:
 
-```
-hermes plugins install Getty/hermes-claude-code-sessions/claude_code_sessions
-```
+   ```
+   hermes plugins install Getty/hermes-claude-code-sessions/claude_code_sessions
+   ```
 
-Hermes installs it under the name from its manifest, `claude-code-sessions`: into
-`plugins/claude-code-sessions` in the profile's Hermes home, the folder name above notwithstanding.
+   Hermes warns of a `custom (unreviewed) source`, because the plugin is not in its catalog, and scans
+   the code before installing it.
 
-Hermes scans every plugin before installing it. Hermes 1.0.7 rates this plugin safe. At
-medium, which leaves the verdict as it is, it notes the ssh calls through `subprocess`, an
-escape-sequence pattern (`hex_encoded_string`) and, in the Windows-host guide, the key files
-it names (`ssh_backdoor`), the `ssh-keygen` step (`ssh_keygen`) and the mention of an npm
-install (`unpinned_npm_install`). Should another Hermes version rate it CAUTION, Hermes
-shows the findings and asks `Install anyway? Only continue if you trust the source. [y/N]`:
-answer `y` after reading them, or pass `--force` where no terminal can ask.
-A DANGEROUS verdict is always blocked.
+2. Answer `y` to `Enable 'claude-code-sessions' now? [y/N]`. Hermes then offers to edit the plugin's one
+   setting; `n` keeps the default. To enable it later: `hermes plugins enable claude-code-sessions`.
 
-Hermes then asks `Enable 'claude-code-sessions' now? [y/N]` (or pass `--enable`). Enabling
-later: `hermes plugins enable claude-code-sessions`, which adds the plugin to `plugins.enabled`
-in the profile's `config.yaml`.
+3. Restart Hermes if it is running. `hermes plugins list --user --plain` shows the plugin as `enabled`.
 
-### Moving from the old name
+Details (what the scan finds, enabling by hand, settings): [Installation and settings](docs/guide/install.md).
 
-Earlier builds of the plugin were called `claude_code_sessions` and installed into
-`plugins/claude_code_sessions`. An install under that name is moved by hand: plugin folder,
-`plugins.enabled`, `plugins.entries.claude_code_sessions` and the Desktop switch; the steps are
-in `docs/windows-acceptance.md` section 6.5. The hosts file
-`<HERMES_HOME>/claude-code-sessions.yaml` stays where it is. What the plugin keeps of its
-sessions (its state) it copies over by itself on its first load under the new name, as long as
-the new name has none yet; the old copy is left alone.
+**Installed under the old name `claude_code_sessions`?** Move that install by hand; the steps are in
+section 6.5 of [docs/windows-acceptance.md](docs/windows-acceptance.md) (German, PowerShell).
 
-## Settings
+## First steps
 
-`ssh_command`: the ssh program and its fixed arguments as a list, default `["ssh"]` (for
-example Windows' own OpenSSH); edit it with `hermes plugins config claude-code-sessions`.
+Talk to Hermes in your own words; these sentences are examples.
 
-## Sessions page
+1. **Take up a host.**
 
-Hermes Desktop and the Webapp get a page, **Claude Code Sessions** in the sidebar (route
-`/claude-sessions`): every Claude Code session on every host of the profile, grouped by host, with
-its name, folder, entry, state, what it waits for, its age, and whether Hermes started it, follows
-it or neither. A host that does not answer is shown as unreachable with its error; the others are
-not held up.
+   > Take up the host myserver for Claude Code sessions.
 
-A click on a session opens its conversation: what the user and Claude wrote, and each tool call by
-its name (never its input or output), read from the session's transcript on its host. The page
-shows the last 200 entries and reads on while the session works: every 5 s, and at once when the
-overview shows the session changed; only what was added crosses ssh. Everything is shown as plain
-text, no Markdown, links or images. **Back to all sessions** closes it, and the reading stops.
+   Hermes says what it is going to do and then asks for your yes in **its own approval dialog**: a prompt
+   in the terminal, a card in Desktop, `/approve` in a messaging channel. A yes in the chat is not enough.
+   The plugin then checks the host, puts a small permission hook script there and suggests projects:
+   folders below `~/dev` that contain a `CLAUDE.md`. Projects elsewhere: name the folder, or
+   [change the search folders](docs/guide/install.md#hosts-and-entries).
 
-In the open conversation you can work in the session. **Send** sends what you typed as your own
-words (as `claude_sessions send` with basis `user_said`) and shows the reply; a reply that takes
-longer than the wait shows up in the conversation later. If the message did not demonstrably go
-out, the page says so and keeps your text for another try. **Stop session** asks first, in a dialog
-that names the session's id, name and folder; only your yes there stops it, whoever started it.
-For a session Hermes started, its open permission requests are shown with tool, input and reason:
-**Allow…** asks first in a dialog that shows the tool and its input, **Deny** answers at once and
-takes along what you typed in the request's field as the reason. A question of the session
-(`AskUserQuestion`) has no Allow: type your answer and click **Answer**; it goes out as a deny
-with your answer as the message, as Claude Code expects. A
-session Hermes follows or did not start gets no such buttons: its requests stay with whoever
-started it. Nothing is sent, stopped or answered without your click. Anyone who may use this
-Hermes (locally, or through the Webapp with its sign-in) can do this.
+2. **Save a project** (optional), so you can call it by name. This asks in the dialog too.
 
-When such a followed or foreign session waits (`blocked`), its conversation shows the command that
-opens it in a terminal, `<ssh_command> -t <host> -- … claude attach <id>`, quoted for the shell of
-the machine Hermes runs on (PowerShell on Windows), with **Copy**; paste it into the terminal that
-Ctrl+` opens and answer there. The page itself opens no terminal.
+   > Save ~/dev/webshop on myserver as webshop.
 
-Both halves are opt-in, as Hermes intends: the page appears once you switch the plugin on in
-Desktop under **Capabilities → Plugins**, and it gets its data only while the plugin is in
-`plugins.enabled` of the profile's `config.yaml` (the same switch as the tools). The hosts are
-asked only while the page is open: every 10 s while it is connected, and for a minute after its
-last request; nothing runs when nobody looks. An edited `plugin.js` loads with
-**⌘K → Reload desktop plugins**.
+3. **Start a session.**
 
-## Slash command
+   > Start a Claude Code session in webshop: find out why the login test fails and fix it.
 
-`/claude-sessions` gives the same overview as text in a chat: one block per host, each session on
-one line with its id, name, state, age, whether Hermes started it (`own`), follows it (`followed`)
-or neither (`foreign`), its folder and entry. `/claude-sessions <host>` shows only that host. It
-works in the CLI, Desktop and the messaging gateway; Telegram lists it as `/claude_sessions`,
-Slack reaches it only as `/hermes claude-sessions`. Whether Hermes Mobile offers it is not known.
+   For a folder you have not saved, name it: "in ~/projects/blog on myserver". The dialog appears here
+   only when there is something to decide, such as a folder Claude Code does not trust yet.
 
-## Windows host
+4. **Ask how it stands.**
 
-A Windows machine can be a host too, also the one Hermes runs on (host `localhost`). You set it
-up yourself, in an administrator PowerShell; Hermes runs no admin command:
+   > How is the session in webshop doing?
 
-1. OpenSSH Server: add the optional feature "OpenSSH Server", then `Start-Service sshd` and
-   `Set-Service -Name sshd -StartupType Automatic`; the firewall rule `OpenSSH-Server-In-TCP`
-   must be enabled.
-2. Key login: without a key pair, run `ssh-keygen -t ed25519` on the Hermes machine (the
-   Windows machine itself for `localhost`). The public key goes, for an account in the
-   Administrators group, into `C:\ProgramData\ssh\administrators_authorized_keys` (once the
-   key is in, a new file too, restricted to Administrators and SYSTEM with `icacls`), for any
-   other account into
-   `%USERPROFILE%\.ssh\authorized_keys`. A key with a passphrase needs ssh-agent holding it,
-   since ssh runs with `BatchMode=yes`; on Windows that service is disabled by default
-   (admin PowerShell: `Get-Service ssh-agent | Set-Service -StartupType Automatic`,
-   `Start-Service ssh-agent`, then `ssh-add`). The key file may end without a final newline:
-   put the key on a line of its own, never glued onto the last one. Accept the host key once
-   with `ssh -o StrictHostKeyChecking=accept-new user@host exit`.
-3. sshd's DefaultShell stays as it is. cmd.exe and Git-Bash: every step of the flow ran live,
-   from Linux and from `localhost`. Windows PowerShell 5.1 is partly tested, from Linux: `add`,
-   `scan`, `start`, `send`, `result`, `stop` and `remove` ran; the `.mcp.json` confirm,
-   permission requests, long prompts and `localhost` were not yet run with it. PowerShell 7
-   (pwsh) is untested.
-4. Git for Windows, and Claude Code from the native installer (`claude.exe`), run once by hand
-   to log in. `claude.exe` is required: an npm install (`claude.cmd`) cannot be started
-   natively, and `add` refuses a host that has only that.
-5. Ask Hermes to take the host up: `claude_hosts` `add` checks all of this and says what is
-   missing.
+5. **Send it a message.**
 
-Not supported on a Windows host: UNC folders as entries, `claude_with_*` wrappers, WSL. The
-full guide, which Hermes walks you through, is
-`claude_code_sessions/skills/claude-code-sessions/references/windows-host.md`.
+   > Tell the session in webshop to leave the database schema alone.
+
+6. **See what came in, and finish.**
+
+   > Is there anything new from my Claude Code sessions?
+
+   > Stop the session in webshop.
+
+Finished sessions, late replies and open questions wait in an inbox until you ask. Hermes can also
+[bring them up by itself](docs/guide/install.md#let-sessions-wake-the-conversation).
+
+## What you get
+
+| | |
+|---|---|
+| `claude_hosts` | Tool: the machines and the projects on them |
+| `claude_sessions` | Tool: list, start, message, read, stop, remove and follow sessions |
+| `claude_inbox` | Tool: what came back meanwhile, and permission requests waiting for you |
+| **Claude Code Sessions** | Page in Hermes Desktop and the Webapp: all sessions on all hosts; open one, read along, write to it, stop it. Switch it on once under **Capabilities → Plugins** ([more](docs/guide/sessions-page.md)) |
+| `/claude-sessions` | Slash command: the same overview as text in a chat |
+
+You do not call the tools yourself; a skill that comes with the plugin tells Hermes how to use them.
+
+Who decides what:
+
+- **You**, in Hermes' approval dialog: taking up a host, saving projects, removing a session, stopping
+  one Hermes did not start, and risky starts. If you have switched approvals off in Hermes, these run
+  without the dialog. More: [Confirmation](docs/guide/confirmation.md).
+- **Hermes**, for permission requests of sessions it started: it allows or denies them against the task
+  you gave and passes doubtful ones on to you. More: [Permission requests](docs/guide/permissions.md).
 
 ## Status
 
-Developed and tested on Linux against Hermes v1.0.7. Windows hosts were exercised on one
-Windows test machine, over ssh from Linux and from the machine itself (`localhost`): cmd.exe
-and Git-Bash as sshd's DefaultShell through `add`, `scan`, `start`, the `.mcp.json` confirm,
-`send`, permission requests, `result`, `stop` and `remove`. Windows PowerShell 5.1 as
-DefaultShell is partly tested, from Linux only; PowerShell 7 (pwsh) is untested. Hermes
-Desktop on Windows itself, the target, has not been exercised yet.
+Early: version 0.1.0, no release yet; the install command takes the current `main`.
 
-## More
+- **Linux:** developed and tested here, against Hermes v1.0.7.
+- **Hermes Desktop on Windows:** the Sessions page has run on the maintainer's Hermes Desktop there, in an
+  earlier layout. The full acceptance run is still to be done, and no check of the current layout is recorded
+  yet. Not all automated tests pass on Windows: 63 failed and 2372 passed in the last recorded run, on an
+  earlier commit. No failure clearly points at the plugin so far, but not all of them are explained.
+- **Windows as a host:** run on one test machine, from Linux and from itself, with cmd.exe and Git-Bash as
+  the ssh shell. Windows PowerShell 5.1 is partly tested, from Linux only. PowerShell 7 (pwsh) is untested.
+- **macOS:** no test is recorded.
+- Some of the plugin's texts, among them those in the approval dialog, are still in German.
 
-The documents in `docs/` are in German:
+## Guides
 
-- `docs/architecture.md`: the design.
-- `docs/hermes-interfaces.md`: the Hermes interfaces the plugin uses, checked against the pinned
-  revision.
-- `docs/acceptance.md`: the acceptance run on Linux.
+In English, in [docs/guide/](docs/guide/):
 
-`Changes` holds the revision history.
+- [Installation and settings](docs/guide/install.md)
+- [Windows host](docs/guide/windows-host.md)
+- [Sessions page and `/claude-sessions`](docs/guide/sessions-page.md)
+- [Confirmation](docs/guide/confirmation.md)
+- [Permission requests and followed sessions](docs/guide/permissions.md)
+
+In German, for developers, in [docs/](docs/):
+
+- [architecture.md](docs/architecture.md): the design
+- [hermes-interfaces.md](docs/hermes-interfaces.md): the Hermes interfaces the plugin uses, checked
+  against the pinned revision
+- [acceptance.md](docs/acceptance.md): acceptance runs on Linux and with Windows as a host
+- [windows-acceptance.md](docs/windows-acceptance.md): handbook for the acceptance on Hermes Desktop on
+  Windows
+
+[Changes](Changes) holds the revision history.
+
+## License
+
+[Artistic License 2.0](LICENSE)

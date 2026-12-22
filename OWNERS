@@ -3,10 +3,12 @@
 CLAUDE.md	main
 OWNERS	main
 .ack.md	main
+LICENSE	main
 .gitignore	main
 .gitattributes	hccs-worker
 .worktreeinclude	main
 docs/	main
+docs/guide/	hccs-worker
 docs/hermes-interfaces.md	hccs-worker
 docs/acceptance.md	hccs-test-writer
 README.md	hccs-worker
