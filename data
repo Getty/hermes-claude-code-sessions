@@ -1,0 +1,61 @@
+---
+claimed_at: 2026-12-22T10:20:05Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T10:20:11Z
+created: 2026-12-22T07:15:57Z
+id: 142
+priority: high
+started: 2026-12-22T10:20:11Z
+status: done
+tags:
+- desktop
+- webapp
+- ui
+- transcript
+title: 'Sessions page: one session from its last 10 messages, steps folded, request
+  above the input'
+updated: 2026-12-22T10:21:00Z
+---
+
+Maintainer approved a draft on 2026-12-22. Session part of docs/architecture.md 6.11: GET /transcript?messages=N (default 10), Show older messages without a jump, user bubbles, runs of tool calls as one row, permission request above the input, security behaviour unchanged. Fixes a bug seen while rendering the page at the pin: siblings of the session view share one React key, so an open permission request multiplies on every refresh. Includes k133 (keys without the index). Check: make test, and a look at the page in the Webapp of the pinned Hermes.
+
+2026-12-22 07:17 Test writer: writing failing tests for GET /transcript messages/more (backend half, spec 6.11); recording live waitingFor values.
+
+2026-12-22 07:21 Worker: started. Backend first (messages/more in transcript.py and the route), then plugin.js, then the pictures.
+
+2026-12-22 07:21 Test writer, backend tests done (uncommitted): tests/unit/test_transcript_units.py (new), test_transcript_entries/messages/route.py, tests/contract/test_transcript_contract.py + transcript_probe.py. Red on HEAD e990681; worker code not in the tree yet. Live (claude 2.1.355, all background, state=blocked status=waiting): permission prompt -> waitingFor 'permission prompt'; AskUserQuestion -> 'input needed'; plan approval -> 'permission prompt'. Stale, seen while here: tests/live/test_transcript_live.py still asserts the k108 entry shapes (read from the source, not run).
+
+2026-12-22 07:24 Page tests in tests/desktop/session-view.test.mjs (incl. k133 and the duplicate key). Red at HEAD.
+
+2026-12-22 07:28 Page half green in tests/desktop. Not pinned: a notice between two tool calls (the page keeps one run).
+
+2026-12-22 07:39 Worker: backend (messages, more) and the session view stand; 205 desktop tests green. Checking the page in the Webapp of the pinned Hermes.
+
+2026-12-22 08:31 Worker: session view done, not committed; includes k133 (keys from line, kind, tool id). In the browser: an open request stays one over 25 s of refreshes, older messages come in without a jump. Same runs as k141. Not exercised: Windows, Electron Desktop, a real session.
+
+2026-12-22 08:39 Test writer (also for k141): page gap tests added to tests/desktop/session-view.test.mjs; node --test 'tests/desktop/*.test.mjs' = 239 tests, 228 pass, 11 fail. Red: (1) Stop and Allow dialogs show raw '502: {"detail":…}' (the UI kit's ConfirmDialog prints err.message); (2) with Desktop's IPC envelope 'Error invoking remote method …: Error: 502: {…}' every error surface shows the raw text; (3) after a row is opened at the end, a size change of the conversation box (ResizeObserver) jumps to the end. A throwaway copy with trial fixes passes the file 70/70. Origin line pinned, numbering, plan approval, repeated entries pass. tests/live transcript files updated to the message model, syntax checked only, not run (permission refused).
+
+2026-12-22 08:45 Worker: own session header reads "Started by Hermes 18 min ago"; waitingFor comment cites the live recording (Claude Code 2.1.355). A plan request (ExitPlanMode) checked in the Webapp of the pinned Hermes: whole plan as text, line breaks kept, box left as it is. Not exercised on Windows.
+
+2026-12-22 08:47 Test writer: plan approval tests in tests/desktop/session-view.test.mjs (title 'Approve this plan?', internal reason hidden, scrolling region with Allow…/Deny outside). Red against plugin.js before the change: 243 tests, 17 fail (6 new, 11 from the 08:39 gap note). Waiting for the worker's version.
+
+2026-12-22 08:50 Test writer: with the worker's plugin.js, node --test 'tests/desktop/*.test.mjs' = 243 tests, 243 pass (plan approval tests and the 08:39 gap tests included). Scrolling and focus on a real screen not covered by these tests. Not exercised on Windows.
+
+2026-12-22 09:06 Worker: HTTP errors show the backend's detail only, dialogs and Desktop's IPC envelope included; an opened row survives a size change of the box; ExitPlanMode is "Approve this plan?" without the watcher's internal reason; a request's content scrolls in its own named, focusable box and Allow/Deny stay below it. node --test tests/desktop 243/243. Looked at in the Webapp of Hermes v1.0.7 (plan, stress; 1280x960 and 420x900). make test not run. Not exercised: Windows, Electron Desktop.
+
+2026-12-22 09:30 Test writer (also k141): tests for cut input (box and Allow dialog), silent blocked (tile, filter, order, terminal box), /answer not ok (Deny, Answer, Allow dialog), failed /permissions read clearing, older read with new messages keeps a scrolled-up reader (fake DOM got querySelector('ol > li')). Red before the worker's change; with it node --test 'tests/desktop/*.test.mjs' = 267/267. Real browser scrolling not covered; make test not run; not exercised on Windows.
+
+2026-12-22 09:36 Worker, review findings: cut input is named in box and Allow dialog; terminal box says when no reason is known; a 200 with status other than ok is an error and the list is re-read; a failed /permissions read clears with the next good one; older messages keep the reader's place by an anchor (seen in the Webapp of Hermes v1.0.7). node tests/desktop 267/267. Not run: make test. Not exercised: Windows, Electron Desktop.
+
+2026-12-22 09:37 Point-3 desktop tests adapted: not_pending always shows the fixed sentence, never the note. node --test 'tests/desktop/*.test.mjs': 271/271 with the worker's line in place.
+
+2026-12-22 09:45 Test writer (review bug): the desktop fake ConfirmDialog now confirms on Enter/Space keydown bubbling from its content, as at Hermes 364f6582. New tests: Allow dialog keys on focusable description nodes post nothing; AttachCommand sentence follows the tile. 9 red on the pre-fix plugin.js; worker fixing.
+
+2026-12-22 09:46 Test writer: review-bug tests green with the fix: node --test 'tests/desktop/*.test.mjs' 289 pass, 0 fail. Desktop fakes only; not exercised in a real Desktop/Webapp or on Windows. make test not run by me.
+
+2026-12-22 09:58 Worker, review finding: Space/Enter on the scrolling cut input no longer reach the ConfirmDialog (before: Space sent Allow, reproduced in the Webapp of Hermes v1.0.7, 364f6582). Real key presses there now: Space and Shift+Space scroll, Enter does nothing, neither posts; Tab, Escape and Enter on Allow work. The terminal box reads its reason from stateOf like the tile. node --test 'tests/desktop/*.test.mjs' 289/289. Also found, not changed: by confirm-dialog.tsx, Enter/Space on the focused Cancel button confirms too (Allow in both shells, Stop only in the classic shell); Hermes' own design. Not exercised: Windows, Electron Desktop.
+
+2026-12-22 10:20 Committed as 5250e0f (local, not pushed). Reviewed in round 3: 2748 pytest passed, 0 skipped, 289 node. Not exercised on Windows.
+
+2026-12-22 10:21 Remaining review finding (keys on a focused Cancel confirm; Hermes' own dialog, present before this change) is split off as k145, fixed next.
