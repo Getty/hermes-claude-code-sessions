@@ -1,0 +1,25 @@
+---
+claimed_at: 2026-12-22T13:49:16Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T13:49:22Z
+created: 2026-12-11T13:39:25Z
+id: 99
+priority: low
+started: 2026-12-22T12:01:29Z
+status: done
+tags:
+- k72
+- watcher
+title: Failed-finish event header can announce a last reply or a name that does not
+  follow
+updated: 2026-12-22T13:49:22Z
+---
+
+From the k72 review (nit 2). watcher.py around the finished event: the tail ", then its last reply" depends on replies being non-empty, not on the quoted text being non-empty; a reply that is empty or only control characters gives a header promising a reply with no quoted lines. A session without a name gives "Its name follows, then its last reply" with only reply lines after it, so Hermes could read the first reply line as the name (sessions this plugin starts always get -n, so rare). Make the header say exactly what follows; test; make test green.
+
+2026-12-22 12:05 Tests in tests/unit/test_watcher.py: 9 cases red on HEAD, 8 cap guards; all green with the worker's current watcher.py (test_watcher 250 passed). make test not run by the test writer.
+
+2026-12-22 12:07 Fix (hccs-worker), watcher.py: the finished header names what is quoted: name and reply, name only, reply only, or nothing. _quote returns nothing when only blanks are left (a reply of tabs). The test-writer's k99 tests: 9 fail on HEAD's watcher.py, all 17 pass now; the 8 unit files mentioning finished: 1058 passed. make test not run. Not exercised on Windows.
+
+2026-12-22 13:49 Reviewed, committed as 2dd87b9 (local, not pushed). Not exercised on Windows.
