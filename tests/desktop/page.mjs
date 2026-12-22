@@ -105,20 +105,31 @@ export async function click(node) {
   await settle()
 }
 
-/** A keydown of `key` on `target`, bubbling to its ancestors like a DOM event until one stops it. Returns the
- *  event, with `defaultPrevented`. */
-export async function press(target, key) {
+/** A keydown of `key` on `target` with the focus on it, as the DOM and React run it: `onKeyDownCapture` from
+ *  the root down, `onKeyDown` from the target up, either ended by `stopPropagation`. Then, if nothing prevented
+ *  the default, Enter or Space on a button clicks it (a browser does Space on keyup: the same here). The path
+ *  follows the rendered tree, which for a dialog is React's path, not the DOM's (it is portalled). Returns the
+ *  event, with `defaultPrevented`. `repeat`: the key is held, this is one of its repeated keydowns. */
+export async function press(target, key, { repeat = false } = {}) {
   let stopped = false
   const event = {
-    type: 'keydown', key, target, currentTarget: null, defaultPrevented: false,
+    type: 'keydown', key, repeat, target, currentTarget: null, defaultPrevented: false,
     preventDefault() { this.defaultPrevented = true },
     stopPropagation() { stopped = true },
     isPropagationStopped: () => stopped,
     isDefaultPrevented() { return this.defaultPrevented }
   }
-  for (let node = target; node && !stopped; node = node.parent) {
-    event.currentTarget = node
-    node.props.onKeyDown?.(event)
+  const up = []
+  for (let node = target; node; node = node.parent) up.push(node)
+  for (const [handler, path] of [['onKeyDownCapture', [...up].reverse()], ['onKeyDown', up]]) {
+    for (const node of path) {
+      if (stopped) break
+      event.currentTarget = node
+      node.props[handler]?.(event)
+    }
+  }
+  if ((key === 'Enter' || key === ' ') && !event.defaultPrevented && BUTTON_TYPES.has(target.type) && !target.props.disabled) {
+    target.props.onClick?.({ preventDefault() {}, stopPropagation() {}, currentTarget: target, target, button: 0 })
   }
   await settle()
   return event

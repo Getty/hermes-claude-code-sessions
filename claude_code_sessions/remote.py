@@ -383,7 +383,7 @@ def _call(remote: Remote, cmd: list[str], data: bytes | None, timeout: float):
             stdin=None if data is not None else subprocess.DEVNULL, creationflags=_no_window())
     except subprocess.TimeoutExpired:  # run() has already killed the child
         raise RemoteError(remote.host, "timeout", "no answer within %gs" % round(timeout, 1)) from None
-    except FileNotFoundError as exc:
+    except OSError as exc:  # missing, not executable, no program for Windows (WinError 193), ... (k126)
         raise _start_failed(remote, exc) from None
 
 
@@ -444,7 +444,7 @@ def spawn(remote: Remote, argv: list[str], *, cwd: str | None = None) -> subproc
         proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True,
                                 encoding="utf-8", errors="replace", creationflags=_no_window())
-    except FileNotFoundError as exc:
+    except OSError as exc:  # missing, not executable, no program for Windows (WinError 193), ... (k126)
         raise _start_failed(remote, exc) from None
     proc.stdout = _MarkedStream(proc.stdout, marker)
     if remote.os == "windows":

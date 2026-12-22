@@ -761,6 +761,20 @@ def _session_line(host: str, short_id: str, name: str | None, cwd: str | None) -
     return "%s%s auf %s%s" % (short_id, " (%s)" % name if name else "", host, " in %s" % cwd if cwd else "")
 
 
+def _drop_waiting(deps: Deps, host: Host, remote: Remote, short_id: str, info: sessions.SessionInfo | None,
+                  record: dict | None) -> None:
+    """After a stop or remove that worked: the session's open doubts leave the inbox and its waiting
+    requests the spool, where their hook died with it (k81). A failure here is a log line, never an error
+    of the stop."""
+    session_id = (info.session_id if info else None) or (record or {}).get("session_id")
+    try:
+        watcher.discard_doubts(deps.hermes.state, host.alias, short_id)
+        permissions.drop(remote, session_id, short_id)
+    except Exception as exc:
+        log.warning("claude_code_sessions: dropping the waiting requests of %s on %s failed: %s", short_id,
+                    host.alias, watcher._one_line(exc, 300))
+
+
 def _sessions_stop(args: dict, deps: Deps, approved: str | None = None) -> dict:
     """A session Hermes started on that host is stopped right away; any other one only with
     confirm, and only when the host lists it (k39)."""
@@ -783,7 +797,15 @@ def _stop(args: dict, deps: Deps, approves: Callable[[str], bool]) -> dict:
         if not approves(description):  # the session the dialog named, not one the handle points at now
             return {"status": "confirm_needed", "host": host.alias, "id": short_id, "name": info.name,
                     "cwd": info.cwd, "description": description}
+    record = _tracked_record(deps, host, short_id)
+    if info is None and not (record or {}).get("session_id"):  # stopped before the watcher listed it
+        try:  # its UUID, for _drop_waiting; afterwards the host no longer lists it
+            info = next((i for i in sessions.list_sessions(remote) if i.id == short_id), None)
+        except Exception as exc:
+            log.warning("claude_code_sessions: listing the sessions on %s failed: %s", host.alias,
+                        watcher._one_line(exc, 300))
     sessions.stop(remote, short_id)
+    _drop_waiting(deps, host, remote, short_id, info, record)
     return {"status": "ok", "host": host.alias, "id": short_id,
             "note": "Gestoppt; die Unterhaltung bleibt, claude --resume geht weiter."}
 
@@ -793,10 +815,10 @@ def _sessions_remove(args: dict, deps: Deps, approved: str | None = None) -> dic
     (a stopped session is no longer listed, k27), else by its id alone. The confirmed call looks it
     up the same way and acts only on the session the dialog named (k50)."""
     host, remote, short_id, info = _managed(args, deps, look_up=True)
+    record = _tracked_record(deps, host, short_id)
     if info is not None:
         name, cwd = info.name, info.cwd
     else:
-        record = _tracked_record(deps, host, short_id)
         name, cwd = None, (record["entry"]["path"] if record else None)
     description = ("Sitzung %s entfernen. claude rm entfernt die Sitzung und auch ihren Worktree (worktree), wenn "
                    "das sicher geht. Erst mit confirm: true." % _session_line(host.alias, short_id, name, cwd))
@@ -804,6 +826,7 @@ def _sessions_remove(args: dict, deps: Deps, approved: str | None = None) -> dic
         return {"status": "confirm_needed", "host": host.alias, "id": short_id, "name": name, "cwd": cwd,
                 "description": description}
     sessions.remove(remote, short_id)
+    _drop_waiting(deps, host, remote, short_id, info, record)
     return {"status": "ok", "host": host.alias, "id": short_id}
 
 

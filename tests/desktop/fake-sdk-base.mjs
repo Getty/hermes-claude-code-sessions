@@ -29,13 +29,20 @@ function part(name, allowed, render) {
 const DOM_PROPS = ['id', 'className', 'style', 'title', 'role', 'tabIndex', 'children', 'ref', 'onClick', 'onKeyDown', 'onScroll', 'hidden']
 const slot = (tag, name, props) => jsx(tag, { 'data-slot': name, ...props })
 
+/** Which shell the dialog renders in: the pin's `usePortalShell()`. A test that sets it sets it back. */
+export const shell = { portal: false }
+
 // components/ui/confirm-dialog.tsx: a node `ConfirmDialog` with its props, and while it is open the content
-// with the description and the children inside. As at the pin (classic shell, so `safeDefault` is false) a
-// keydown of Enter or Space that reaches the content from anywhere inside it prevents the default and
-// confirms, unless the dialog is busy (confirming, or done and about to close). A test sends the key with
-// `press` (page.mjs). The footer buttons are not rendered: a test calls `onConfirm` for the click.
+// with the description, the children, the footer's Cancel and Confirm buttons (disabled while busy:
+// confirming, or done and about to close) and, in the classic shell, the corner X of DialogContent. A keydown
+// of Enter or Space that reaches the content from anywhere inside it prevents the default and confirms,
+// unless the dialog is busy or `safeDefault` (portal shell and destructive) holds. Escape closes unless busy;
+// Radix listens for it on the document in the capture phase, so no handler inside the dialog can stop it.
+// A test sends a key with `press` (page.mjs). `secondaryAction` is not rendered.
 function ConfirmDialogPart(props) {
-  const { open, onClose, onConfirm, description, children, dismissOnConfirm = false } = props
+  const { open, onClose, onConfirm, description, children, dismissOnConfirm = false, destructive = false } = props
+  const { confirmLabel = 'Confirm', cancelLabel = 'Cancel', busyLabel = 'Loading…', doneLabel = 'Done' } = props
+  const safeDefault = shell.portal && destructive
   const [status, setStatus] = useState('idle')
   const [error, setError] = useState(null)
   const live = useRef({ status: 'idle', timer: null, unmounted: false })
@@ -73,19 +80,37 @@ function ConfirmDialogPart(props) {
     }
   }
   const onKeyDown = event => {
-    if ((event.key === 'Enter' || event.key === ' ') && !busy()) {
+    if ((event.key === 'Enter' || event.key === ' ') && !busy() && !safeDefault) {
       event.preventDefault()
       void run()
     }
   }
+  const dismiss = () => {
+    if (!busy()) onClose()
+  }
+  const onKeyDownCapture = event => {
+    if (event.key === 'Escape' && !event.defaultPrevented) {
+      event.preventDefault()
+      dismiss()
+    }
+  }
+  const button = (name, onClick, text) =>
+    jsx('button', { type: 'button', 'data-slot': name, disabled: status !== 'idle', onClick, children: text })
   return jsx('ConfirmDialog', {
     ...props,
     'data-status': status,
     children: open
-      ? jsxs('div', { 'data-slot': 'dialog-content', onKeyDown, children: [
+      ? jsxs('div', { 'data-slot': 'dialog-content', onKeyDown, onKeyDownCapture, children: [
           description ? jsx('div', { 'data-slot': 'dialog-description', children: description }) : null,
           children ?? null,
-          error ? jsx('span', { children: error }) : null
+          error ? jsx('span', { children: error }) : null,
+          jsxs('div', { 'data-slot': 'dialog-footer', children: [
+            button('dialog-cancel', onClose, cancelLabel),
+            button('dialog-confirm', () => void run(), status === 'saving' ? busyLabel : status === 'done' ? doneLabel : confirmLabel)
+          ] }),
+          shell.portal
+            ? null
+            : jsx('button', { type: 'button', 'data-slot': 'dialog-close-button', 'aria-label': 'Close', onClick: dismiss })
         ] })
       : null
   })

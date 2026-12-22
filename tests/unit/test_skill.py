@@ -329,3 +329,13 @@ def test_the_permissions_of_a_followed_session_stay_with_its_starter(skill):
     hits = _units_with(skill["body"], r"follow", r"permission", r"claude attach", r"\bstart(er|ed)\b")
     assert hits, ("the skill must say that the permissions of a followed session stay with whoever started it "
                   "(Hermes does not answer them; `claude attach`)")
+
+
+# --- a cut plan is said to the user (k94) --------------------------------------------------------
+# A plan over the event's limit is kept cut, with `plan_cut`; the model must not show it as the whole plan.
+
+
+def test_a_cut_plan_is_said_to_the_user(skill):
+    hits = [u for u in _units(skill["body"]) if "`plan_cut`" in u and "ExitPlanMode" in u
+            and re.search(r"(say|tell)[^.]{0,60}\b(cut|not whole|incomplete)\b", u, re.I)]
+    assert hits, "with ExitPlanMode the skill must say: `plan_cut` -> tell the user that the plan is cut"

@@ -19,7 +19,8 @@ A small hook on each host passes the sessions' permission requests to Hermes, wh
 against the session's task. Only requests it is in doubt about go to you; you answer them in the
 conversation (Hermes passes your answer on through `claude_inbox`) or on the
 [Sessions page](sessions-page.md). A plan a session asks to have approved (`ExitPlanMode`) always goes to
-you, whole: approving it is yours.
+you: approving it is yours. A plan over 16 KB is shown cut and says so: Allow approves all of it, and
+`claude attach <id>` on the session's host shows the whole plan.
 
 A model you name when you start a session applies to that start only.
 

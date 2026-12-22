@@ -187,3 +187,41 @@ test('the fake ConfirmDialog confirms on Enter and Space bubbling from its descr
   assert.equal(confirmed, 1, 'confirmed again after it was done')
   page.unmount()
 })
+
+test('the fake press runs capture, bubble, then the button click unless the default was prevented', async () => {
+  const { jsx, mount } = await import('./fake-react.mjs')
+  const { press } = await import('./page.mjs')
+  const seen = []
+  let mode = null
+  const page = mount(jsx('div', {
+    onKeyDownCapture: e => {
+      seen.push(['capture', e.target.closest('[tabindex="0"], button')?.type ?? null])
+      if (mode === 'stop') e.stopPropagation()
+    },
+    onKeyDown: () => seen.push('outer'),
+    children: [
+      jsx('button', { id: 'b', onClick: () => seen.push('click'), onKeyDown: e => {
+        seen.push('inner')
+        if (mode === 'prevent') e.preventDefault()
+      } }),
+      jsx('button', { id: 'off', disabled: true, onClick: () => seen.push('click') }),
+      jsx('span', { id: 's', tabIndex: 0, onClick: () => seen.push('click') })
+    ]
+  }))
+  const by = id => page.elements().find(e => e.props.id === id)
+  const run = async (id, key, how = null) => {
+    seen.length = 0
+    mode = how
+    await press(by(id), key)
+    return seen.slice()
+  }
+  for (const key of ['Enter', ' ']) assert.deepEqual(await run('b', key), [['capture', 'button'], 'inner', 'outer', 'click'])
+  assert.deepEqual(await run('b', 'Enter', 'stop'), [['capture', 'button'], 'click'])
+  assert.deepEqual(await run('b', 'Enter', 'prevent'), [['capture', 'button'], 'inner', 'outer'])
+  assert.deepEqual(await run('b', 'a'), [['capture', 'button'], 'inner', 'outer'])
+  assert.deepEqual(await run('off', 'Enter'), [['capture', 'button'], 'outer'])
+  assert.deepEqual(await run('s', 'Enter'), [['capture', 'span'], 'outer'])
+  assert.equal(by('s').closest('button'), null)
+  assert.throws(() => by('s').closest('div > span'), /does not know/)
+  page.unmount()
+})

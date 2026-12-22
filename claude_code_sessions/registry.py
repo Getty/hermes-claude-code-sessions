@@ -2,13 +2,16 @@
 
 The file is read anew on every call. Writers load and validate the whole file first, apply one
 change in a ruamel round-trip document (comments stay), validate the result, and replace the
-file atomically. An invalid file is reported with its line and never overwritten.
+file atomically. An invalid file is reported with its line and never overwritten. Writers in one process
+take turns (`_write_lock`); two processes that write at the same moment can still lose one change (k45).
 """
 from __future__ import annotations
 
 import os
 import re
 import tempfile
+import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -27,6 +30,10 @@ OSES = ("posix", "windows")
 _ENTRY_KEYS = ("host", "path", "description", "command", "permission_mode", "model")
 _SETTING_KEYS = ("reply_wait_s", "messenger_timeout_s")
 _MODEL = re.compile(r"^[A-Za-z0-9._:\[\]/-]+$")
+
+_write_lock = threading.Lock()  # one read-modify-write of the file at a time in this process (k45)
+# Waits before os.replace is tried again: on Windows it fails while another process has the file open.
+_REPLACE_WAITS_S = (0.05, 0.1, 0.2, 0.4)
 
 
 class RegistryError(Exception):
@@ -154,7 +161,7 @@ def _unknown_keys(node, allowed, what: str) -> None:
 
 
 def _check_alias(alias, where: str = "") -> None:
-    if not isinstance(alias, str) or not _ALIAS.match(alias):
+    if not isinstance(alias, str) or not _ALIAS.fullmatch(alias):
         raise RegistryError(f"alias {alias!r} must match [A-Za-z0-9._-]+{where}")
 
 
@@ -178,7 +185,7 @@ def _check_host(h: Host, where: str = "") -> None:
 
 def _check_entry(e: Entry, hosts: dict[str, Host], where: str = "") -> None:
     what = f"entry {e.name}"
-    if not isinstance(e.name, str) or not _ALIAS.match(e.name):
+    if not isinstance(e.name, str) or not _ALIAS.fullmatch(e.name):
         raise RegistryError(f"entry name {e.name!r} must match [A-Za-z0-9._-]+{where}")
     if e.host not in hosts:
         raise RegistryError(f"{what}: host {e.host!r} is not in hosts{where}")
@@ -192,7 +199,7 @@ def _check_entry(e: Entry, hosts: dict[str, Host], where: str = "") -> None:
             f"{what}: command {e.command!r} is not in the commands of host {e.host} "
             f"{hosts[e.host].commands}{where}"
         )
-    if e.model is not None and (e.model.startswith("-") or not _MODEL.match(e.model)):
+    if e.model is not None and (e.model.startswith("-") or not _MODEL.fullmatch(e.model)):
         raise RegistryError(
             f"{what}: model {e.model!r} must match [A-Za-z0-9._:[]/-]+ and not start with -{where}"
         )
@@ -297,6 +304,16 @@ def _set(node: CommentedMap, key: str, value) -> None:
         node[key] = value
 
 
+def _replace(tmp: str, path: Path) -> None:
+    for wait in _REPLACE_WAITS_S:
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            time.sleep(wait)
+    os.replace(tmp, path)
+
+
 def _write(path: Path, doc: CommentedMap) -> None:
     """Validate the document, then replace `path` atomically (temp file in the same folder)."""
     _build(doc)
@@ -314,7 +331,7 @@ def _write(path: Path, doc: CommentedMap) -> None:
             _yaml().dump(doc, f)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        _replace(tmp, path)
     except BaseException:
         try:
             os.unlink(tmp)
@@ -326,10 +343,11 @@ def _write(path: Path, doc: CommentedMap) -> None:
 def _edit(path: Path, change) -> None:
     path = Path(path)
     try:
-        doc = _parse(path)
-        _build(doc)  # the whole file must be valid before anything is written
-        change(doc)
-        _write(path, doc)
+        with _write_lock:
+            doc = _parse(path)
+            _build(doc)  # the whole file must be valid before anything is written
+            change(doc)
+            _write(path, doc)
     except RegistryError as e:
         if str(e).startswith(str(path)):
             raise

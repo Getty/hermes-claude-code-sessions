@@ -916,6 +916,26 @@ for (const [name, tool_input] of [
   })
 }
 
+// A plan over the event's limit is stored cut, with the flag `plan_cut` (watcher.py, _plan_input; k94).
+const PLAN_START = '# Plan\n1. move the files\n[cut here: PLANMARK]'
+
+for (const cut of [true, false]) {
+  const name = cut ? `a cut plan: the box and the Allow dialog say "${CUT}"` : 'a whole plan: nothing says the input is cut'
+  test(`${name}, and plan_cut is not listed`, async () => {
+    const tool_input = { plan: PLAN_START, planFilePath: 'plans/p.md', ...(cut ? { plan_cut: true } : {}) }
+    const { page } = await asking(request({ tool_name: 'ExitPlanMode', tool_input }))
+    const box = visibleText(page)
+    await click(button(page, 'Allow…'))
+    const description = dialogDescription(page)
+    for (const [where, said] of [['box', box], ['dialog', description]]) {
+      assert.ok(said.includes('PLANMARK'), `the ${where} does not show the plan: ${said}`)
+      assert.equal(count(said, CUT), cut ? 1 : 0, `the ${where}: ${said}`)
+      if (!cut) assert.ok(!said.includes('input is cut'), `the ${where}: ${said}`)
+      assert.ok(!said.includes('plan_cut'), `the ${where} lists plan_cut as a field: ${said}`)
+    }
+  })
+}
+
 // --- blocked, and nothing says why --------------------------------------------------------------
 
 const UNSAID = 'It is blocked and does not say why. Its own terminal shows more. Open it there:'

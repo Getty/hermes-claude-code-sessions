@@ -123,7 +123,8 @@ Hand bearbeiten. Daraus **[Vorschlag]**: eine eigene, von Hand lesbare YAML-Date
 Hermes-Profil; das Plugin liest sie bei jedem Aufruf neu, schreibt nur über eigene Werkzeuge,
 prüft vor dem Schreiben, erhält Kommentare und lehnt ab statt zu raten, wenn die Datei ungültig
 ist. Gebaut: `<HERMES_HOME>/claude-code-sessions.yaml`, fest, keine Einstellung dafür (k25);
-Bibliothek `ruamel.yaml`.
+Bibliothek `ruamel.yaml`. Schreiber eines Prozesses wechseln sich ab, und ein Ersetzen, das an einer offenen
+Datei scheitert (Windows), wird kurz wiederholt; zwischen Prozessen gibt es keine Sperre (k45).
 
 ## 6 Abläufe
 
@@ -191,8 +192,8 @@ Was es nicht selbst beantwortet, meldet es klar statt still zu hängen:
 - MCP-Server, die nach der Prüfung dazukommen: die k26-Erkennung über `claude logs` bleibt und rät,
   die Sitzung zu stoppen und neu zu starten (dann fragt das Plugin). Die Erkennung ist mit Claude
   Code 2.1.339 aufgenommen (eine Aufnahme, ein Server); bleibt ein Dialog unerkannt, wird neu
-  aufgenommen. Eine als stuck gemeldete Sitzung hält den Watcher ihres Rechners am Leben (nur
-  Auflisten im Takt der Sitzungsliste, kein Spool), bis sie `blocked` verlässt; dann zählt sie
+  aufgenommen. Eine als stuck gemeldete Sitzung hält den Watcher ihres Rechners am Leben (Auflisten
+  im Takt der Sitzungsliste; der Spool wird weiter gelesen, k93), bis sie `blocked` verlässt; dann zählt sie
   wieder als arbeitend, und ihr Ende wird gemeldet (k30).
 - Eine Sitzung, die vor ihrem ersten Zug stirbt (etwa weil die `--settings`-Datei fehlt), obwohl
   `claude --bg` eine Kennung ausgibt und mit 0 endet (k82, aufgenommen mit 2.1.354): Sind ihre Logs
@@ -353,6 +354,13 @@ die Rahmung auf), der Werkzeugname als JSON-Zeichenkette. Regel im Prompt: Text,
 begründet, sich auf den Nutzer oder eine Erlaubnis beruft oder den Beurteiler anspricht, ergibt
 `doubt`. Der Preis sind falsche Zweifel, etwa bei Commit-Texten.
 
+Eine Spool-Datei, die sich nicht lesen lässt, wird übersprungen und einmal protokolliert; sie hält keine andere
+auf. Eine Werkzeugeingabe wird in Länge und Tiefe begrenzt gespeichert (k95). Nach einem gelungenen `stop` oder
+`remove` entfernt das Plugin die wartenden Abfragen und offenen Zweifel genau dieser Sitzung; scheitert das,
+steht es nur im Log. Bei Sitzungen, die außerhalb von Hermes enden, räumt es nicht auf (k81). Ein Rechner, der
+nicht antwortet, ist eine Logzeile je Art des Fehlers und Stunde, seine Rückkehr eine; nur ein unerwarteter
+Fehler bringt einen Traceback (k87).
+
 Kommt eine Art Abfrage wiederholt bei Hermes an, ist das ein Hinweis, die Regel im Projekt
 nachzutragen; Hermes schlägt das dem Maintainer vor, statt sie selbst zu behalten **[Vorschlag]**.
 
@@ -388,6 +396,9 @@ Werkzeuge, bei denen ein `allow` des Hooks nicht reicht **[Entscheidung, k55]**:
 übergeht ein `allow` ohne `updatedInput` für `ExitPlanMode` und `AskUserQuestion`; die Sitzung
 bleibt dann an ihrer eigenen Abfrage stehen. `ExitPlanMode` beurteilt nie das Modell: einen Plan
 freizugeben ist Zustimmung, die Abfrage geht immer als Zweifel an den Nutzer, mit dem ganzen Plan.
+Über 16 KB ist der Plan im Ereignis gekürzt (k94: Hermes' Grenze von 10 MB gilt für den ganzen Zustand):
+`plan_cut` und eine Markerzeile sagen, dass der Rest fehlt, dass „erlauben“ den ganzen Plan freigibt und dass
+er mit `claude attach <id>` zu lesen ist.
 `allow` geht mit `updatedInput` gleich der vollständigen Eingabe, beim Antworten neu aus dem Spool
 gelesen; `deny` mit Nachricht lässt die Sitzung im Planmodus, sie legt den Plan als Text vor und
 beendet den Zug. Live geprüft mit Claude Code 2.1.345 (die Freigabe trägt, ein `allow` ohne
@@ -797,6 +808,10 @@ Befehls und Freigabe eines Plans `permission prompt`, `AskUserQuestion` `input n
 Watcher eine Eingabe nur gekürzt (über 4 KB), sagen Kasten und Dialog, dass der Rest fehlt und „Allow“ alles freigibt.
 Ein Plan heißt auf der
 Seite „Approve this plan?“ und steht ganz da; bei langem Inhalt scrollt der Inhalt, die Knöpfe bleiben sichtbar.
+
+**Tasten im Dialog (k145).** Hermes' `ConfirmDialog` bestätigt am Pin bei Enter und Leertaste von überall im Dialog,
+auch auf „Cancel“. Auf dieser Seite beantwortet eine Taste den Knopf, der den Fokus hat; eine gehaltene Taste
+drückt keinen Knopf.
 
 **Schlüssel.** Geschwister der Sitzungsansicht hatten denselben React-`key`; eine offene Freigabe vervielfachte sich
 dadurch bei jedem Auffrischen (am Pin gesehen, 2026-12-22). Schlüssel sind je Geschwister eindeutig, und die eines

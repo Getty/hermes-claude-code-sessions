@@ -958,9 +958,11 @@ function SendBox({ ctx, host, id }) {
 }
 
 /** The kept text of an input the backend stored cut (judge._bounded_input: over 4096 characters it is
- *  `{"truncated": "<the first 4096 of its JSON>"}`), or null. A plan always comes whole (watcher.py). */
+ *  `{"truncated": "<the first 4096 of its JSON>"}`; a plan over 16 KB comes as `plan` with `plan_cut`,
+ *  watcher._plan_input), or null. */
 function cutText(tool, input) {
-  if (tool === PLAN_TOOL || input === null || typeof input !== 'object') return null
+  if (input === null || typeof input !== 'object') return null
+  if (tool === PLAN_TOOL && input.plan_cut === true && typeof input.plan === 'string') return input.plan
   return Object.keys(input).length === 1 && typeof input.truncated === 'string' ? input.truncated : null
 }
 
@@ -995,7 +997,10 @@ const MAIN_FIELD = new Map([
  *  the fields besides it. All that the backend sent is there; what it cut off (`cutText`), CutNotice says. */
 function inputParts(tool, input) {
   const cut = cutText(tool, input)
-  if (cut !== null) return { main: cut, others: '' }
+  if (cut !== null) {
+    const { truncated, plan, plan_cut, ...rest } = input
+    return { main: cut, others: inputText(rest) }
+  }
   const field = MAIN_FIELD.get(tool)
   if (!field || input === null || typeof input !== 'object' || typeof input[field] !== 'string') {
     return { main: inputText(input), others: '' }
@@ -1044,34 +1049,44 @@ function reasonOf(p) {
   return always && reason.startsWith('not put to the judge') ? '' : reason
 }
 
-/** For what takes the focus inside a ConfirmDialog, which confirms on Enter and Space from anywhere in it
- *  (Hermes v1.0.7, confirm-dialog.tsx). The default stays, so Space scrolls; other keys reach the dialog. */
-function keepFromConfirming(event) {
-  if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
+/** The UI kit's ConfirmDialog, where Enter and Space answer what holds the focus: Cancel cancels, Allow allows,
+ *  a scroll area scrolls. The dialog itself confirms on both keys from anywhere in it (Hermes v1.0.7,
+ *  confirm-dialog.tsx). React hands the dialog's events to this wrapper although it is drawn elsewhere; stopped
+ *  here they never reach that handler, and the browser's own click or scroll still follows. */
+function AskFirst(props) {
+  return jsx('span', {
+    style: { display: 'contents' }, // no box: it takes no place and no gap in the page
+    onKeyDownCapture: event => {
+      if ((event.key !== 'Enter' && event.key !== ' ') || !event.target.closest('button, [tabindex="0"]')) return
+      event.stopPropagation()
+      // A held Enter: Cancel gives the focus back to what opened the dialog, which opens it again on its yes.
+      if (event.repeat && event.target.closest('button')) event.preventDefault()
+    },
+    children: jsx(ConfirmDialog, props)
+  })
 }
 
 /** The Allow dialog's text: which session asks, and what the yes is for, as whole as the backend sent it. */
 function whatIsAsked({ tool_name: tool, tool_input: input }, who) {
-  const cut = cutText(tool, input)
-  if (cut !== null) {
+  const { main, others } = inputParts(tool, input)
+  const isPlan = tool === PLAN_TOOL
+  if (cutText(tool, input) !== null) {
     return jsxs('span', {
       className: 'flex min-w-0 flex-col gap-3',
       children: [
-        jsx('span', { children: `${who} asks to run ${text(tool)} with:` }),
+        jsx('span', { children: isPlan ? `${who} asks to go ahead with its plan:` : `${who} asks to run ${text(tool)} with:` }),
         jsx(CutNotice, { tool }),
         // It scrolls by itself, so that the notice and the buttons stay in view together.
         jsx('span', {
           tabIndex: 0,
-          onKeyDown: keepFromConfirming,
-          className: `block overflow-y-auto ${CODE} ${FOCUS}`,
+          className: `block overflow-y-auto ${isPlan ? TEXT : CODE} ${FOCUS}`,
           style: { maxHeight: '40vh' },
-          children: cut
+          children: `${main}${others ? `\n\n${others}` : ''}`
         })
       ]
     })
   }
-  if (tool !== PLAN_TOOL) return `${who} asks to run ${text(tool)} with:\n\n${inputText(input)}`
-  const { main, others } = inputParts(tool, input)
+  if (!isPlan) return `${who} asks to run ${text(tool)} with:\n\n${inputText(input)}`
   return `${who} asks to go ahead with its plan:\n\n${main}${others ? `\n\n${others}` : ''}`
 }
 
@@ -1271,7 +1286,7 @@ function Requests({ ctx, host, id, session }) {
           })
         : null,
       allowing
-        ? jsx(ConfirmDialog, {
+        ? jsx(AskFirst, {
             open: true,
             onClose: () => setAllowing(null),
             onConfirm: () => answer({ request_id: allowing.request_id, decision: 'allow', confirm: true }).catch(inPlainWords),
@@ -1291,7 +1306,7 @@ function StopControl({ ctx, host, id, name, folder }) {
   return jsxs('span', {
     children: [
       jsx(Button, { variant: 'destructiveOutline', onClick: () => setAsking(true), children: 'Stop session' }),
-      jsx(ConfirmDialog, {
+      jsx(AskFirst, {
         open: asking,
         onClose: () => setAsking(false),
         onConfirm: () => ctx.rest('/stop', { method: 'POST', body: { host, session: id, confirm: true } }).catch(inPlainWords),

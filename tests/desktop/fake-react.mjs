@@ -176,8 +176,26 @@ function expand(node, path, root, parent) {
   }
   const { children, ...props } = node.props
   const n = { type: node.type, props, children: [], parent, path: `${path}/${node.type}` }
+  Object.defineProperty(n, 'closest', { value: selector => closest(n, selector) })
   n.children = expand(children, `${path}/${node.type}`, root, n)
   return [n]
+}
+
+/** `Element.closest` for a list of `tag`, `[attr]`, `tag[attr="value"]`; anything else throws. The SDK's
+ *  `Button` node is a <button> on the screen. */
+function closest(node, selector) {
+  const wanted = selector.split(',').map(one => {
+    const m = one.trim().match(/^([a-z]+)?(?:\[([\w-]+)(?:=["']?([\w-]*)["']?)?\])?$/)
+    if (!m || !one.trim()) throw new Error(`the fake DOM does not know closest(${JSON.stringify(selector)})`)
+    return m.slice(1)
+  })
+  const tagOf = n => (n.type === 'Button' ? 'button' : n.type)
+  // An HTML attribute name has no case: `[tabindex]` is the `tabIndex` prop.
+  const attrOf = (n, attr) => n.props[Object.keys(n.props).find(k => k.toLowerCase() === attr.toLowerCase())]
+  const is = n => wanted.some(([tag, attr, value]) =>
+    (!tag || tagOf(n) === tag) && (!attr || (attrOf(n, attr) !== undefined && (value === undefined || String(attrOf(n, attr)) === value))))
+  for (let n = node; n; n = n.parent) if (is(n)) return n
+  return null
 }
 
 function textOf(node) {

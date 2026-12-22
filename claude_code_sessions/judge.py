@@ -23,6 +23,9 @@ if TYPE_CHECKING:
 MAX_DECISIONS = 500
 # Per-entry size bound: 500 entries of at most ~5 KB stay far below the quota.
 MAX_INPUT_CHARS = 4096
+# The same input indented, as Hermes writes its state: nesting multiplies its size there (2000 levels in
+# 4000 characters take megabytes), so this bounds the depth too (k95).
+MAX_INDENTED_CHARS = 2 * MAX_INPUT_CHARS
 MAX_REASON_CHARS = 1000
 _STORE_KEY = "judge_decisions"
 
@@ -124,10 +127,18 @@ def decisions(store) -> list[dict]:
 
 
 def _bounded_input(tool_input: dict) -> dict:
-    text = json.dumps(tool_input, ensure_ascii=False, sort_keys=True)
-    if len(text) <= MAX_INPUT_CHARS:
-        return dict(tool_input)
-    return {"truncated": text[:MAX_INPUT_CHARS]}
+    """The input as it is shown and stored: itself, or `{"truncated": <its beginning as JSON>}` when it is
+    too long, too deeply nested or cannot be written. Never raises (k95)."""
+    text = ""
+    try:
+        text = json.dumps(tool_input, ensure_ascii=False, sort_keys=True)
+        if len(text) <= MAX_INPUT_CHARS and len(json.dumps(tool_input, ensure_ascii=False,
+                                                           indent=2)) <= MAX_INDENTED_CHARS:
+            text.encode("utf-8")  # a lone surrogate cannot be stored
+            return dict(tool_input)
+    except Exception as exc:
+        text = text or "[the input cannot be written as JSON: %s]" % type(exc).__name__
+    return {"truncated": text[:MAX_INPUT_CHARS].encode("utf-8", "replace").decode("utf-8")}
 
 
 def log_decision(store, request: "PermissionRequest", verdict: Verdict,

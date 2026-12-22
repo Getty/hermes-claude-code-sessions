@@ -12,12 +12,14 @@ Revision history for hermes-claude-code-sessions
     (motd, nvm or conda banners): that output no longer lands in the
     command's result. Reading a spawned command's output with
     communicate() is not supported.
-  - Watch the tracked Claude Code sessions in the background: the plugin
-    polls `claude agents --json` on its own thread, records replies,
-    finished runs, missing replies, doubts and errors in an inbox (the
-    last 200), and wakes only a conversation that is live or being viewed.
-    The intervals are fixed (5 s for permission requests, 60 s for the
-    session listing); the plugin has no settings for them.
+  - Watch the tracked Claude Code sessions in the background: the plugin polls
+    `claude agents --json` on its own thread, records replies, finished runs,
+    missing replies, doubts and errors in an inbox (the last 200), and wakes
+    only a conversation that is live or being viewed. The intervals are fixed
+    (5 s for permission requests, 60 s for the session listing); the plugin
+    has no settings for them. A machine that does not answer is one log line
+    per kind of failure and hour, and one when it is back; only an unexpected
+    error logs a traceback.
   - Deliver a message to a session over a `claude -p` stream-json run: the
     message sits raw between BEGIN/END hccs-msg-<16hex> marker lines, the
     check that it arrived forgives CRs and trailing line breaks, and stray
@@ -43,9 +45,12 @@ Revision history for hermes-claude-code-sessions
   - Permission requests that no hook waits for any more are cleaned up:
     listing, answering and installing remove spool files older than 11
     minutes, and answering such a stale request reports it as no longer
-    pending. The hook drops a leftover answer for its id before it files
-    its request, and HCCS_HOOK_TIMEOUT counts only as a whole number of
-    seconds from 1 to 600, anything else meaning 600.
+    pending. The hook drops a leftover answer for its id before it files its
+    request, and HCCS_HOOK_TIMEOUT counts only as a whole number of seconds
+    from 1 to 600, anything else meaning 600. A successful stop or remove also
+    drops that session's waiting requests and open doubts. A request file that
+    cannot be read is skipped and logged once, and the other requests are
+    still judged; an input nested too deeply is shown cut.
   - Start checks, before it starts, whether the folder is trusted by the
     host's Claude Code and whether project MCP servers (.mcp.json) wait for
     approval. It asks once (confirm_needed: host, folder, command, model if
@@ -59,9 +64,14 @@ Revision history for hermes-claude-code-sessions
     are reported clearly. A session still held by the MCP dialog is reported
     instead of counted as working (start warning, inbox kind stuck). The
     shipped skill forbids terminal or tmux on the host for these dialogs.
-  - The ssh_command setting (default ["ssh"], a program plus fixed
-    arguments, e.g. Windows OpenSSH) sets the ssh every remote call uses;
-    the hosts file is always <HERMES_HOME>/claude-code-sessions.yaml.
+  - The ssh_command setting (default ["ssh"], a program plus fixed arguments,
+    e.g. Windows OpenSSH) sets the ssh every remote call uses; the hosts file
+    is always <HERMES_HOME>/claude-code-sessions.yaml. An ssh program that is
+    missing or cannot be run is reported as an unreachable host. A trailing
+    newline in an alias, entry name or model of the hosts file is rejected.
+    Writes to that file within one process take turns, and a replace refused
+    because the file is open (Windows) is retried; two processes can still
+    lose a change.
   - A question a session started by Hermes asks the user (AskUserQuestion)
     is denied without a model call, with the instruction to ask in plain
     text and end the turn; the denial tells it that Hermes answers on the
@@ -108,9 +118,11 @@ Revision history for hermes-claude-code-sessions
   - After a Hermes restart, claude_inbox list and claude_sessions list
     start the watchers again for hosts with sessions still tracked as
     working.
-  - A session stuck on the MCP dialog stays listed until it leaves the
-    blocked state, also after a Hermes restart; when it is unblocked
-    later (claude attach), its finish is reported once.
+  - A session stuck on the MCP dialog stays listed until it leaves the blocked
+    state, also after a Hermes restart; when it is unblocked later (claude
+    attach), its finish is reported once. Its permission requests are still
+    read and judged when it goes on and asks again while still listed as
+    blocked.
   - A session left at Claude Code's own permission prompt after the hook
     gave up is reported once (kind stuck, needs claude attach); answering
     such a request that no longer waits says the same.
@@ -156,13 +168,14 @@ Revision history for hermes-claude-code-sessions
     Hermes does not follow and says so. When the Hermes that started the
     session is closed or has lost its state, nobody answers: the hook
     gives up after 600 s and the session waits at its own prompt.
-  - A plan a session asks to have approved (ExitPlanMode) always goes to
-    the user, with the whole plan and no model call. An allow carries the
-    plan back as updatedInput, so the approved session goes on; a deny
-    with a message keeps it in plan mode. claude_inbox answer refuses
-    allow on AskUserQuestion, which Claude Code would ignore: the user's
-    answer goes as a deny with the text. Checked live with Claude Code
-    2.1.345.
+  - A plan a session asks to have approved (ExitPlanMode) always goes to the
+    user, with no model call, and the whole plan up to 16 KB; a longer one is
+    shown cut and says so, that an allow approves all of it, and that claude
+    attach shows it whole. An allow carries the plan back as updatedInput, so
+    the approved session goes on; a deny with a message keeps it in plan mode.
+    claude_inbox answer refuses allow on AskUserQuestion, which Claude Code
+    would ignore: the user's answer goes as a deny with the text. Checked live
+    with Claude Code 2.1.345.
   - The permission judge sees every field of a request except
     description, quoted as JSON, and a request goes to the user as a
     doubt, without a model call, when the tool is unknown (MCP tools,
@@ -229,15 +242,17 @@ Revision history for hermes-claude-code-sessions
     show as a link; the CLI, the TUI and Desktop show plain lines. Image
     tags in a name or folder are broken on every surface.
   - Sessions page: work in an open session. Send delivers what you typed as
-    your own words and shows the reply; a message that did not demonstrably
-    go out is reported and keeps your text. Stop session asks first in a
-    dialog naming id, name and folder. Open permission requests of sessions
-    Hermes started stand above the message box and can be allowed (after a
-    dialog) or denied with a reason; a plan to approve is shown whole, an
-    input kept only in part is named as cut, a question of the session is
-    answered in a text field, and a request that no longer waits is
-    reported. Followed and foreign sessions get no such buttons. Errors are
-    shown in the backend's words. Not exercised on Windows.
+    your own words and shows the reply; a message that did not demonstrably go
+    out is reported and keeps your text. Stop session asks first in a dialog
+    naming id, name and folder. Open permission requests of sessions Hermes
+    started stand above the message box and can be allowed (after a dialog) or
+    denied with a reason; a plan to approve is shown whole up to 16 KB, an
+    input or a longer plan kept only in part is named as cut, a question of
+    the session is answered in a text field, and a request that no longer
+    waits is reported. Followed and foreign sessions get no such buttons. In
+    the Allow and Stop dialogs Enter and Space answer the button that has the
+    focus, and a held key presses none. Errors are shown in the backend's
+    words. Not exercised on Windows.
   - Sessions page: a followed or foreign session that waits shows the
     command to attach to it from a terminal (ssh -t, quoted for the shell
     of the machine Hermes runs on; under PowerShell every word but the

@@ -528,7 +528,8 @@ def test_ask_user_question_decision_is_logged_by_hermes(machine):
 
 
 # k55: ExitPlanMode is approval of a plan: the model never judges it, it is always a doubt to the
-# user, who sees the whole plan (the event keeps the full input, not judge._bounded_input's cut);
+# user, who sees the whole plan (the event keeps the full input, not judge._bounded_input's cut, up to
+# the 16 KB of k94, test_plan_cap.py);
 # the line to the conversation stays one bounded line. The "whole plan" reading is the main agent's.
 PLAN_PATH = "/home/someone/.claude/plans/plan-1.md"  # neutral stand-in for the real ~/.claude/plans/ path
 
@@ -1793,23 +1794,22 @@ def test_stuck_session_without_wake_goes_to_inbox(machine):
 
 # --- k30: a stuck session keeps its host's watcher alive until it leaves `blocked` --------------
 # Decision of k30 (hub, 2026-12-11): while the listing shows the stuck session blocked, the watcher
-# stays: it only lists (at the sessions interval; no messenger is open) and reads no spool. When the
-# session leaves `blocked` it counts as working again (stuck cleared); its end is reported once.
+# stays and lists at the sessions interval (no messenger is open). When the session leaves `blocked`
+# it counts as working again (stuck cleared); its end is reported once. Since k93 the spool is read
+# for a stuck session too (k30 read none).
 
 
 class SpyMachine(Machine):
-    """Machine that notes when each listing ran and the tracked record of alpha as the watcher left it."""
+    """Machine that notes, at each listing, the tracked record of alpha as the watcher left it."""
 
     def __init__(self, hermes, *args, **kw):
         super().__init__(*args, **kw)
         self.hermes = hermes
-        self.stamps = []
         self.records = []  # the record of alpha before listing n, i.e. after the pass of listing n-1
 
     def list_sessions(self, remote):
         from claude_code_sessions import watcher
         with self.lock:
-            self.stamps.append(time.monotonic())
             self.records.append(dict(watcher._tracked(self.hermes.state, HOST).get(A_WORK.id) or {}))
         return super().list_sessions(remote)
 
@@ -1828,15 +1828,45 @@ def stuck_host(machine, monkeypatch):
     return install
 
 
-def test_stuck_session_keeps_the_watcher_listing_without_reading_the_spool(stuck_host):
+def test_stuck_session_keeps_the_watcher_listing_without_polling_the_listing(machine, loop):
+    """It measures no time: with a sessions interval of an hour, many spool reads run on one listing."""
+    from claude_code_sessions.watcher import Watcher
     hermes = FakeHermes(wake_ok=False)
     track(hermes)
-    host = stuck_host(hermes, [[STUCK]] * 5 + [[]])  # blocked on every listing, then the host no longer lists it
+    host = machine([[STUCK]], logs={A_WORK.id: MCP_DIALOG})
+    watching = asyncio.run_coroutine_threadsafe(
+        Watcher(hermes, REMOTE, poll_s=POLL, sessions_s=3600).run(), loop)
+    wait_until(lambda: host.pending_calls >= 5 or watching.done(), "spool reads for the stuck session")
+
+    assert not watching.done(), "the watcher ended while the session is stuck"
+    assert host.list_calls == 1, "listed on the poll interval: %d listings" % host.list_calls
+    assert host.logs_calls == [A_WORK.id]
+    assert len(events(hermes, "stuck")) == 1
+    watching.cancel()
+
+
+def test_a_stuck_session_that_blocks_again_has_its_request_judged(machine):
+    """k93: approved by hand and blocked again between two listings, so every listing shows `blocked`; the
+    request appears after the session was marked stuck."""
+    hermes = FakeHermes(answer="allow: ok", wake_ok=False)
+    track(hermes)
+    host = machine([[STUCK]] * 4 + [[A_DONE]], requests=[request()], requests_after=2,
+                   logs={A_WORK.id: MCP_DIALOG})
     run_watcher(hermes)
-    assert host.list_calls >= 6, "the watcher ended while the listing still showed the session blocked"
-    assert host.pending_calls == 0, "the spool was read while only a stuck session was tracked"
-    gaps = [b - a for a, b in zip(host.stamps, host.stamps[1:])]
-    assert min(gaps) >= SESSIONS * 0.9, "listed faster than the sessions interval: %s" % gaps
+
+    assert host.answers == [("req-1", "allow")]
+    assert len(events(hermes, "stuck")) == 1 and len(events(hermes, "finished")) == 1
+
+
+def test_a_session_still_on_the_dialog_gets_no_second_report(machine):
+    """Pin (green): whether the dialog sets waitingFor is unknown; reading the spool for a stuck session
+    must not turn it into a hang report."""
+    hermes = FakeHermes(wake_ok=False)
+    track(hermes)
+    machine([[STUCK_WAITING]] * 6 + [[]], logs={A_WORK.id: MCP_DIALOG})
+    run_watcher(hermes)
+
+    assert len(events(hermes, "stuck")) == 1, events(hermes)
 
 
 def test_stuck_session_that_works_again_counts_as_working_and_its_finish_is_reported_once(stuck_host):

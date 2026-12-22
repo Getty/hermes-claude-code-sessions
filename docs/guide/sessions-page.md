@@ -71,7 +71,7 @@ Nothing is sent, stopped or answered without your click.
 - **Allow…** and **Deny** appear above the message box with the open permission requests of a session Hermes
   started, each with the reason and the command, or the tool and its input. **Allow…** asks first in a
   dialog that shows the command or input again. An input over 4096 characters is kept only up to there: box and
-  dialog then say that it is cut and that Allow approves all of it. A plan is always shown whole. **Deny** answers at once and takes along what you typed beside it as the reason.
+  dialog then say that it is cut and that Allow approves all of it. A plan over 16 KB is cut too, and says so. **Deny** answers at once and takes along what you typed beside it as the reason.
 - **Answer** appears instead when the session asks a question (`AskUserQuestion`): type your answer and
   click it. It goes out as a deny with your answer as the message, as Claude Code expects.
 

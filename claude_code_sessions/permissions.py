@@ -9,6 +9,7 @@ never as interpolated text.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import shlex
 from dataclasses import dataclass
@@ -17,6 +18,8 @@ from typing import Literal
 
 from .paths import norm_windows
 from .remote import Remote, run
+
+log = logging.getLogger(__name__)
 
 HOOK_DIR = "~/.local/state/hermes-claude-code-sessions"
 
@@ -44,16 +47,16 @@ if cat >"$t" && mv -f "$t" "$d/$2"; then printf '%s\n' "$d"; else rm -f "$t"; ex
 _CLEAN = (r"""find "$d/spool" -type f \( -name '*.req' -o -name '*.ans' -o -name '*.req.tmp' \) """
           r"""-mmin +11 -exec rm -f {} + 2>/dev/null || :""" + "\n")
 
-# $1 = HOOK_DIR. Per request, each field closed by a NUL: id, content of <id>.req.
+# $1 = HOOK_DIR. Per request, each field closed by a NUL: id, content of <id>.req. A NUL inside a file
+# would shift the fields; it becomes \001, which JSON allows nowhere, so `pending` skips that file (k95).
 _PENDING = _HOOK_DIR + r"""
 [ -d "$d/spool" ] || exit 0
 """ + _CLEAN + r"""
 for f in "$d"/spool/*.req; do
   [ -f "$f" ] || continue
   n=${f##*/}
-  printf '%s\0' "${n%.req}"
-  cat -- "$f" 2>/dev/null
-  printf '\0'
+  # one open for all: a file that vanished meanwhile prints nothing
+  { printf '%s\0' "${n%.req}"; LC_ALL=C tr '\000' '\001'; printf '\0'; } 2>/dev/null <"$f"
 done
 exit 0
 """
@@ -65,6 +68,17 @@ s=$d/spool
 [ -f "$s/$2.req" ] || exit 3
 t=$s/.$2.ans.tmp.$$
 cat >"$t" && mv -f "$t" "$s/$2.ans" || { rm -f "$t"; exit 1; }
+"""
+
+# $1 = HOOK_DIR, then request ids. Removes <id>.req and <id>.ans; a name that is no plain file name in
+# spool/ is passed over, whatever the caller checked.
+_DROP = _HOOK_DIR + r"""
+shift
+for i; do
+  case $i in ''|.|..|*[!A-Za-z0-9._-]*) continue ;; esac
+  rm -f -- "$d/spool/$i.req" "$d/spool/$i.ans" || exit 1
+done
+exit 0
 """
 
 # $1 = HOOK_DIR. Used by install after the writes; always exits 0.
@@ -150,22 +164,46 @@ def _request(id: str, body) -> PermissionRequest | None:
         suggestions=suggestions if isinstance(suggestions, list) else [])
 
 
+_skipped: dict[str, set[str]] = {}  # host -> the bad spool files its last read skipped, each logged once
+
+
 def pending(remote: Remote) -> list[PermissionRequest]:
-    """The requests waiting on the machine, oldest first; unreadable files are skipped."""
+    """The requests waiting on the machine, oldest first. A file that cannot be read as a request, for
+    any reason, is skipped and never hides the others (k95); it is logged once while it lies there."""
     done = _bash(remote, _PENDING, HOOK_DIR)
     if done.rc != 0:
         raise _failed(remote, "listing %s/spool" % HOOK_DIR, done)
     fields = done.out.split("\0")
-    found = []
+    found, skipped, known = [], set(), _skipped.get(remote.host, set())
     for id, text in zip(fields[0::2], fields[1::2]):
         try:
             body = json.loads(text)
-        except ValueError:  # half written or vanished between listing and reading
-            continue
-        request = _request(id, body)
+            request, why = _request(id, body), "not a request"
+            at = str(body.get("received_at") or "") if request is not None else ""
+        except Exception as exc:  # not JSON, nested too deeply (RecursionError), ...
+            request, why = None, type(exc).__name__
         if request is not None:
-            found.append((str(body.get("received_at") or ""), id, request))
+            found.append((at, id, request))
+            continue
+        skipped.add(id)
+        if id not in known:
+            log.warning("claude_code_sessions: skipping the spool file %.100r on %s: %s", id + ".req",
+                        remote.host, why)
+    _skipped[remote.host] = skipped
     return [request for _at, _id, request in sorted(found, key=lambda t: t[:2])]
+
+
+def drop(remote: Remote, session_id: str | None, short_id: str) -> None:
+    """Remove the waiting requests of one session that was stopped or removed: its hook is gone and never
+    takes them back (k81). Matched by the session UUID; without one by its first segment, which is the
+    short id."""
+    ids = [r.id for r in pending(remote)
+           if (r.session_id == session_id if session_id else r.session_id.split("-")[0] == short_id)]
+    if not ids:
+        return
+    done = _bash(remote, _DROP, HOOK_DIR, *ids)
+    if done.rc != 0:
+        raise _failed(remote, "removing the requests of %s" % short_id, done)
 
 
 def answer(remote: Remote, id: str, behavior: Literal["allow", "deny"], message: str = "",
