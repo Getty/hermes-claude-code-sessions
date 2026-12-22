@@ -1,0 +1,25 @@
+---
+claimed_at: 2026-12-22T11:58:03Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T11:58:11Z
+created: 2026-12-20T12:43:04Z
+id: 120
+priority: low
+started: 2026-12-22T11:20:42Z
+status: done
+tags:
+- commands
+- desktop
+title: '/claude-sessions: platform local gets the fenced form, its fence lines show
+  in the client'
+updated: 2026-12-22T11:58:11Z
+---
+
+Found in k114. Hermes at v1.0.7 runs a plugin command typed in a local session on the session-authority gateway through the messaging path with platform "local" (gateway/session_commands.py:260, gateway/run_inbound_hooks.py:375-407, Platform.LOCAL gateway/config.py:241); the reply goes back as plain output with no adapter and no extract_images (session_commands.py:563). /claude-sessions treats every value but cli/tui/desktop as Markdown and fences it, so a Desktop over native_dial (and maybe the classic CLI on the shared gateway) shows the fence lines. Read, not run. Decide whether "local" is a plain surface (image tags are broken on every surface already); test first. Check: make test.
+
+2026-12-22 11:01 Test step (draft, .dev/scratch/block3/tests/unit/): holds. test_local_platform.py red.
+
+2026-12-22 11:29 Worker: platform local is in command.PLAIN_TEXT_SURFACES. docs/hermes-interfaces.md 8f.5a and architecture 6.9 still say a code block for local. All unit and contract test files green, one process per file (not make test). Hermes v1.0.7 364f6582. Not exercised on Windows. No commit yet.
+
+2026-12-22 11:58 Committed in ee63913 (reviewed; make test: 2853 pytest, 0 skipped, 334 node). Not exercised on Windows.
