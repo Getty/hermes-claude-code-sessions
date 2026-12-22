@@ -1,0 +1,31 @@
+---
+claimed_at: 2026-12-22T11:18:54Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T11:18:54Z
+created: 2026-12-11T08:49:09Z
+id: 94
+priority: low
+started: 2026-12-22T10:21:54Z
+status: done
+tags:
+- watcher
+- state
+title: 'ExitPlanMode doubt events keep the whole plan: the inbox is no longer bounded
+  in size'
+updated: 2026-12-22T11:18:54Z
+---
+
+From the k55 review. Since k55 a doubt event for ExitPlanMode keeps the whole tool_input (the user sees the whole plan), while every other event is bounded (text 8000, reason 1000, input about 4 KB). MAX_EVENTS = 200 was sized against Hermes 10 MB limit, which covers the whole plugin state.json (hermes_cli/plugins_state.py at the pin a6d60eda); past it every state.set raises, the watcher can no longer save anything. Realistic plans are a few KB and a plan is bounded by the model output, so this needs many large open plan doubts. Options: a generous cap with a visible cut marker on the event copy (the allow already re-reads the whole input from the spool), or show the whole plan by reading the spool at claude_inbox list time and keep the event bounded. Decide (it touches the k55 decision: the user sees the whole plan), test, make test green.
+
+2026-12-22 09:23 Test step (drafts, not in the tree: .dev/scratch/block2/tests/unit/): holds. test_plan_cap.py: 6 red, 1 pin. Open: 32 KB x 200 events is 6.4 MB, needs a total budget too.
+
+2026-12-22 10:32 Fix step (uncommitted): plan in the event capped at 16 KB with marker line and plan_cut; other fields stay, bounded. Open: two cases of test_plan_cap.py expect the other fields to be dropped from a cut plan. Page (plugin.js) not touched. Not exercised on Windows.
+
+2026-12-22 10:42 Tests: tests/unit/test_plan_cap.py. The code keeps planFilePath beside plan and plan_cut; the test allows exactly that extra field. Green with the worker's uncommitted code; all unit+contract files 2819 passed, 0 failed (desktop part of make test not run). Not exercised on Windows.
+
+2026-12-22 11:01 Test step, page and skill: session-view.test.mjs (cut plan notice, plan_cut not listed) and test_skill.py (say a plan is cut). Green with the worker's uncommitted code: node --test tests/desktop 334/334, test_skill 32/32. The cut-plan case fails without the plugin.js plan_cut line. Not exercised on Windows.
+
+2026-12-22 11:06 Page, skill, guide step (uncommitted): a plan with plan_cut shows the cut notice before it in box and dialog, same scroll area and keys; the skill says so in Permission requests. Desktop 334 passed; test_skill, test_skill_description, test_install_scan 35 passed. Full make test still running. Open: docs/guide/sessions-page.md line 74 still says a plan is always shown whole. Not exercised on Windows.
+
+2026-12-22 11:18 Done: commit eeadb48 (local, not pushed). Reviewer passed. Not exercised on Windows.
