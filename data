@@ -1,0 +1,26 @@
+---
+claimed_at: 2026-12-22T07:13:42Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T07:13:48Z
+created: 2026-12-08T13:00:42Z
+id: 58
+priority: medium
+started: 2026-12-22T05:30:05Z
+status: done
+tags:
+- messenger
+- watcher
+title: send does not notice that the target session is gone
+updated: 2026-12-22T07:13:48Z
+---
+
+Real Hermes run (k31, step 2): a session stopped outside Hermes while the messenger waits: send waits its full reply window and returns sent with no hint, the messenger lives until messenger_timeout_s (600 s), only then a no-reply wake. Done: the messenger or watcher ends a delivery whose target left the session list and reports it (kind error or no_reply with reason), test, make test green.
+
+2026-12-22 05:40 Step 1 (test-writer): holds at HEAD. Red: test_watcher.py (4 red: test_target_gone_*, test_reply_found_at_close_wins_over_target_gone; 3 guard cases) and test_tools.py (2 red: test_send_says_the_target_is_gone..., test_send_takes_the_reply...; 2 guard cases). Next: build.
+
+2026-12-22 05:48 Step 2 (worker): built. Watcher closes an adopted delivery when a listing since adoption lacks the target: no_reply naming it (kind error if the send was never confirmed; a reply found at close stays a reply). send lists once at the end of the wait: gone -> messenger closed, sent with note, or not_sent with that reason. The Sessions page is unchanged. test_watcher (229), test_tools (489) green.
+
+2026-12-22 06:01 Step 3 (test-writer): added tests: unconfirmed send to a gone target gives not_sent with the reason (tools), one error event with the reason (watcher), a listing started before the adoption does not end a delivery. Passed, also under load; mutations caught. Not exercised on Windows.
+
+2026-12-22 07:13 Committed as 12de871 after review; full suite on that tree: 2685 pytest passed, 0 skipped, 149 node. Not exercised on Windows. Not pushed.
