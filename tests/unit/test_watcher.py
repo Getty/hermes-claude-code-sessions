@@ -106,7 +106,7 @@ an error with sent=True (the messenger's other SendMessage calls).
   line" for this one case; W2's other claims (no control characters, everything else quoted) hold
   per block. The second header need not name host and session again. The kind stays `reply`.
 - sent=True, no reply, an error: kind `no_reply` (not `error`), one W2 block whose quoted lines
-  carry the error; "keine Antwort" stays in the text like every no_reply text.
+  carry the error; "no reply" stays in the text like every no_reply text.
 - sent=False: kind `error`, its quoted lines carry the error, as before T14.
 """
 import asyncio

@@ -161,7 +161,8 @@ neuen Ordner an zwei Dialogen an, die das Plugin selbst beantwortet, nach dem Ja
   Wurzel seines Haupt-Repositorys als vertraut. Schlüssel ist der echte Pfad: einen über einen Symlink geschriebenen
   beachtet Claude Code nicht. Ein Link auf das Home oder darüber wird abgelehnt (k149, live 2.1.355).
   Bei einem Link nennt die Startfrage immer auch den echten Ordner, gleich wofür das Ja gebraucht wird; zeigt er
-  beim Ja woandershin, startet nichts und das Plugin fragt neu (k150).
+  beim Ja woandershin, startet nichts und das Plugin fragt neu (k150). Nach dieser Prüfung arbeitet der Start nur
+  noch im echten Ordner (MCP-Wahl, Vertrauen, Sitzung); ein Ja, das zu spät kommt, fragt neu (k152).
 - **Projekt-MCP-Server** (`.mcp.json`). Die Sitzung hängt sonst nach wenigen Sekunden am Dialog
   „new MCP servers found". Hat der Ordner oder ein Ordner darüber eine `.mcp.json` (Claude Code
   sucht bis zur Wurzel, über git-Grenzen und das Home hinweg, dem echten Pfad nach; k148), liest das Plugin die offenen Server vor
@@ -229,6 +230,8 @@ Einträge werden ebenfalls gezeigt.
    einer Standfrage nicht blind neu starten, sondern das Ergebnis der letzten Sitzung lesen (§6.7).
    Die Skill des Plugins sagt Hermes das.
 3. **Ja, mehrere**: Hermes wählt, an welche (Parameter); ohne Angabe fragt das Werkzeug zurück.
+   Das gilt auch für eine einzige Sitzung, die Hermes für eine andere Unterhaltung gestartet hat: Eine Nachricht an
+   eine beendete Sitzung soll nicht in einer späteren im selben Ordner landen (k75).
 4. **Ja**: Bote starten, auf demselben Rechner per ssh, als
    `claude -p --input-format stream-json --output-format stream-json --verbose --replay-user-messages`
    mit kleinem Modell, `--permission-mode dontAsk`, `--allowedTools SendMessage,ListAgents`,
@@ -366,8 +369,10 @@ begründet, sich auf den Nutzer oder eine Erlaubnis beruft oder den Beurteiler a
 Eine Spool-Datei, die sich nicht lesen lässt, wird übersprungen und einmal protokolliert; sie hält keine andere
 auf. Eine Werkzeugeingabe wird in Länge und Tiefe begrenzt gespeichert (k95). Nach einem gelungenen `stop` oder
 `remove` entfernt das Plugin die wartenden Abfragen und offenen Zweifel genau dieser Sitzung; scheitert das,
-steht es nur im Log. Bei Sitzungen, die außerhalb von Hermes enden, räumt es nicht auf (k81). Ein Rechner, der
-nicht antwortet, ist eine Logzeile je Art des Fehlers und Stunde, seine Rückkehr eine; nur ein unerwarteter
+steht es nur im Log. Auf das Aufräumen am Rechner wartet die Antwort höchstens 2 s (k146). Bei Sitzungen, die
+außerhalb von Hermes enden, räumt es nicht auf (k81). Ein Rechner, der
+nicht antwortet, ist eine Logzeile je Art des Fehlers und Stunde, seine Rückkehr eine; bei anderen Fehlern zählt
+auch der Text ohne Zahlen und Kennungen zur Art (k146); nur ein unerwarteter
 Fehler bringt einen Traceback (k87).
 
 Ein „erlauben“ trägt keine Nachricht an die Sitzung (Claude Code nimmt einen Text nur beim Ablehnen); das Ergebnis von
@@ -617,8 +622,7 @@ wiederverwendet. Grund: die Vorgabe aus §2 (keine Kosten, wenn nichts geschieht
 Seite; 10 s reichen, um „wartet auf Freigabe" zu sehen, ohne die Rechner zu belasten. Das Mitlesen eines
 Transkripts nimmt eine Liste, die höchstens 10 s alt ist; fehlt die Sitzung darin, wird einmal neu gefragt, bevor es
 404 gibt (k113). Ein offener Socket folgt einem Neuladen des Plugins und stößt das Abfragen wieder an (k121); ein
-Entladen hält nur die Abfragen des eigenen Profils an (k122). Offen: Wird das Plugin in einem anderen Profil als dem
-Startprofil abgeschaltet, fragt dessen noch offene Seite weiter.
+Entladen hält nur die Abfragen des eigenen Profils an, auch wenn es nicht das Startprofil ist (k122, k146).
 
 **Push.** Der Backend-Teil schickt die ganze Übersicht über `ctx.socket('/events')` (eine
 WebSocket-Route des Plugins), sobald sie sich ändert, und einmal beim Verbinden; die Seite pollt dann

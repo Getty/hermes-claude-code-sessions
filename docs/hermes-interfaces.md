@@ -392,7 +392,8 @@ die Vorschau ab, `__init__._handler` reicht das `session_id`-kwarg weiter. Was d
   `request_tool_approval` läuft nach ihm. Die Marke trägt den Dialogtext und bleibt nach „deny" oder Fristablauf
   liegen, bis ihre Frist (`MARK_TTL_S` = 360 s: Default `approvals.timeout` 300 s + 60 s) abläuft oder ein Aufruf
   desselben Schlüssels sie nimmt: `take_mark` nimmt **alle** Marken des Schlüssels auf einmal (eine Marke einer
-  abgelehnten Runde dient keinem späteren Aufruf) und gibt den Text der jüngsten zurück. Nutzen könnte eine
+  abgelehnten Runde dient keinem späteren Aufruf) und gibt ihren Text nur zurück, wenn alle nicht abgelaufenen
+  denselben tragen, sonst nichts: zu welchem Aufruf eine Marke gehört, ist nicht bekannt (k96). Nutzen könnte eine
   liegengebliebene Marke nur ein Aufruf mit denselben Argumenten in derselben Unterhaltung, der den Hook nicht
   durchläuft (`ctx.dispatch_tool`, ein offen fehlschlagender Verteiler), und auch der nur für genau das, was der
   Dialog beschrieb (nächster Punkt). Die Frist wird bewusst nicht aus `approvals.timeout` gelesen (Datei-I/O im
@@ -403,7 +404,10 @@ die Vorschau ab, `__init__._handler` reicht das `session_id`-kwarg weiter. Was d
   neuer wartender MCP-Server, verlorenes Vertrauen; `mcp_servers` gehört nicht zum Schlüssel). Darum baut jede
   bestätigungspflichtige Aktion ihre Beschreibung aus dem jetzigen Stand und handelt nur, wenn sie gleich dem
   freigegebenen Dialogtext ist; sonst `confirm_needed` mit der neuen Beschreibung (neue Vorschau), nichts getan.
-  `start`, das jetzt kein Ja mehr braucht, läuft wie ohne `confirm`; `remove` sucht die Sitzung dafür auch mit
+  `start`, das jetzt kein Ja mehr braucht, läuft mit einem Ja zu einem anderen Text nur, wenn kein Link im Spiel ist
+  (k150); ohne Marke (das Ja kam nach ihrer Frist) fragt ein bestätigtes `start` immer neu (k152). Nach der Prüfung
+  arbeitet `start` nur noch im echten Ordner, den der Dialog nannte: ein Link, der danach umzieht, ändert nichts.
+  `remove` sucht die Sitzung dafür auch mit
   `confirm` in der Liste.
 - **Ein Dialogtext, eine Zeile.** Steuer-, Format- und Zeilentrennzeichen (vom Modell gelieferte Namen und Pfade,
   ein Sitzungsname vom Rechner) stehen maskiert (`\x0a`), bevor die Beschreibung zurückgeht und als Vorschau

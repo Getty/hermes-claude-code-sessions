@@ -28,7 +28,9 @@ the manifest name, `web_server_dashboard.py:1518`; no package, so no relative im
 reaches the plugin package through the agent plugin Hermes loaded into this process when that is
 this folder (then the tools and the page share one overview), else it imports this folder itself
 under a private name. Handlers run on the gateway's
-loop: everything that reads files or runs ssh goes through `asyncio.to_thread`.
+loop: everything that reads files or runs ssh goes through `asyncio.to_thread`. Only the look of an open
+socket every `PUSH_CHECK_S` runs on a thread of that socket's own, so calls that fill the loop's shared
+pool do not hold up its frames (card k146).
 
 Hermes checks no credential on a plugin WebSocket without its sign-in gate (8f.2), so `/events`
 checks for itself with the helpers Hermes' own kanban plugin uses, before accepting; when they cannot
@@ -37,6 +39,8 @@ be loaded the socket stays shut.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
+import contextvars
 import importlib
 import importlib.util
 import logging
@@ -355,6 +359,7 @@ async def events(ws: WebSocket):
         log.warning("claude_code_sessions: the overview failed", exc_info=True)
         await ws.close(code=status.WS_1011_INTERNAL_ERROR)
         return
+    own_thread = concurrent.futures.ThreadPoolExecutor(1, thread_name_prefix="claude_code_sessions-socket")
     found.viewer_open()
     try:
         await asyncio.to_thread(found.snapshot)
@@ -370,7 +375,9 @@ async def events(ws: WebSocket):
             except TimeoutError:
                 pass
             try:
-                now, tick_s = await asyncio.to_thread(_socket_view)
+                # the context carries the calling profile's home, as `to_thread` would
+                now, tick_s = await asyncio.get_running_loop().run_in_executor(
+                    own_thread, contextvars.copy_context().run, _socket_view)
                 if now is not found:   # the plugin was reloaded: this viewer moves to the new overview
                     old, found, sent = found, now, None   # `found` is the one the `finally` closes
                     try:
@@ -398,3 +405,4 @@ async def events(ws: WebSocket):
             pass
     finally:
         found.viewer_close()
+        own_thread.shutdown(wait=False)

@@ -3521,3 +3521,65 @@ def test_start_dialog_for_an_untrusted_folder_names_the_command_too(env):
     env.trusted["/srv/dev/beta"] = False
     text = _start_dialog(env, entry="beta")
     assert "claude_with_minimax" in text and "haiku" in text, text
+
+
+# --- k75: a send that names no session does not reach another conversation's session ---------------
+# A send by entry alone means "the session I know of there". A session Hermes started for another
+# conversation can have taken that place since: it gets the message only when it is named.
+
+OTHER_CONVERSATION = "agent:main:local:dm:9a2e"
+_real_track = importlib.import_module("claude_code_sessions.watcher").track   # `env` fakes the module's
+
+
+def started_for(env, origin, followed=False):
+    """The watcher's record of S_A on box1, as `start` (or `follow`) leaves it."""
+    entry = Entry(name="alpha", host="box1", path="/srv/dev/alpha", description="d")
+    if followed:
+        importlib.import_module("claude_code_sessions.watcher").follow(
+            env.hermes.state, "box1", S_A.id, entry=entry, session_id=UUID_A, origin=origin)
+    else:
+        _real_track(env.hermes.state, "box1", S_A.id, entry=entry, task="t", origin=origin)
+    env.sessions["box1"] = [S_A]
+
+
+def send_alpha(env, place=None, **fields):
+    return env.call("claude_sessions", action="send", message="Stand?",
+                    **(place or {"entry": "alpha"}), **fields, **ASKED)
+
+
+@pytest.mark.parametrize("place", [{"entry": "alpha"}, {"host": "box1", "path": "/srv/dev/alpha"}],
+                         ids=["entry", "host_path"])
+def test_send_without_session_does_not_reach_a_session_started_for_another_conversation(env, place):
+    started_for(env, OTHER_CONVERSATION)
+    out = send_alpha(env, place)
+    assert out["status"] == "ambiguous", out
+    assert [s["id"] for s in out["sessions"]] == [S_A.id], out
+    assert env.calls("messenger.start_delivery") == [], "a messenger was started"
+
+
+@pytest.mark.parametrize("origin, followed", [(KEY, False), ("", False), (OTHER_CONVERSATION, True)],
+                         ids=["own", "unknown_origin", "followed"])
+def test_send_without_session_still_reaches(env, origin, followed):
+    """Guard."""
+    started_for(env, origin, followed)
+    out = send_alpha(env)
+    assert out["status"] in ("sent", "replied", "not_sent"), out
+    [(args, _kw)] = env.calls("messenger.start_delivery")
+    assert args[1] == S_A.name
+
+
+@pytest.mark.parametrize("session", [S_A.id, S_A.name], ids=["by_id", "by_name"])
+def test_send_reaches_another_conversations_session_that_is_named(env, session):
+    """Guard."""
+    started_for(env, OTHER_CONVERSATION)
+    out = send_alpha(env, session=session)
+    assert out["status"] in ("sent", "replied", "not_sent"), out
+    [(args, _kw)] = env.calls("messenger.start_delivery")
+    assert args[1] == S_A.name
+
+
+def test_result_without_session_still_reads_another_conversations_session(env):
+    """Guard: reading changes nothing on the session."""
+    started_for(env, OTHER_CONVERSATION)
+    out = env.call("claude_sessions", action="result", entry="alpha")
+    assert out["status"] == "ok" and out["id"] == S_A.id, out

@@ -563,3 +563,47 @@ def test_the_accept_entries_dialog_is_one_line_whatever_the_model_wrote(tools_en
     assert not bad, "raw control characters in the dialog text: %r" % (bad,)
     approved = hook("claude_hosts", {"action": "accept_entries", "entries": [nasty], "confirm": True})
     assert approved["message"] == shown
+
+
+# --- k96: several marks of one key -------------------------------------------------------------
+
+
+def marked(description, tool, args):
+    """One round of preview and approving hook: it leaves a mark with this description."""
+    preview(tool, args, description=description)
+    assert hook(tool, {**args, "confirm": True})["action"] == "approve"
+
+
+@pytest.mark.parametrize("texts, expected", [
+    (["A"], "A"), (["A", "A"], "A"), (["A", "B"], None), (["A", "B", "B"], None), (["B", "A", "B"], None),
+], ids=["one", "same", "differ", "oldest_differs", "middle_differs"])
+def test_take_mark_returns_a_text_only_when_every_mark_of_the_key_has_it(texts, expected):
+    """Which call a mark belongs to is not known: with two different texts neither counts. All marks of the
+    key are spent either way."""
+    tool, args = GATED["start"]
+    for text in texts:
+        marked(text, tool, args)
+
+    assert gate().take_mark(SID, tool, args) == expected
+    assert gate().take_mark(SID, tool, args) is None, "a mark was left over"
+    marked("C", tool, args)
+    assert gate().take_mark(SID, tool, args) == "C", "an old mark still counts"
+
+
+def test_take_mark_does_not_count_an_expired_mark_or_one_of_another_key(monkeypatch):
+    g = gate()
+    now = [1000.0]
+    monkeypatch.setattr(g, "monotonic", lambda: now[0])
+    tool, args = GATED["start"]
+    other_tool, other_args = GATED["stop"]
+    marked("old", tool, args)
+    now[0] += 200
+    marked("new", tool, args)
+    marked("elsewhere", other_tool, other_args)
+    now[0] += g.MARK_TTL_S - 199   # the first mark is past its time, the others are not
+
+    assert g.take_mark(SID, tool, args) == "new"
+    assert g.take_mark(SID, other_tool, other_args) == "elsewhere"
+    marked("late", tool, args)
+    now[0] += g.MARK_TTL_S + 1
+    assert g.take_mark(SID, tool, args) is None

@@ -31,9 +31,11 @@ import contextvars
 import logging
 import os
 import re
+import sys
 import threading
+import types
 from pathlib import Path
-from typing import Any, Coroutine
+from typing import Any, Callable, Coroutine
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +60,18 @@ REGISTRY_FILE = "claude-code-sessions.yaml"
 
 # How long unloading waits for cancelled tasks to finish, and for the thread to end.
 STOP_WAIT_S = 5.0
+
+_SHARED_MODULE = "_claude_code_sessions_shared"
+
+
+def process_wide(name: str, make: Callable[[], Any]) -> Any:
+    """The one object `name` of this process, made by `make` on the first call. Hermes loads the plugin as
+    one module copy per profile and as a new one on a reload (docs/hermes-interfaces.md 8f.1), so a module
+    global is not shared; this one lives in `sys.modules` under a name Hermes does not evict. Builtin and
+    standard library objects only: the copies' own classes differ."""
+    shared = sys.modules.setdefault(_SHARED_MODULE, types.ModuleType(_SHARED_MODULE))
+    return vars(shared).setdefault(name, make())
+
 
 _lock = threading.Lock()  # guards everything below
 _loop: asyncio.AbstractEventLoop | None = None

@@ -5,9 +5,11 @@ Revision history for hermes-claude-code-sessions
     folders holding a CLAUDE.md on a machine, and find a project by name.
   - List the Claude Code sessions of a project entry, start one in the
     background and stop or remove one by its short id.
-  - Read the latest assistant replies of a session from its transcript on
-    the machine, and choose the target session: the only one, none, or a
-    list to ask back when several match and none was named.
+  - Read the latest assistant replies of a session from its transcript on the
+    machine, and choose the target session: the only one, none, or a list to
+    ask back when several match and none was named. A send without a named
+    session does not go to a session Hermes started for another conversation:
+    it answers ambiguous and names it.
   - Remote commands work on machines whose login profile prints text
     (motd, nvm or conda banners): that output no longer lands in the
     command's result. Reading a spawned command's output with
@@ -18,9 +20,10 @@ Revision history for hermes-claude-code-sessions
     only a conversation that is live or being viewed. The intervals are fixed
     (5 s for permission requests, 60 s for the session listing); the plugin
     has no settings for them. A machine that does not answer is one log line
-    per kind of failure and hour, and one when it is back; only an unexpected
-    error logs a traceback. The header of a finished report announces only the
-    name and reply that are quoted below it.
+    per kind of failure and hour (another error text is another kind), and one
+    when it is back; only an unexpected error logs a traceback. The header of
+    a finished report announces only the name and reply that are quoted below
+    it.
   - Deliver a message to a session over a `claude -p` stream-json run: the
     message sits raw between BEGIN/END hccs-msg-<16hex> marker lines, the
     check that it arrived forgives CRs and trailing line breaks, and stray
@@ -49,9 +52,11 @@ Revision history for hermes-claude-code-sessions
     pending. The hook drops a leftover answer for its id before it files its
     request, and HCCS_HOOK_TIMEOUT counts only as a whole number of seconds
     from 1 to 600, anything else meaning 600. A successful stop or remove also
-    drops that session's waiting requests and open doubts. A request file that
-    cannot be read is skipped and logged once, and the other requests are
-    still judged; an input nested too deeply is shown cut.
+    drops that session's waiting requests and open doubts, also a doubt still
+    being judged; the answer of the stop waits at most about 2 s for that
+    cleanup on the host. A request file that cannot be read is skipped and
+    logged once, and the other requests are still judged; an input nested too
+    deeply is shown cut.
   - Start checks, before it starts, whether the folder is trusted by the
     host's Claude Code and whether project MCP servers (.mcp.json, the
     folder's own or a parent folder's) wait for approval. Inside a git
@@ -59,7 +64,9 @@ Revision history for hermes-claude-code-sessions
     repository's root (a worktree also counts its main repository's root), so
     a new clone below a trusted folder is asked for. For a link the question
     always names the real folder, and a link that points elsewhere at the yes
-    is asked again, with nothing started. A path with a control character is
+    is asked again, with nothing started. After that check the start works
+    only in the real folder, so a link moved meanwhile changes nothing, and a
+    yes that comes too late asks again. A path with a control character is
     refused. It asks once (confirm_needed: host, folder, command, model if
     set, mode, trust, servers; a claude_with_* command sends the task to
     another provider); after the user's yes the plugin answers both
@@ -79,8 +86,8 @@ Revision history for hermes-claude-code-sessions
     newline in an alias, entry name or model of the hosts file is rejected.
     Writes to that file within one process take turns, and a replace refused
     because the file is open (Windows) is retried; two processes can still
-    lose a change. A saved hosts file keeps its own line ending; one with
-    mixed endings is saved as LF.
+    lose a change. A saved hosts file keeps its blank lines and its own line
+    ending; one with mixed endings is saved as LF.
   - A question a session started by Hermes asks the user (AskUserQuestion)
     is denied without a model call, with the instruction to ask in plain
     text and end the turn; the denial tells it that Hermes answers on the
@@ -270,11 +277,11 @@ Revision history for hermes-claude-code-sessions
     of the machine Hermes runs on; under PowerShell every word but the
     program and its options is in single quotes) with a Copy button and
     the hint that the terminal opens with Ctrl+`. Not exercised on Windows.
-  - Switching the plugin off in the start profile ends that profile's
-    background polling at its next tick, also while a page is still open;
-    other profiles' pages go on. Switching it off in another profile leaves
-    that profile's open page polling. A page left open across a reload of the
-    plugin gets fresh data again without a click.
+  - Switching the plugin off in a profile ends that profile's background
+    polling at its next tick, also while a page is still open; other profiles'
+    pages go on. An open page keeps getting updates while other calls are
+    busy. A page left open across a reload of the plugin gets fresh data again
+    without a click.
   - The plugin is called claude-code-sessions (shown as Claude Code
     Sessions): its folder under plugins/, plugins.enabled, plugins.entries,
     the route /api/plugins/claude-code-sessions/, the Desktop switch, the

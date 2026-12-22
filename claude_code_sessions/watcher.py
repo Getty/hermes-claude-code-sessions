@@ -60,7 +60,7 @@ from typing import Any
 
 from . import judge as _judge
 from . import permissions, sessions, transcript
-from .hermes_host import PLUGIN_ID
+from .hermes_host import PLUGIN_ID, process_wide
 from .registry import Entry
 from .remote import Remote, RemoteError
 
@@ -79,6 +79,7 @@ MAX_TASK = 4000           # characters of the start prompt kept for judging
 MAX_PLAN_BYTES = 16384    # UTF-8 bytes of a plan in an event, its cut marker included (k94)
 MAX_REASON = 1000         # characters of a doubt's reason in an event
 REPEAT_LOG_S = 3600       # the same failure of a host is logged again after this long (k87)
+MAX_SAID = 100            # kinds of failure a watcher tells apart; beyond them only by type (k146)
 CHOICES = ["allow", "deny"]
 
 # Failures a host brings with it (down, `claude` or a script failing there): one log line, no traceback.
@@ -117,6 +118,11 @@ _lock = threading.RLock()   # every read-modify-write of the state, and the two 
 _watchers: dict[tuple, tuple["Watcher", concurrent.futures.Future]] = {}
 # (hermes, host) -> adopted messengers, keyed like _watchers (handles do not fit the state)
 _messengers: dict[tuple, list[dict]] = {}
+# The passes that judge requests right now: token -> (host, short ids stopped or removed since the pass began).
+# Shared by all module copies: the page's stop can run in another copy than the watcher (k146). The lock is
+# taken before `_lock`, never while holding it.
+_passes: dict[object, tuple[str, set[str]]] = process_wide("watcher_passes", dict)
+_passes_lock = process_wide("watcher_passes_lock", threading.Lock)
 
 
 def _finished(info: sessions.SessionInfo) -> bool:
@@ -162,6 +168,16 @@ def _one_line(text, limit: int = MAX_NAME, tail: bool = False) -> str:
     if len(flat) <= limit:
         return flat
     return "..." + flat[-limit:] if tail else flat[:limit] + "..."
+
+
+_WORD = re.compile(r"[\w.:+-]+")
+
+
+def _kind(exc: Exception) -> str:
+    """What tells one error from another of its type: its text, with every word that holds a digit (a time, a
+    count, an id) or names a temp file masked (k146)."""
+    masked = _WORD.sub(lambda m: "#" if m[0].startswith("tmp") or any(c.isdigit() for c in m[0]) else m[0], str(exc))
+    return _one_line(masked, 300)
 
 
 def _quote(text, tail: bool = False) -> str:
@@ -338,7 +354,12 @@ def drain(state) -> list[dict]:
 
 
 def discard_doubts(state, host: str, short_id: str) -> None:
-    """Remove the open doubts of one session that was stopped or removed: nothing waits for them (k81)."""
+    """Remove the open doubts of one session that was stopped or removed: nothing waits for them (k81). One
+    being judged right now reaches nobody either (k146); a later pass judges the session's requests as ever."""
+    with _passes_lock:
+        for on_host, gone in _passes.values():
+            if on_host == host:
+                gone.add(short_id)
     with _lock:
         discard(state, [ev.get("id") for ev in inbox(state) if ev.get("kind") == "doubt"
                         and ev.get("host") == host and ev.get("session") == short_id])
@@ -426,6 +447,7 @@ class Watcher:
         # the log of failures (k87): see _failed and _worked
         self._said: dict[tuple, float] = {}    # (scope, kind of failure) -> when it was last logged
         self._failing: set[str] = set()        # "listing", "requests": failed at their last try
+        self._gone: set[str] = set()           # short ids stopped or removed since this pass over the requests began
 
     async def run(self) -> None:
         try:
@@ -452,9 +474,14 @@ class Watcher:
 
     def _say(self, scope: str, what: str, exc: Exception) -> None:
         """Log that `what` failed, at most once per REPEAT_LOG_S for the same kind of failure in `scope`:
-        an expected failure as one line, any other with its traceback."""
-        key = (scope, type(exc).__name__, getattr(exc, "reason", None) if isinstance(exc, RemoteError) else None)
+        an expected failure as one line, any other with its traceback. The kind is the type and the `_kind` of
+        the text, for a RemoteError its reason."""
+        key = (scope, type(exc).__name__, exc.reason if isinstance(exc, RemoteError) else _kind(exc))
         now = time.monotonic()
+        if key not in self._said and len(self._said) >= MAX_SAID:
+            self._said = {k: at for k, at in self._said.items() if now - at < REPEAT_LOG_S}
+            if len(self._said) >= MAX_SAID:   # texts that never repeat: one line per type and hour again
+                key = (scope, type(exc).__name__, None)
         if now - self._said.get(key, float("-inf")) < REPEAT_LOG_S:
             return
         self._said[key] = now
@@ -728,6 +755,16 @@ class Watcher:
     # --- permission requests -------------------------------------------------------------------
 
     async def _requests(self) -> None:
+        token, self._gone = object(), set()
+        with _passes_lock:
+            _passes[token] = (self.host, self._gone)
+        try:
+            await self._judge_pending()
+        finally:
+            with _passes_lock:
+                _passes.pop(token, None)
+
+    async def _judge_pending(self) -> None:
         try:
             requests = await asyncio.to_thread(permissions.pending, self.remote)
         except Exception as exc:
@@ -840,6 +877,9 @@ class Watcher:
         return True
 
     async def _doubt(self, request, verdict, short_id: str, record: dict) -> None:
+        session = short_id
+        if session in self._gone:   # stopped or removed while it was judged (k146)
+            return
         short_id = _one_line(short_id)  # session data: one line, also in the event's session field
         entry = record.get("entry", {}).get("name", "")
         reason = verdict.reason
@@ -859,9 +899,12 @@ class Watcher:
         origin = record.get("origin", "")
         if origin:
             await asyncio.to_thread(self.hermes.notify_doubt, origin, text, CHOICES)
-        _add_event(self.hermes.state, "doubt", self.host, short_id, text, request_id=request.id,
-                   tool_name=_one_line(request.tool_name, 200), tool_input=tool_input,
-                   reason=reason[:MAX_REASON])
+        with _passes_lock:   # a stop either sees this event in the inbox or is seen here
+            if session in self._gone:
+                return
+            _add_event(self.hermes.state, "doubt", self.host, short_id, text, request_id=request.id,
+                       tool_name=_one_line(request.tool_name, 200), tool_input=tool_input,
+                       reason=reason[:MAX_REASON])
 
     # --- messengers (R4) -----------------------------------------------------------------------
 

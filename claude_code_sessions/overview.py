@@ -13,8 +13,8 @@ the page keeps a background poll going (`TICK_S`) while a socket viewer is conne
 `GET` is younger than `VIEWER_LEASE_S`. The poll thread ends by itself when nobody looks, and when the
 plugin unloads (`stop_polls`, from `HermesHost`'s unload callback; card k117): then no poll of that
 profile's overview starts, also for a page still open, until the plugin is loaded again (`allow_polls`).
-The stop holds in this module copy only (card k122): Hermes loads each profile's plugin as its own copy,
-and the page is served by the first profile's.
+The stop holds for every module copy in the process (card k146): Hermes loads each profile's plugin as its
+own copy, and the page is served by the first profile's.
 
 The module calls `sessions`, `watcher` and the tools' per-host home cache through their modules,
 so the tests can replace them. Nothing here touches Hermes: the caller hands in `deps`, which is
@@ -24,12 +24,14 @@ from __future__ import annotations
 
 import contextvars
 import logging
+import os
 import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from . import registry, sessions, watcher
+from .hermes_host import process_wide
 
 log = logging.getLogger(__name__)
 
@@ -277,7 +279,7 @@ class Overview:
             raise
 
     def _stopped(self) -> bool:
-        return str(self.deps.registry_path) in _stopped_paths
+        return _real(self.deps.registry_path) in _stopped_paths
 
     def poll_loop(self) -> None:
         """Ask every host each TICK_S while someone looks; ends by itself when nobody does, and at the
@@ -311,7 +313,13 @@ def _session(host: str, info: sessions.SessionInfo, owner: str | None, wall_ms: 
 
 _overviews: dict[str, Overview] = {}
 _overviews_lock = threading.Lock()
-_stopped_paths: set[str] = set()    # registry paths whose plugin is unloaded: no poll runs (stop_polls, allow_polls)
+# Real registry paths whose plugin is unloaded: no poll runs (stop_polls, allow_polls); all module copies share it.
+_stopped_paths: set[str] = process_wide("stopped_registry_paths", set)
+
+
+def _real(path) -> str:
+    """One spelling per registry file: a home reached through a symlink is the same home (k146)."""
+    return os.path.normcase(os.path.realpath(path))
 
 
 def for_deps(deps) -> Overview:
@@ -330,13 +338,13 @@ def stop_polls(registry_path) -> None:
     held leases or not, and none starts until `allow_polls`; other profiles' polls go on (k122). A host
     question already running finishes. Calls (`list`, the command, a GET) still ask."""
     with _overviews_lock:
-        _stopped_paths.add(str(registry_path))
+        _stopped_paths.add(_real(registry_path))
 
 
 def allow_polls(registry_path) -> None:
     """The plugin of that profile is loaded (again): a lease starts the poll as before."""
     with _overviews_lock:
-        _stopped_paths.discard(str(registry_path))
+        _stopped_paths.discard(_real(registry_path))
 
 
 def reset() -> None:

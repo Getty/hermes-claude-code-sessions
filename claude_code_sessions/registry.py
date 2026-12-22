@@ -101,7 +101,9 @@ def _parse(path: Path) -> CommentedMap:
     except OSError as e:
         raise RegistryError(f"{path}: cannot read: {e}") from e
     try:
-        doc = _yaml().load(raw.decode("utf-8"))
+        # ruamel loses the blank lines of a CRLF text (k146); `_write` puts the file's own line ending back
+        text = raw.decode("utf-8").replace("\r\n", "\n")
+        doc = _yaml().load(text)
     except UnicodeDecodeError as e:
         raise RegistryError(f"{path}: not UTF-8: {e}") from e
     except YAMLError as e:
@@ -110,7 +112,7 @@ def _parse(path: Path) -> CommentedMap:
         problem = getattr(e, "problem", None) or str(e)
         raise RegistryError(f"{path}: invalid YAML at {where}: {problem}") from e
     if doc is None:
-        return _comment_only(raw.decode("utf-8"))
+        return _comment_only(text)
     if not isinstance(doc, CommentedMap):
         raise RegistryError(f"{path}: the top level must be a mapping (line 1)")
     return doc
@@ -343,7 +345,7 @@ def _write(path: Path, doc: CommentedMap) -> None:
     try:
         os.chmod(tmp, mode)
         with os.fdopen(fd, "w", encoding="utf-8", newline=eol) as f:
-            f.write(text.getvalue().replace("\r\n", "\n"))  # ruamel keeps the CR of a CRLF file in its comments
+            f.write(text.getvalue())
             f.flush()
             os.fsync(f.fileno())
         _replace(tmp, path)
@@ -420,5 +422,7 @@ def remove_entry(path: Path, name: str) -> None:
         if not isinstance(entries, CommentedMap) or name not in entries:
             raise RegistryError(f"entry {name!r} does not exist")
         del entries[name]
+        if not entries:  # ruamel writes `{}` in the first column below a comment, which is no valid YAML (k146)
+            doc["entries"] = None
 
     _edit(path, change)

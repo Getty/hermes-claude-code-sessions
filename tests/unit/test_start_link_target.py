@@ -4,10 +4,13 @@ starts a session in another.
 
 All of claude_config is real on the fake host. Asserted are paths, status, calls and files, never the
 wording of the description."""
+import os
 import re
 import shutil
 
 import pytest
+
+from claude_code_sessions import claude_config, confirm_gate, permissions, sessions
 
 from fakes import posix_only
 from test_claude_config import PARENT_MCP_LIST, PARENT_NAMES, host, mcp_json  # noqa: F401
@@ -157,3 +160,103 @@ def test_a_folder_that_is_no_link_gets_no_second_path(env, host, situation, reas
     assert str(target) in text, text
     assert str(host) not in rest, "a second path is named: %s" % text
     assert not re.search(r"(?i)link", rest), "a link is mentioned: %s" % text
+
+
+# --- k152: the link moves after the folder was checked -------------------------------------------
+
+# Where in the confirmed call the link is moved; "at_start" is the last moment, before the host enters
+# the folder it was given.
+MOMENTS = {"pending": (claude_config, "pending_mcp_servers"), "install": (permissions, "install"),
+           "record": (claude_config, "record_mcp_choice"), "before_start": (sessions, "new_session_name"),
+           "at_start": (sessions, "start")}
+
+
+@posix_only("a symbolic link needs a privilege on Windows")
+@pytest.mark.parametrize("reason, moment", [("bypass", m) for m in MOMENTS if m != "record"]
+                         + [("mcp", m) for m in MOMENTS])
+def test_a_link_moved_after_the_check_changes_nothing_in_the_new_target(env, situation, monkeypatch,  # noqa: F811
+                                                                       reason, moment):
+    """The yes named the real folder: the MCP choice is written there and the session runs there, or
+    nothing happens. Both folders are trusted already, so no trust write checks the real folder again."""
+    config_file, link, target, other, extra, servers = situation(reason)
+    ask(env, link, reason, extra, servers)
+    args = yes(link, extra, servers)
+    env.pass_the_gate("claude_sessions", args)
+    before = config_file.read_bytes()
+    moved, ran_in = [], []
+
+    def move():
+        if not moved:
+            repoint(link, other)
+            moved.append(True)
+
+    fake_start = sessions.start
+
+    def entering(remote, entry, prompt, **kw):
+        if moment == "at_start":
+            move()
+        ran_in.append(os.path.realpath(entry.path))
+        return fake_start(remote, entry, prompt, **kw)
+
+    monkeypatch.setattr(sessions, "start", entering)
+    if moment != "at_start":
+        module, name = MOMENTS[moment]
+        real = getattr(module, name)
+
+        def moving(*a, **k):
+            if moment == "record":   # before the write
+                move()
+                return real(*a, **k)
+            out = real(*a, **k)
+            move()
+            return out
+
+        monkeypatch.setattr(module, name, moving)
+
+    out = env.call_ungated("claude_sessions", **args)
+
+    assert not (other / ".claude").exists(), "an MCP choice was written in the new target: %s" % out
+    assert config_file.read_bytes() == before
+    assert ran_in in ([], [str(target)]), "the session runs in a folder the yes did not name: %s" % ran_in
+    if out["status"] == "ok":
+        assert ran_in == [str(target)], out
+        assert (target / ".claude" / "settings.local.json").exists() is (reason == "mcp")
+    else:
+        assert out["status"] in ("error", "rejected", "confirm_needed") and ran_in == [], out
+        assert moved, "refused although the link never moved: %s" % out
+
+
+@posix_only("a symbolic link needs a privilege on Windows")
+@pytest.mark.parametrize("change", ["link_moved", "trusted_meanwhile"])
+def test_a_yes_that_came_too_late_never_starts_without_asking(env, linked, host, monkeypatch, change):  # noqa: F811
+    """The approval mark expired (a raised approvals.timeout) and what the folder is now needs no yes: the
+    confirmed call still asks again, and the yes to that question starts."""
+    config_file, link, target = linked
+    other = host / "dev" / "other"
+    other.mkdir()
+    now = [1000.0]
+    monkeypatch.setattr(confirm_gate, "monotonic", lambda: now[0])
+    folder = link if change == "link_moved" else target
+    args = yes(folder, {}, [])
+    assert start(env, folder)["status"] == "confirm_needed"   # untrusted: a yes is needed
+    env.pass_the_gate("claude_sessions", args)
+    now[0] += confirm_gate.MARK_TTL_S + 1
+    if change == "link_moved":
+        trust(config_file, other)
+        repoint(link, other)
+    else:
+        trust(config_file, target)
+
+    out = env.call_ungated("claude_sessions", **args)
+
+    assert env.calls("sessions.start") == [], "started without a yes: %s" % out
+    assert env.log == [], env.names()
+    assert out["status"] == "confirm_needed", out
+    new = other if change == "link_moved" else target
+    assert str(new) in out["description"], out
+
+    env.pass_the_gate("claude_sessions", args)
+    again = env.call_ungated("claude_sessions", **args)
+
+    assert again["status"] == "ok", again
+    assert len(env.calls("sessions.start")) == 1, env.names()

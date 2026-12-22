@@ -143,21 +143,22 @@ def store_preview(session_id: Any, tool_name: str, args: dict, description: str)
 
 def take_mark(session_id: Any, tool_name: str, args: dict) -> str | None:
     """Spend the approval marks the hook left for exactly these arguments in this conversation; the
-    description of the newest unexpired one (what the dialog showed), else None. Every mark of the key
-    goes: one left by a denied or unanswered round must not serve a later call."""
+    description (what the dialog showed) when all unexpired ones carry the same, else None: which call a
+    mark belongs to is not known (k96). Every mark of the key goes: one left by a denied or unanswered
+    round must not serve a later call."""
     try:
         key = _key(session_id, tool_name, args)
     except _Uncheckable:
         return None
     now = monotonic()
-    approved = None
+    texts = set()
     with _lock:
-        for mark, (expires, description) in list(_marks.items()):  # insertion order: oldest first
+        for mark, (expires, description) in list(_marks.items()):
             if mark[0] == key:
                 del _marks[mark]
                 if expires > now:
-                    approved = description
-    return approved
+                    texts.add(description)
+    return texts.pop() if len(texts) == 1 else None
 
 
 def pre_tool_call(tool_name: str = "", args: Any = None, session_id: Any = "", tool_call_id: Any = "", **_) -> dict | None:

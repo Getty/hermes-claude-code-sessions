@@ -31,6 +31,7 @@ import json
 import logging
 import posixpath
 import re
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -62,6 +63,10 @@ ADD_DEADLINE_S = 300
 # Decisions shown by `claude_inbox permissions` unless `limit` says otherwise; the protocol keeps
 # up to 500, each with up to 4 KB of tool input.
 DECISIONS_SHOWN = 50
+
+# How long the answer of a stop or remove that worked waits for its cleanup on the host (k146); a cleanup
+# that takes longer goes on without it.
+CLEANUP_WAIT_S = 2.0
 
 DEFAULT_SEARCH_ROOTS = ["~/dev"]
 
@@ -605,7 +610,10 @@ def _sessions_start(args: dict, deps: Deps, approved: str | None = None) -> dict
     except claude_config.HomeFolderError:  # a link to it
         raise _rejected(home_error) from None
     link_to = None if claude_config.same_folder(real, folder, windows=host.os == "windows") else real
-    pending = claude_config.pending_mcp_servers(remote, folder)
+    # From here on everything goes to the real folder, so a link that moves meanwhile changes nothing (k152).
+    # Claude Code reports that folder as the session's cwd either way (seen with 2.1.356).
+    work = link_to or folder
+    pending = claude_config.pending_mcp_servers(remote, work)
     # The yes covers what the dialog showed: the same command, model, mode, real folder, trust and waiting
     # servers now (k50); the confirming call names the servers it was shown (any order).
     def describe(changed: bool) -> str:
@@ -614,26 +622,27 @@ def _sessions_start(args: dict, deps: Deps, approved: str | None = None) -> dict
 
     needs_yes = mode == "bypassPermissions" or not trusted or bool(pending)
     covered = _approves(approved, describe(False)) or _approves(approved, describe(True))
-    changed = approved is not None and set(confirmed_servers or []) != set(pending)
+    changed = bool(approved) and set(confirmed_servers or []) != set(pending)
     # With a link now or in the dialog, a yes to another text never starts, even where a start needs none
     # now: the user may have been shown another real folder (k150).
-    linked = approved is not None and (link_to is not None or _LINK_TO in approved)
-    if ((needs_yes or linked) and not covered) or changed:
+    linked = bool(approved) and (link_to is not None or _LINK_TO in approved)
+    # A confirmed call without a mark ("", the yes came too late) always asks again (k152).
+    if ((needs_yes or linked) and not covered) or changed or approved == "":
         return {"status": "confirm_needed", "host": host.alias, "path": folder, "permission_mode": mode,
                 "trust": not trusted, "mcp_servers": pending, "description": describe(changed)}
     hook_settings = permissions.install(remote)
     if not trusted:
-        claude_config.trust_folder(remote, folder, expect=real)
+        claude_config.trust_folder(remote, work, expect=real)
     if pending:
-        claude_config.record_mcp_choice(remote, folder, pending if mcp == "enable" else [],
+        claude_config.record_mcp_choice(remote, work, pending if mcp == "enable" else [],
                                         pending if mcp == "disable" else [])
     name = sessions.new_session_name(entry.name)
 
     def start() -> str:
         # The session learns the provenance frame once, in its system prompt; the prompt only points
         # there, and the watcher keeps the user's prompt (k69).
-        return sessions.start(remote, entry, provenance.with_start_note(prompt), command=command,
-                              permission_mode=mode, name=name, hook_settings=hook_settings,
+        return sessions.start(remote, dataclasses.replace(entry, path=work), provenance.with_start_note(prompt),
+                              command=command, permission_mode=mode, name=name, hook_settings=hook_settings,
                               append_system_prompt=provenance.SYSTEM_NOTE)
 
     try:
@@ -643,7 +652,7 @@ def _sessions_start(args: dict, deps: Deps, approved: str | None = None) -> dict
             if exc.kind != "untrusted" or trusted:
                 raise
             # A Claude Code process wrote its older copy of ~/.claude.json over ours: once more.
-            claude_config.trust_folder(remote, folder, expect=real)
+            claude_config.trust_folder(remote, work, expect=real)
             short_id = start()
     except sessions.StartError as exc:
         if exc.kind == "bypass_disclaimer":
@@ -704,6 +713,14 @@ def _sessions_send(args: dict, deps: Deps) -> dict:
     message = _framed(args, _text(args, "message"))
     reg = registry.load(deps.registry_path)
     host, entry, remote, target = _target(args, deps, reg)
+    if not _text(args, "session", required=False):
+        # k75: the only session there may be a later one, started by another conversation.
+        record = _tracked_record(deps, host, target.id) or {}
+        origin = "" if record.get("followed") else record.get("origin")
+        if origin and origin != deps.hermes.current_session_key():
+            raise _Done("ambiguous", error="Nothing sent: the session running there was started by another "
+                        "conversation. Pass session only when the user means this one, never for a message "
+                        "meant for an earlier session.", sessions=[_session_view(target)])
     return _deliver(args, deps, reg.settings, host, remote, target, message, adopt=True)
 
 
@@ -780,14 +797,28 @@ def _drop_waiting(deps: Deps, host: Host, remote: Remote, short_id: str, info: s
                   record: dict | None) -> None:
     """After a stop or remove that worked: the session's open doubts leave the inbox and its waiting
     requests the spool, where their hook died with it (k81). A failure here is a log line, never an error
-    of the stop."""
+    of the stop, and a host that hangs now holds its answer up for CLEANUP_WAIT_S at most (k146)."""
     session_id = (info.session_id if info else None) or (record or {}).get("session_id")
-    try:
-        watcher.discard_doubts(deps.hermes.state, host.alias, short_id)
-        permissions.drop(remote, session_id, short_id)
-    except Exception as exc:
+    done = threading.Event()
+
+    def failed(exc: Exception) -> None:
         log.warning("claude_code_sessions: dropping the waiting requests of %s on %s failed: %s", short_id,
                     host.alias, watcher._one_line(exc, 300))
+
+    def drop() -> None:
+        try:
+            permissions.drop(remote, session_id, short_id)
+        except Exception as exc:
+            failed(exc)
+        finally:
+            done.set()
+
+    try:
+        watcher.discard_doubts(deps.hermes.state, host.alias, short_id)
+        overview._daemon(drop, "claude_code_sessions-cleanup")  # keeps the caller's context
+        done.wait(CLEANUP_WAIT_S)
+    except Exception as exc:
+        failed(exc)
 
 
 def _sessions_stop(args: dict, deps: Deps, approved: str | None = None) -> dict:
@@ -1068,8 +1099,9 @@ def _run(tool: str, args: Any, deps: Deps, session_id: str = "") -> str:
             return actions[action](args, deps)
         # k50: `confirm: true` counts only with the mark Hermes' approval left for exactly this call,
         # and the action acts only when the dialog's text (`approved`) still describes what it would
-        # do; otherwise it runs unconfirmed (describes anew, or does what needs no yes).
-        approved = confirm_gate.take_mark(session_id, tool, args) if _confirmed(args) else None
+        # do; otherwise it describes anew, or does what needs no yes. `approved` is "" for a confirmed
+        # call without a mark: no text matches it, and `start` then always describes (k152).
+        approved = (confirm_gate.take_mark(session_id, tool, args) or "") if _confirmed(args) else None
         result = actions[action]({k: v for k, v in args.items() if k != "confirm"}, deps, approved=approved)
         if result.get("status") == "confirm_needed":
             result["description"] = confirm_gate.dialog_text(result["description"])
