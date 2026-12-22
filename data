@@ -1,0 +1,26 @@
+---
+claimed_at: 2026-12-22T11:58:37Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T11:58:46Z
+created: 2026-12-20T12:55:31Z
+id: 122
+priority: low
+started: 2026-12-22T11:20:57Z
+status: done
+tags:
+- desktop
+- overview
+title: 'Overview: an unload stops the page polls of every profile, not only its own'
+updated: 2026-12-22T11:58:46Z
+---
+
+Found in the review of k117. overview._stopped is one flag per module copy; HermesHost._unload sets it on every unload. The page backend reaches every profile overview through the start profile module (dashboard/plugin_api.py), so switching the plugin off in the start profile stops the page polls of other profiles until it loads again, and switching it off in another profile leaves its page polling. Scope the stop to the host own registry path (or the last-host rule used for the shared loop). Test first. Check: make test.
+
+2026-12-22 11:02 Test step (draft): holds. test_unload_profile.py red (3 cases; the third needs stop state shared across module copies). test_overview_unload.py rig needs HERMES_HOME = its tmp_path once the stop is scoped by registry.
+
+2026-12-22 11:29 Worker: overview.stop_polls/allow_polls take the registry path of the host that unloads; other profiles' polls in the same module copy go on. Left out on purpose: sharing the stop across module copies. Remaining gap: switching the plugin off in a profile that is not the start profile leaves its open page polling, because the start profile's copy serves that page. All unit and contract test files green, one process per file (not make test). Hermes v1.0.7 364f6582. Not exercised on Windows. No commit yet.
+
+2026-12-22 11:36 Test step: tests in tests/unit/test_unload_profile.py (red at eeadb48, green with the worker's change). The case across module copies is dropped, not tested: switching off a profile that is not the start profile still leaves its page (served by the start profile's copy) polling. Changed existing rig: test_overview_unload.py now sets HERMES_HOME to its tmp dir.
+
+2026-12-22 11:58 Committed in ee63913 (reviewed; make test: 2853 pytest, 0 skipped, 334 node). Not exercised on Windows. Left over: switching the plugin off in a profile other than the start profile still leaves that profile's open page polling; paths are compared as spelled, so a symlinked home counts as another.
