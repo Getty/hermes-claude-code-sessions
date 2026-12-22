@@ -1,0 +1,26 @@
+---
+claimed_at: 2026-12-22T10:20:17Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T10:20:24Z
+created: 2026-12-20T21:38:55Z
+id: 133
+priority: medium
+started: 2026-12-22T07:16:10Z
+status: done
+tags:
+- desktop
+- webapp
+- ui
+title: 'Sessions page: open tool rows collapse on every read once the view holds 300
+  entries'
+updated: 2026-12-22T10:20:24Z
+---
+
+Found in the k131 review (k128). The conversation view keys entries as line:index (claude_code_sessions/desktop/plugin.js, Conversation list); since k131 the view keeps the newest KEEP_ENTRIES (300) and drops from the front, so past 300 every append shifts every index, React remounts all rows and every expanded tool row collapses about every 5 s while the session works. Fix: a key without the index (line, kind, tool id). Red test first in tests/desktop (fake renderer may need key-aware remount). Check: make test.
+
+2026-12-22 07:28 Test: open run and call stay open past KEEP_ENTRIES (tests/desktop/session-view.test.mjs), green on the current page.
+
+2026-12-22 08:31 Worker: done with k142 (keys no longer hold the list index).
+
+2026-12-22 10:20 Committed as 5250e0f (local, not pushed). Reviewed in round 3: 2748 pytest passed, 0 skipped, 289 node. Not exercised on Windows.
