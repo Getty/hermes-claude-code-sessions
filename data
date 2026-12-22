@@ -1,0 +1,25 @@
+---
+claimed_at: 2026-12-22T11:58:54Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T11:59:02Z
+created: 2026-12-20T21:39:01Z
+id: 134
+priority: low
+started: 2026-12-22T11:21:05Z
+status: done
+tags:
+- rename
+- state
+title: 'PageHost state takeover: lock against a concurrent first access; test the
+  profile-home binding'
+updated: 2026-12-22T11:59:02Z
+---
+
+Found in the k131 review (k128, k129). hermes_host.PageHost sets its taken-over flag before the copy and has no lock: a second thread whose first state access lands during the copy reads nothing, and a set there writes a new state.json, after which the copy finds the file and skips; the old state then never arrives (the old file stays, recoverable). Fix: a threading.Lock around the takeover, the flag set after it. Also tests/unit/test_page_host_takeover.py would not notice the takeover running outside the profile home binding (_in_home), because the test sets HERMES_HOME to the same home. Check: make test.
+
+2026-12-22 11:02 Test step (draft): holds. test_state_takeover_race.py: race red, home binding pin green (fails when the takeover runs unbound).
+
+2026-12-22 11:29 Worker: lock per PageHost state around the takeover, the flag is set after the copy (also after a failed one: tried once, as before). All unit and contract test files green, one process per file (not make test). Hermes v1.0.7 364f6582. Not exercised on Windows. No commit yet.
+
+2026-12-22 11:58 Committed in ee63913 (reviewed; make test: 2853 pytest, 0 skipped, 334 node). Not exercised on Windows.
