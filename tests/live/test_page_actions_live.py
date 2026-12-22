@@ -111,9 +111,12 @@ def test_send_gets_a_reply_and_stop_needs_the_confirm(capsys, tmp_path):
         assert done.returncode == 0 and found, "claude --bg failed: %s" % text
         short_id = found.group(1)
         deadline = time.time() + WAIT_IDLE_S
-        while time.time() < deadline and (agents().get(short_id) or {}).get("status") != "idle":
+        while True:  # judged on the read that ends the wait: a fresh session can go idle, then busy (k115)
+            status = (agents().get(short_id) or {}).get("status")
+            if status == "idle" or time.time() >= deadline:
+                break
             time.sleep(2)
-        assert (agents().get(short_id) or {}).get("status") == "idle", "the target %s did not come to rest" % short_id
+        assert status == "idle", "the target %s did not come to rest: %r" % (short_id, status)
 
         result_file = hermes_home / "result.json"
         env = {**os.environ, "HERMES_HOME": str(hermes_home), "LIVE_SESSION": short_id, "LIVE_HOST": ALIAS}

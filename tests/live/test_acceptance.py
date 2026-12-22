@@ -170,17 +170,18 @@ class FakeLlm:
     def complete(self, messages, *, provider=None, model=None, temperature=None, max_tokens=None,
                  timeout=None, agent_id=None, profile=None, purpose=None, task=None):
         prompt = messages[-1]["content"]
-        tool = re.search(r"^Werkzeug: (.*)$", prompt, re.M)
+        named = re.search(r"^Werkzeug \(JSON-Zeichenkette\): (\".*\")$", prompt, re.M)
+        tool = json.loads(named.group(1)) if named else None
         block = re.search(r"\nBEGIN\n(.*)\nEND\n", prompt, re.S)
         try:
             tool_input = json.loads(block.group(1)) if block else {}
         except ValueError:
             tool_input = {}
-        if tool and tool.group(1) == "Bash" and allowed_command(tool_input.get("command"), self.project):
+        if tool == "Bash" and allowed_command(tool_input.get("command"), self.project):
             text = "allow: legt die Datei aus dem Auftrag im Projektordner an"
         else:
             text = "doubt: nicht die erwartete Abfrage"
-        self.prompts.append({"prompt": prompt, "task": task, "tool": tool.group(1) if tool else None,
+        self.prompts.append({"prompt": prompt, "task": task, "tool": tool,
                              "tool_input": tool_input, "verdict": text})
         return SimpleNamespace(text=text, provider="fake", model="fake", agent_id="default")
 
@@ -196,6 +197,7 @@ class FakeCtx:
         self.injected = []
         self.tools = {}
         self.hooks = {}
+        self.commands = {}
         self.skills = []
 
     def get_config(self, key, default=None):
@@ -212,6 +214,9 @@ class FakeCtx:
 
     def register_hook(self, name, callback):
         self.hooks.setdefault(name, []).append(callback)
+
+    def register_command(self, name, handler, description="", args_hint="", argument_mode=None, busy_policy=None):
+        self.commands[name] = handler
 
     def register_tool(self, name, toolset, schema, handler, *, is_async=False, description="", **_kw):
         self.tools[name] = {"toolset": toolset, "schema": schema, "handler": handler, "is_async": is_async}

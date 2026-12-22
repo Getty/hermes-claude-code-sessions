@@ -128,6 +128,7 @@ class FakeCtx:
         self.injected = []
         self.tools = {}
         self.hooks = {}
+        self.commands = {}
         self.skills = []
 
     def get_config(self, key, default=None):
@@ -144,6 +145,9 @@ class FakeCtx:
 
     def register_hook(self, name, callback):
         self.hooks.setdefault(name, []).append(callback)
+
+    def register_command(self, name, handler, description="", args_hint="", argument_mode=None, busy_policy=None):
+        self.commands[name] = handler
 
     def register_tool(self, name, toolset, schema, handler, *, is_async=False, description="", **_kw):
         self.tools[name] = {"toolset": toolset, "schema": schema, "handler": handler, "is_async": is_async}
