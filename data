@@ -1,0 +1,26 @@
+---
+claimed_at: 2026-12-22T11:19:06Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T11:19:06Z
+created: 2026-12-09T00:38:55Z
+id: 81
+priority: medium
+started: 2026-12-22T10:22:08Z
+status: done
+tags:
+- permissions
+- spool
+title: A stopped session's waiting permission request stays in the spool
+updated: 2026-12-22T11:19:06Z
+---
+
+Found live on the Windows test VM (k77 step 4), likely on Linux too: when a session is stopped while its PermissionRequest hook waits, the hook dies without removing spool/<id>.req. permissions.pending still lists it minutes later and an answer is never read; it stays until the 11-minute cleanup. stop (and remove) should drop the spool requests of that session, or pending should skip requests whose session is gone. Check: make test, a live repro.
+
+2026-12-22 09:24 Test step (drafts, not in the tree: .dev/scratch/block2/tests/unit/): holds. test_stop_drops_requests.py: 5 red, 2 pins.
+
+2026-12-22 10:32 Fix step (uncommitted): after a successful stop/remove (tools and page) the session's open doubts and waiting spool requests are dropped, matched by session UUID; a failure is a log line. Green. No live repro. Not exercised on Windows.
+
+2026-12-22 10:42 Tests: tests/unit/test_stop_drops_requests.py. Worker choice to check in review: without a known session UUID and without a listing, requests are matched by the first UUID segment. Green with the worker's uncommitted code; all unit+contract files 2819 passed, 0 failed (desktop part of make test not run). Not exercised on Windows.
+
+2026-12-22 11:19 Done: commit eeadb48 (local, not pushed). Reviewer passed. Not exercised on Windows. On Linux with Claude Code 2.1.355 a plain claude stop already lets the hook remove its request; the reported case (Windows) is covered by unit tests only.
