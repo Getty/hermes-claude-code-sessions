@@ -1,0 +1,24 @@
+---
+claimed_at: 2026-12-22T15:21:56Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T15:21:50Z
+created: 2026-12-22T13:50:17Z
+id: 150
+priority: medium
+started: 2026-12-22T14:56:36Z
+status: done
+tags:
+- sessions
+- trust
+title: A yes for bypassPermissions or MCP servers does not name a link's real folder
+updated: 2026-12-22T15:21:56Z
+---
+
+The start dialog names the real folder of a symlink only when trust is asked (claude_sessions start, _start_description in tools.py). A link re-pointed between question and yes lets a bypassPermissions start run in another, already trusted folder; the same holds for waiting MCP servers with the same names. Naming the real folder always for a link fixes both. Found with k149.
+
+2026-12-22 14:56 Step: failing test first (test-writer), then the fix (worker). For a link the start dialog always names the real folder; a link re-pointed by the time of the yes is asked again.
+
+Implemented with tests; whole suite in parallel parts: 3085 passed, desktop 334 passed. With the reviewer now.
+
+2026-12-22 15:21 Committed as ae3a566 (local, not pushed). hccs-reviewer passed; the full suite on the commit is run by the main agent. Not exercised on Windows.
