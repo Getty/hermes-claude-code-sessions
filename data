@@ -1,0 +1,26 @@
+---
+claimed_at: 2026-12-22T11:18:42Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T11:18:42Z
+created: 2026-12-09T05:20:24Z
+id: 87
+priority: medium
+started: 2026-12-22T10:22:30Z
+status: done
+tags:
+- watcher
+- logging
+title: A host that stays unreachable floods the log with a traceback on every poll
+updated: 2026-12-22T11:18:42Z
+---
+
+Seen in the k79 live run: a test Hermes home still had a host whose ssh target was gone. The watcher logged a full traceback ("listing the sessions on <host> failed", watcher.py around line 329) on every poll, 130+ KB of output in one run. Expected: one line per failure kind and a rate limit or backoff while the host stays down, the full traceback once at most.
+
+2026-12-22 09:24 Test step (drafts, not in the tree: .dev/scratch/block2/tests/unit/): holds. test_unreachable_log.py: 6 red, 1 pin.
+
+2026-12-22 10:32 Fix step (uncommitted): each kind of failure is logged once per hour and host, expected ones without traceback; one info line when the host is back. Green. Not exercised on Windows.
+
+2026-12-22 10:42 Tests: tests/unit/test_unreachable_log.py. Not covered: a 'back' line after only unexpected failures (the code logs none). Green with the worker's uncommitted code; all unit+contract files 2819 passed, 0 failed (desktop part of make test not run). Not exercised on Windows.
+
+2026-12-22 11:18 Done: commit eeadb48 (local, not pushed). Reviewer passed. Not exercised on Windows.
