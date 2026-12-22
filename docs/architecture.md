@@ -194,6 +194,11 @@ Was es nicht selbst beantwortet, meldet es klar statt still zu hängen:
   aufgenommen. Eine als stuck gemeldete Sitzung hält den Watcher ihres Rechners am Leben (nur
   Auflisten im Takt der Sitzungsliste, kein Spool), bis sie `blocked` verlässt; dann zählt sie
   wieder als arbeitend, und ihr Ende wird gemeldet (k30).
+- Eine Sitzung, die vor ihrem ersten Zug stirbt (etwa weil die `--settings`-Datei fehlt), obwohl
+  `claude --bg` eine Kennung ausgibt und mit 0 endet (k82, aufgenommen mit 2.1.354): Sind ihre Logs
+  nicht lesbar oder nennen sie die fehlende Datei, listet `start` einmal nach. Fehlt die Kennung in
+  einer gelungenen Liste, ist das Ergebnis `error`, und die Sitzung wird nicht geführt. Geführt wird
+  erst nach dieser Prüfung; eine Freigabe-Abfrage in der Lücke wartet im Spool (Frist des Hooks 600 s).
 
 Kein Halt (2.1.339 erhoben): `auto`-Modus, externer CLAUDE.md-Import, `enabledPlugins` und
 `extraKnownMarketplaces` in den Projekteinstellungen. Der Bote (`-p`, strikte MCP-Konfiguration)
@@ -239,6 +244,12 @@ Einträge werden ebenfalls gezeigt.
    per `claude agents --json` (`state`/`status`) ab **[Entscheidung, Hub 2026-12-08]**.
 8. Antwort an Hermes, stdin schließen, Bote endet. Nach der Frist endet er ohnehin; spätere
    Antworten liest Hermes aus dem Transkript der Zielsitzung (§6.7).
+9. **Die Zielsitzung ist weg (k58):** Läuft die Wartezeit von `send` ohne Antwort ab, listet es
+   einmal nach; fehlt das Ziel, sagt das Ergebnis es (`sent` mit Hinweis, `not_sent`, wenn das Senden
+   nie bestätigt war), und der Bote wird geschlossen. Einen übernommenen Boten beendet der Watcher,
+   sobald eine nach der Übernahme begonnene, gelungene Liste das Ziel nicht mehr zeigt, und meldet es
+   einmal (`no_reply`; `error`, wenn das Senden nie bestätigt war). Eine beim Schließen gefundene
+   Antwort zählt weiter als Antwort; eine misslungene Liste beendet nichts.
 
 Ob das Werkzeug bis zur Antwort blockiert oder nach bestätigtem Senden zurückkehrt und die Antwort
 später nachreicht (§6.5): **[Vorschlag]** kurz warten (einstellbar, Vorgabe etwa eine Minute),
@@ -441,6 +452,8 @@ Was eine Sitzung zuletzt gesagt hat, liest das Plugin aus ihrem Transkript auf d
 aus `sessionId` und `cwd`, wie Claude Code ihn anlegt) und gibt die letzten Antworten des
 Assistenten zurück **[Vorschlag]**. `claude logs` ist Terminalausgabe mit Steuerzeichen und
 taugt dafür nicht.
+Angesprochen wird die Sitzung wie bei `stop` und `remove`: über den Eintrag, `host` + `path` oder
+`host` + `session` (Kurz-ID, Name oder UUID; k51). Steht sie nicht in der Liste: `not_found`.
 
 ### 6.8 Eine fremde Sitzung verfolgen [Vorschlag, k39]
 
@@ -752,6 +765,12 @@ beginnt unten und bleibt beim Mitlesen unten, solange der Nutzer nicht hochgescr
    Rechner), keine Einstellung.
 3. **Claude ist nicht da**: melden; Installation ist Ausblick (§8).
 
+**Gesamtfrist (k44):** Hermes bricht einen Werkzeugaufruf nach 420 s ab. `add` und `scan` haben
+darum eine Frist von 300 s über alle ihre ssh-Aufrufe zusammen (`Remote.deadline`). Läuft sie bei `add`
+vor dem Speichern ab, ist das Ergebnis `error` mit dem Schritt, gespeichert wird nichts; beim Prüfen des
+Botenbefehls wird der Rechner mit `messenger_ok: false` und dem Grund gespeichert; in der Suche ist er
+gespeichert, und `scan_error` nennt `scan` als nächsten Schritt.
+
 ### 7.1 Befehle erkennen [Entscheidung]
 
 Die Starter `claude_with_<name>` macht das agent-construction-kit (`/agent-machine`, Befehl
@@ -939,7 +958,8 @@ Nur nach ausdrücklicher Bestätigung: Sitzung entfernen (`rm` löscht auch ihre
 Modus `bypassPermissions`, Rechner aufnehmen (legt Hook-Dateien dort ab), Einträge übernehmen,
 eine Sitzung stoppen, die Hermes nicht gestartet hat (k39; auch eine verfolgte, §6.8), einen Ordner vertrauen und seine
 Projekt-MCP-Server festlegen (k68, §6.1). Die Rückfrage zu `stop` und `remove` nennt Kennung,
-Namen und Ordner der Sitzung.
+Namen und Ordner der Sitzung. Die zu `start` nennt Rechner, Ordner, Befehl (ein `claude_with_*`
+gibt die Arbeit an einen anderen Anbieter), Modus und das Modell, wenn eines gesetzt ist (k98).
 Frei: auflisten, schreiben, Ergebnis lesen, eine Sitzung verfolgen und loslassen (§6.8), eine von Hermes gestartete Sitzung stoppen, normal
 starten, wenn ein Auftrag es verlangt.
 

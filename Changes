@@ -47,15 +47,16 @@ Revision history for hermes-claude-code-sessions
     its request, and HCCS_HOOK_TIMEOUT counts only as a whole number of
     seconds from 1 to 600, anything else meaning 600.
   - Start checks, before it starts, whether the folder is trusted by the
-    host's Claude Code and whether project MCP servers (.mcp.json) wait
-    for approval. It asks once (confirm_needed: host, folder, trust,
-    servers); after the user's yes the plugin answers both first-start
-    dialogs on the host itself (the folder's hasTrustDialogAccepted in
-    ~/.claude.json, the MCP choice in .claude/settings.local.json), so
-    nobody opens the folder by hand. The yes covers the servers shown; a
-    changed set asks again. The home folder, / and its parents are
-    refused; the bypassPermissions disclaimer and a missing login are
-    reported clearly. A session still held by the MCP dialog is reported
+    host's Claude Code and whether project MCP servers (.mcp.json) wait for
+    approval. It asks once (confirm_needed: host, folder, command, model if
+    set, mode, trust, servers; a claude_with_* command sends the task to
+    another provider); after the user's yes the plugin answers both
+    first-start dialogs on the host itself (the folder's
+    hasTrustDialogAccepted in ~/.claude.json, the MCP choice in
+    .claude/settings.local.json), so nobody opens the folder by hand. The yes
+    covers what was shown; a change asks again. The home folder, / and its
+    parents are refused; the bypassPermissions disclaimer and a missing login
+    are reported clearly. A session still held by the MCP dialog is reported
     instead of counted as working (start warning, inbox kind stuck). The
     shipped skill forbids terminal or tmux on the host for these dialogs.
   - The ssh_command setting (default ["ssh"], a program plus fixed
@@ -247,4 +248,16 @@ Revision history for hermes-claude-code-sessions
     On its first load it copies the state of the old name over and leaves
     the old copy; an install under the old name is moved, with its
     plugins.entries, by the steps in docs/windows-acceptance.md 6.5. Not
+    exercised on Windows.
+  - A session that dies right after its start (a missing --settings file, say)
+    makes start answer error with what its logs say, and it is not tracked.
+    Not exercised on Windows.
+  - A send whose target session has left the host's list says so, when its
+    wait ends or later from the watcher, and no longer waits for a reply that
+    cannot come. Not exercised on Windows.
+  - claude_hosts add and scan stop after 300 s over all their ssh calls, below
+    Hermes' 420 s tool deadline: add saves nothing when a check before saving
+    runs out and names the step; cut later, the host is saved and the answer
+    says what is missing. Not exercised on Windows.
+  - claude_sessions result takes host + session, as stop and remove do. Not
     exercised on Windows.

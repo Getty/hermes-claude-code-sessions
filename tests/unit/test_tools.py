@@ -743,6 +743,7 @@ def test_start_with_normal_logs_has_no_warning(env):
 
 
 def test_start_survives_unreadable_logs(env):
+    env.sessions["box1"] = [HEALTHY]  # k82: the host lists it; unreadable logs alone say nothing
     env.raises["sessions.read_logs"] = SessionError("claude logs 4d925968 failed on box1: gone")
     out = env.call("claude_sessions", action="start", entry="alpha", prompt="Mach die Tests gruen")
     assert out["status"] == "ok" and out["id"] == STARTED and "warning" not in out, out
@@ -3277,3 +3278,215 @@ def test_inbox_answer_rejects_a_doubt_of_a_followed_session(env):
     assert env.calls("permissions.answer") == [], "a followed session's request was answered"
     assert judge.decisions(env.hermes.state) == []
     assert env.events == [], "the doubt that can never be answered here stayed in the inbox"
+
+
+# --- k82: a session that died right after its start is not reported `ok` ------------------------
+#
+# RECORDED on Linux with Claude Code 2.1.354: `claude --bg --settings <missing file>` exits 0 and
+# prints `backgrounded · <id> · <name>`; from that moment on `claude logs <id>` exits 1 with the
+# text below and nothing on stdout, `claude agents --json` (what the plugin lists) no longer shows
+# the id, and only `claude agents --json --all` does, with `state: failed`. The words "Settings file
+# not found" are not in any of that output (only in Claude Code's own ~/.claude/jobs/<id>/state.json).
+
+HEALTHY = SessionInfo(id=STARTED, session_id=UUID_X, cwd="/srv/dev/alpha", kind="background",
+                      name="hermes-alpha-9f9f", state="working", status="busy")
+DEAD_LOGS_STDERR = ("Couldn't read logs for 4d925968 \u2014 session not found \u2014 it may have "
+                    "already ended")
+# The k82 finding on the Windows VM names this line; how `claude logs` showed it there was not recorded.
+SETTINGS_LINE = "Error: Settings file not found: /home/tester/.local/state/x/hook-settings.json"
+
+
+def _start_alpha(env):
+    return env.call("claude_sessions", action="start", entry="alpha", prompt="Mach die Tests gruen")
+
+
+def _assert_dead_start(env, out):
+    assert out["status"] == "error", "a dead session is reported as %r: %s" % (out["status"], out)
+    assert STARTED in json.dumps(out), "the dead session is not named: %s" % out
+    assert env.calls("watcher.track") == [], "a dead session is tracked by the watcher"
+
+
+def test_start_of_a_session_that_died_before_init_is_an_error_and_is_not_tracked(env):
+    env.raises["sessions.read_logs"] = SessionError(
+        "claude logs %s failed on box1: %s" % (STARTED, DEAD_LOGS_STDERR))
+    env.sessions["box1"] = []  # the plain listing no longer shows it
+    out = _start_alpha(env)
+    _assert_dead_start(env, out)
+    assert "already ended" in out["error"], "what `claude logs` said is not passed on: %s" % out["error"]
+
+
+def test_start_whose_logs_show_the_missing_settings_file_is_an_error_naming_it(env):
+    env.logs[STARTED] = "\x1b[2J" + SETTINGS_LINE + "\n"
+    env.sessions["box1"] = []
+    out = _start_alpha(env)
+    _assert_dead_start(env, out)
+    assert "Settings file not found" in out["error"], out["error"]
+
+
+def test_a_healthy_start_makes_no_extra_listing_call(env):
+    env.sessions["box1"] = [HEALTHY]
+    out = _start_alpha(env)
+    assert out["status"] == "ok", out
+    names = env.names()
+    assert "sessions.list_sessions" not in names[names.index("sessions.start"):], names
+
+
+@pytest.mark.parametrize("logs", ["", "\x1b[2J> Fix the error: " + SETTINGS_LINE + "\n\u25cf Reading file\n"],
+                         ids=["empty_logs", "phrase_in_the_prompt"])
+def test_start_of_a_listed_session_is_ok_whatever_its_logs_hold(env, logs):
+    """Guard (green before the fix): empty logs, or a task that quotes the error, are no death."""
+    env.sessions["box1"] = [HEALTHY]
+    env.logs[STARTED] = logs
+    out = _start_alpha(env)
+    assert out["status"] == "ok" and len(env.calls("watcher.track")) == 1, out
+
+
+def test_start_stays_ok_when_neither_logs_nor_listing_can_be_read(env):
+    """Guard (green before the fix): nothing is known about the session, so it is not called dead."""
+    env.raises["sessions.read_logs"] = SessionError("claude logs 4d925968 failed on box1: gone")
+    env.sessions["box1"] = SessionError("claude agents --json failed on box1: boom")
+    out = _start_alpha(env)
+    assert out["status"] == "ok" and len(env.calls("watcher.track")) == 1, out
+
+
+# --- k58 (b): send looks at the listing once when its reply window passes without a reply -----------
+
+
+def _send_and_then(env, monkeypatch, listed_after, closes_with=None):
+    """`send` to S_A; after the reply window the host lists `listed_after`; `close` yields `closes_with`."""
+    env.sessions["box1"] = [S_A]
+    env.delivery = None
+    start = messenger.start_delivery  # the env's fake
+
+    def start_delivery(*args, **kw):
+        handle = start(*args, **kw)
+
+        def wait(seconds):
+            handle.waits.append(seconds)
+            env.sessions["box1"] = listed_after
+            return None
+
+        def close():
+            handle.closed = True
+            return closes_with or Delivery(sent=True, reply=None, idle=False, error=None)
+
+        handle.wait, handle.close = wait, close
+        return handle
+
+    monkeypatch.setattr(messenger, "start_delivery", start_delivery)
+    return env.call("claude_sessions", action="send", entry="alpha", message="Stand?", **ASKED)
+
+
+def _listings_after_the_messenger_started(env):
+    names = env.names()
+    return names[names.index("messenger.start_delivery"):].count("sessions.list_sessions")
+
+
+def test_send_says_the_target_is_gone_and_closes_the_messenger(env, monkeypatch):
+    out = _send_and_then(env, monkeypatch, [S_B])
+    assert _listings_after_the_messenger_started(env) == 1, env.names()
+    assert env.calls("watcher.adopt") == [], "a messenger for a gone session is handed to the watcher"
+    assert env.handles[0].closed, "the messenger was not closed"
+    assert out["status"] == "sent" and out["id"] == S_A.id, out
+    assert re.search(r"nicht mehr|beendet|verschwunden|gone|no longer", out.get("note", "")), \
+        "the note does not say the session is gone: %s" % out
+
+
+def test_send_takes_the_reply_that_arrived_although_the_target_is_gone(env, monkeypatch):
+    reply = Delivery(sent=True, reply=Reply(name=S_A.name, body="Tests sind gruen", msg_id="m1"),
+                     idle=False, error=None)
+    out = _send_and_then(env, monkeypatch, [], closes_with=reply)
+    assert env.calls("watcher.adopt") == []
+    assert out["status"] == "replied" and out["reply"] == "Tests sind gruen", out
+
+
+def test_send_to_a_gone_target_whose_send_was_never_confirmed_is_not_sent_with_the_reason(env, monkeypatch):
+    unsent = Delivery(sent=False, reply=None, idle=False, error="SendMessage to hermes-alpha-1a2b failed")
+    out = _send_and_then(env, monkeypatch, [], closes_with=unsent)
+    assert env.calls("watcher.adopt") == [] and env.handles[0].closed
+    assert out["status"] == "not_sent", out
+    assert re.search(r"nicht mehr|gone|no longer", out["error"]), "the reason is missing: %s" % out
+    assert unsent.error in out["error"], "the messenger's own error is lost: %s" % out
+
+
+@pytest.mark.parametrize("listed_after", [[S_A], SessionError("claude agents --json failed on box1: boom")],
+                         ids=["still_listed", "listing_fails"])
+def test_send_adopts_as_before_unless_the_listing_shows_the_target_gone(env, monkeypatch, listed_after):
+    """Guard (green before the fix)."""
+    out = _send_and_then(env, monkeypatch, listed_after)
+    assert out["status"] == "sent", out
+    assert len(env.calls("watcher.adopt")) == 1 and not env.handles[0].closed
+
+
+# --- k51: result takes host + session like stop and remove ------------------------------------------
+
+
+@pytest.mark.parametrize("session, handle", [(S_A, S_A.id), (S_A, S_A.name), (S_A, UUID_A), (S_OUT, S_OUT.id)],
+                         ids=["short_id", "name", "uuid", "outside_every_entry"])
+def test_result_by_host_and_session(env, session, handle):
+    env.sessions["box1"] = [S_A, S_B, S_OUT]
+    out = env.call("claude_sessions", action="result", host="box1", session=handle)
+    assert out["status"] == "ok", out
+    assert (out["host"], out["id"], out["name"]) == ("box1", session.id, session.name)
+    assert out["replies"] == ["erste Antwort", "letzte Antwort"]
+    [(args, _kw)] = env.calls("transcript.read_result")
+    assert args[0].host == "box1" and args[1] == session
+
+
+@pytest.mark.parametrize("handle", ["0badc0de", "no-such-name", UUID_B],
+                         ids=["short_id", "name", "uuid"])
+def test_result_of_a_session_the_host_does_not_list_is_not_found(env, handle):
+    env.sessions["box1"] = [S_A]
+    out = env.call("claude_sessions", action="result", host="box1", session=handle)
+    assert out["status"] == "not_found", out
+    assert env.calls("transcript.read_result") == []
+
+
+def test_result_with_a_host_alone_is_rejected_and_names_the_ways(env):
+    env.sessions["box1"] = [S_A]
+    out = env.call("claude_sessions", action="result", host="box1")
+    assert out["status"] == "rejected", out
+    for way in ("entry", "path", "session"):
+        assert way in out["error"], "the text does not name %r: %s" % (way, out["error"])
+    assert env.calls("transcript.read_result") == []
+
+
+def test_result_by_host_and_path_stays(env):
+    """Guard (green before the fix)."""
+    env.sessions["box1"] = [S_A, S_B]
+    out = env.call("claude_sessions", action="result", host="box1", path="/srv/dev/alpha", session=S_B.id)
+    assert out["status"] == "ok" and out["id"] == S_B.id, out
+
+
+# --- k98: the start dialog names the start command and the model ------------------------------------
+
+
+def _start_dialog(env, **args):
+    out = env.call("claude_sessions", action="start", prompt="Raeum auf", **args)
+    assert out["status"] == "confirm_needed", out
+    assert env.log == []
+    return out["description"]
+
+
+@pytest.mark.parametrize("args, command, model", [
+    ({"entry": "beta", "permission_mode": "bypassPermissions"}, "claude_with_minimax", "haiku"),
+    ({"entry": "alpha", "permission_mode": "bypassPermissions", "command": "claude_with_minimax"},
+     "claude_with_minimax", None),
+    ({"entry": "alpha", "permission_mode": "bypassPermissions", "model": "opus"}, "claude", "opus"),
+    ({"entry": "alpha", "permission_mode": "bypassPermissions"}, "claude", None),
+    ({"entry": "beta", "permission_mode": "bypassPermissions", "model": "sonnet"},
+     "claude_with_minimax", "sonnet"),
+], ids=["from_the_entry", "from_the_call", "model_from_the_call", "plain_claude", "call_model_wins"])
+def test_start_dialog_names_the_command_and_the_model_when_set(env, args, command, model):
+    text = _start_dialog(env, **args)
+    assert re.search(r"(?<![\w-])%s(?![\w-])" % command, text), "the command is not named: %s" % text
+    if model is None:
+        assert not re.search(r"\bmodell?\b", text, re.I), "a model is named though none is set: %s" % text
+    else:
+        assert re.search(r"(?<![\w-])%s(?![\w-])" % model, text), "the model is not named: %s" % text
+
+
+def test_start_dialog_for_an_untrusted_folder_names_the_command_too(env):
+    env.trusted["/srv/dev/beta"] = False
+    text = _start_dialog(env, entry="beta")
+    assert "claude_with_minimax" in text and "haiku" in text, text

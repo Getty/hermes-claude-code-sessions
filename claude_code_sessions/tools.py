@@ -31,6 +31,7 @@ import json
 import logging
 import posixpath
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -52,6 +53,10 @@ TOOLSET = "claude_code_sessions"
 # tool call after 420 s (docs/hermes-interfaces.md 6); listing the sessions and starting the
 # messenger need their share of that.
 REPLY_WAIT_CAP_S = 300
+
+# The bound over all ssh calls of `claude_hosts` `add` together, and over those of `scan` (k44), below the
+# same 420 s: the calls' own timeouts add up to more on a slow or large host.
+ADD_DEADLINE_S = 300
 
 # Decisions shown by `claude_inbox permissions` unless `limit` says otherwise; the protocol keeps
 # up to 500, each with up to 4 KB of tool input.
@@ -257,7 +262,7 @@ def _home(remote: Remote, entries: list[Entry]) -> str | None:
 
 
 def _target(args: dict, deps: Deps, reg: registry.Registry):
-    """(host, entry, remote, session) for send and result."""
+    """(host, entry, remote, session) for send, and for the actions of `_managed` given a place."""
     host, entry = _place(args, reg)
     remote = deps.remote(host.alias)
     listing = sessions.list_sessions(remote)
@@ -266,9 +271,9 @@ def _target(args: dict, deps: Deps, reg: registry.Registry):
 
 
 def _managed(args: dict, deps: Deps, *, look_up: bool) -> tuple[Host, Remote, str, sessions.SessionInfo | None]:
-    """(host, remote, short id, the host's listing of it) for stop and remove: `host` + `session`,
-    or a place as for send. A bare short id is looked up in the listing only with `look_up`;
-    the listing is None when the host does not list it or it was not looked up."""
+    """(host, remote, short id, the host's listing of it) for stop, remove, result, follow, unfollow and
+    the page: `host` + `session`, or a place as for send. A bare short id is looked up in the listing
+    only with `look_up`; the listing is None when the host does not list it or it was not looked up."""
     reg = registry.load(deps.registry_path)
     if args.get("entry") or args.get("path"):
         host, _entry, remote, info = _target(args, deps, reg)
@@ -284,6 +289,16 @@ def _managed(args: dict, deps: Deps, *, look_up: bool) -> tuple[Host, Remote, st
     if _SHORT_ID.fullmatch(wanted):
         return host, remote, wanted, None
     raise _not_found("keine Sitzung %r auf %s" % (wanted, host.alias))
+
+
+def _not_listed(remote: Remote, short_id: str) -> bool:
+    """Whether the host's listing, read now, lacks the session; False when it cannot be read: then
+    nothing is known (k58, k82)."""
+    try:
+        return all(info.id != short_id for info in sessions.list_sessions(remote))
+    except Exception:
+        log.warning("claude_code_sessions: listing the sessions on %s failed", remote.host, exc_info=True)
+        return False
 
 
 def _tracked_record(deps: Deps, host: Host, short_id: str) -> dict | None:
@@ -345,15 +360,27 @@ def _hosts_add(args: dict, deps: Deps, approved: str | None = None) -> dict:
     if not _approves(approved, description):
         return {"status": "confirm_needed", "host": alias, "description": description}
     reg = registry.load(deps.registry_path)  # a broken file stops here, before any ssh
-    remote = deps.remote(alias)
-    found = discovery.detect_os(remote)  # Windows: every later call goes through its Git-Bash
-    remote = dataclasses.replace(remote, os=found.os, bash=found.bash)
-    if found.os != "windows":
-        discovery.check_login_shell(remote)  # k43: a bent command line stops here, nothing is saved
-    commands = discovery.discover_commands(remote)
-    if "claude" not in commands:
-        return {"status": "error", "host": alias, "commands": commands,
-                "error": "Claude Code fehlt auf %s; die Installation ist nicht Teil dieses Werkzeugs." % alias}
+    deadline = time.monotonic() + ADD_DEADLINE_S
+    remote = dataclasses.replace(deps.remote(alias), deadline=deadline)
+    step = "Betriebssystem erkennen"
+    try:
+        found = discovery.detect_os(remote)  # Windows: every later call goes through its Git-Bash
+        remote = dataclasses.replace(remote, os=found.os, bash=found.bash)
+        if found.os != "windows":
+            step = "Anmeldeshell prüfen"
+            discovery.check_login_shell(remote)  # k43: a bent command line stops here, nothing is saved
+        step = "Befehle (claude, claude_with_*) erkennen"
+        commands = discovery.discover_commands(remote)
+        if "claude" not in commands:
+            return {"status": "error", "host": alias, "commands": commands,
+                    "error": "Claude Code fehlt auf %s; die Installation ist nicht Teil dieses Werkzeugs." % alias}
+        step = "Hook-Dateien ablegen"
+        permissions.install(remote)
+    except RemoteError as exc:
+        if exc.reason != "timeout" or time.monotonic() < deadline:
+            raise
+        raise _Done("error", host=alias, error="%s nicht aufgenommen, nichts gespeichert: die Frist von %s s für "
+                    "alle Schritte lief ab bei: %s (%s)" % (alias, ADD_DEADLINE_S, step, exc)) from None
     old = reg.hosts.get(alias)
     host = Host(alias=alias,
                 search_roots=list(old.search_roots) if old else list(DEFAULT_SEARCH_ROOTS),
@@ -361,17 +388,23 @@ def _hosts_add(args: dict, deps: Deps, approved: str | None = None) -> dict:
                 default_command=old.default_command if old and old.default_command in commands else "claude",
                 messenger_command=old.messenger_command if old and old.messenger_command in commands else "claude",
                 os=found.os, bash=found.bash)
-    permissions.install(remote)
     messenger_ok = discovery.probe_messenger(remote, host.messenger_command)
+    probe_cut = not messenger_ok and time.monotonic() >= deadline
     registry.save_host(deps.registry_path, host)
     out = {"status": "ok", "host": dataclasses.asdict(host), "messenger_ok": messenger_ok}
     if not messenger_ok:
         out["warning"] = ("Der Botenbefehl %s antwortet auf %s nicht; Nachrichten an Sitzungen dort "
                           "werden scheitern." % (host.messenger_command, alias))
+        if probe_cut:
+            out["warning"] += (" Ungewiss: die Frist von %s s für alle Schritte lief während dieser Prüfung ab; "
+                               "add wiederholen prüft erneut." % ADD_DEADLINE_S)
     try:
         out.update(_suggestions(discovery.scan_projects(remote, host.search_roots), project))
     except _ERRORS as exc:  # the host is saved; only the suggestions are missing
         out["suggestions"], out["scan_error"] = [], str(exc)
+        if time.monotonic() >= deadline:
+            out["scan_error"] = ("Die Projektsuche wurde abgebrochen, die Frist von %s s für alle Schritte ist um "
+                                 "(%s). claude_hosts scan holt sie nach." % (ADD_DEADLINE_S, exc))
     out.update(_skipped_roots(host))
     return out
 
@@ -379,7 +412,8 @@ def _hosts_add(args: dict, deps: Deps, approved: str | None = None) -> dict:
 def _hosts_scan(args: dict, deps: Deps) -> dict:
     host = _known_host(registry.load(deps.registry_path), _text(args, "host"))
     project = _text(args, "project", required=False)
-    found = discovery.scan_projects(deps.remote(host.alias), host.search_roots)
+    remote = dataclasses.replace(deps.remote(host.alias), deadline=time.monotonic() + ADD_DEADLINE_S)
+    found = discovery.scan_projects(remote, host.search_roots)
     return {"status": "ok", "host": host.alias, **_suggestions(found, project), **_skipped_roots(host)}
 
 
@@ -500,9 +534,11 @@ def _confirmed_servers(args: dict) -> list[str] | None:
     return value
 
 
-def _start_description(host: str, folder: str, mode: str, trust: bool, servers: list[str], mcp: str,
-                       changed: bool) -> str:
-    parts = ["Sitzung auf %s im Ordner %s starten (Modus %s)." % (host, folder, mode)]
+def _start_description(host: str, folder: str, command: str, model: str | None, mode: str, trust: bool,
+                       servers: list[str], mcp: str, changed: bool) -> str:
+    # The command is always named: a claude_with_* starter sends the task to another provider (k98).
+    parts = ["Sitzung auf %s im Ordner %s starten (Befehl %s%s, Modus %s)."
+             % (host, folder, command, ", Modell %s" % model if model else "", mode)]
     if changed:
         parts.append("Die wartenden MCP-Server sind nicht die bestätigten (mcp_servers); bitte erneut fragen.")
     if mode == "bypassPermissions":
@@ -558,10 +594,11 @@ def _sessions_start(args: dict, deps: Deps, approved: str | None = None) -> dict
     entry = dataclasses.replace(entry, path=folder, model=model or entry.model)
     trusted = claude_config.is_trusted(remote, folder)
     pending = claude_config.pending_mcp_servers(remote, folder)
-    # The yes covers what the dialog showed: the same mode, trust and waiting servers now (k50); the
-    # confirming call names the servers it was shown (any order).
+    # The yes covers what the dialog showed: the same command, model, mode, trust and waiting servers now
+    # (k50); the confirming call names the servers it was shown (any order).
     def describe(changed: bool) -> str:
-        return _start_description(host.alias, folder, mode, not trusted, pending, mcp, changed)
+        return _start_description(host.alias, folder, command, entry.model, mode, not trusted, pending, mcp,
+                                  changed)
 
     needs_yes = mode == "bypassPermissions" or not trusted or bool(pending)
     covered = _approves(approved, describe(False)) or _approves(approved, describe(True))
@@ -601,18 +638,28 @@ def _sessions_start(args: dict, deps: Deps, approved: str | None = None) -> dict
                                        "vertrauenswürdig, obwohl das Vertrauen eingetragen ist: %s"
                                        % (host.alias, folder, exc)) from None
         raise
+    # A session can die before its init although `claude --bg` printed its id (k82, a missing settings file).
+    # Dead means: its logs are unreadable or name that file, and the host does not list it.
+    try:
+        logs = sessions.read_logs(remote, short_id)
+        said = sessions.settings_missing(logs)
+    except Exception as exc:  # unreadable logs alone do not make a started session an error
+        log.warning("claude_code_sessions: reading the logs of %s on %s failed", short_id, host.alias,
+                    exc_info=True)
+        logs, said = "", str(exc)
+    if said is not None and _not_listed(remote, short_id):
+        return {"status": "error", "id": short_id, "name": name, "host": host.alias, "path": entry.path,
+                "error": "Die Sitzung %s auf %s ist gleich nach dem Start gestorben, der Rechner listet sie nicht "
+                         "mehr; der Auftrag läuft nicht. Aus ihren Logs: %s" % (short_id, host.alias, said)}
+    # Tracked only now, so that no dead session has to be taken back from a running watcher. Nothing is lost
+    # meanwhile: the watcher leaves a request of an unknown session in the spool, where its hook waits up to
+    # 600 s (k46), and a session that has finished by now is still reported.
     watcher.track(deps.hermes.state, host.alias, short_id, entry=entry, task=prompt,
                   origin=deps.hermes.current_session_key())
     watcher.ensure(deps.hermes, remote)
     out = {"status": "ok", "id": short_id, "name": name, "host": host.alias, "path": entry.path,
            "command": command, "permission_mode": mode, "model": entry.model}
-    # A dialog drawn later than this is reported by the watcher (architecture 6.1).
-    try:
-        logs = sessions.read_logs(remote, short_id)
-    except Exception:  # the session is started; unreadable logs do not make that an error
-        log.warning("claude_code_sessions: reading the logs of %s on %s failed", short_id, host.alias,
-                    exc_info=True)
-        logs = ""
+    # A dialog drawn later than the logs were read is reported by the watcher (architecture 6.1).
     if sessions.not_logged_in(logs):
         out["warning"] = NOT_LOGGED_IN_WARNING % host.alias
     elif sessions.looks_stuck_on_mcp_dialog(logs):
@@ -649,7 +696,8 @@ def _deliver(args: dict, deps: Deps, settings: registry.Settings, host: Host, re
              target: sessions.SessionInfo, message: str, *, adopt: bool) -> dict:
     """Send the framed `message` to `target` through a messenger and wait for its reply (architecture 6.3).
     A messenger still waiting when the wait ends is handed to the watcher with `adopt` (the tool: the
-    reply goes to the conversation); without it (the page, which has no conversation) it is closed, the
+    reply goes to the conversation), unless the host no longer lists the target (k58): then it is closed
+    and the answer says so; without `adopt` (the page, which has no conversation) it is closed, the
     answer is what closing yields (replied, sent only when the send is confirmed, else not_sent), and a
     late reply is read in the transcript (6.9)."""
     asking = _answer_gate(args, deps, host, target)
@@ -661,7 +709,8 @@ def _deliver(args: dict, deps: Deps, settings: registry.Settings, host: Host, re
     adopted = False
     try:
         delivery = handle.wait(min(settings.reply_wait_s, REPLY_WAIT_CAP_S))
-        if delivery is None and not adopt:
+        gone = delivery is None and adopt and _not_listed(remote, target.id)
+        if delivery is None and (gone or not adopt):
             delivery = handle.close()  # never `sent` on suspicion (6.3)
         if asking and (delivery is None or delivery.sent or delivery.reply is not None):
             watcher.mark_answered(deps.hermes.state, host.alias, target.id)
@@ -679,8 +728,15 @@ def _deliver(args: dict, deps: Deps, settings: registry.Settings, host: Host, re
                 done["note"] = "Antwort erhalten; der Bote meldete außerdem: %s" % delivery.error
             return done
         if not delivery.sent:
-            return {"status": "not_sent", **where,
-                    "error": delivery.error or "Senden nicht bestätigt"}
+            error = delivery.error or "Senden nicht bestätigt"
+            if gone:
+                error = "Die Sitzung läuft auf %s nicht mehr (nicht mehr gelistet): %s" % (host.alias, error)
+            return {"status": "not_sent", **where, "error": error}
+        if gone:
+            return {"status": "sent", **where,
+                    "note": "Gesendet, aber die Sitzung läuft auf %s nicht mehr (nicht mehr gelistet): es kommt "
+                            "keine Antwort%s." % (host.alias, "; der Bote meldete: %s" % delivery.error
+                                                  if delivery.error else "")}
         return {"status": "sent", **where,
                 "note": "Gesendet, keine Antwort innerhalb der Frist (%s). %s"
                         % (delivery.error or "Sitzung untätig",
@@ -691,7 +747,11 @@ def _deliver(args: dict, deps: Deps, settings: registry.Settings, host: Host, re
 
 
 def _sessions_result(args: dict, deps: Deps) -> dict:
-    host, entry, remote, target = _target(args, deps, registry.load(deps.registry_path))
+    if not (args.get("entry") or args.get("path") or (args.get("host") and args.get("session"))):
+        raise _rejected("entry, host + path oder host + session angeben")
+    host, remote, short_id, target = _managed(args, deps, look_up=True)
+    if target is None:
+        raise _not_found("keine Sitzung %r auf %s" % (short_id, host.alias))
     replies = transcript.read_result(remote, target)
     return {"status": "ok", "host": host.alias, "id": target.id, "name": target.name, "replies": replies}
 
@@ -1106,7 +1166,8 @@ SCHEMAS: dict[str, dict] = {
         "trust yet or with project MCP servers waiting for approval needs confirm. send: send a message "
         "with its basis to the session running there and wait briefly for its reply; starts nothing "
         "(no_session). "
-        "result: the session's last replies. stop: stop it. remove: delete it and its worktree "
+        "result: the session's last replies. result, stop and remove also take host+session without a "
+        "path. stop: stop it. remove: delete it and its worktree "
         "(needs confirm). open: find a project folder by name on all hosts. follow: report a running "
         "session Hermes did not start (its finish, a question, a hang) to this conversation, only when "
         "the user asks; its permissions stay with its starter. unfollow: stop those reports. list says "

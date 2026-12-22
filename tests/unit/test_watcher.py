@@ -942,6 +942,105 @@ def test_idle_target_not_yet_working_is_not_no_reply(machine):
     assert [e["kind"] for e in events(hermes)] == ["reply"]
 
 
+# --- k58 (a): the target of an adopted delivery leaves the host's listing ----------------------------
+
+
+GONE = r"gone|no longer|not listed|disappeared"
+
+
+@pytest.mark.parametrize("script", [[[]], [[T_WORK], [T_WORK], []]], ids=["gone_at_once", "gone_after_working"])
+def test_target_gone_from_the_listing_ends_the_delivery_as_no_reply(machine, script):
+    hermes = FakeHermes(wake_ok=False)
+    handle = FakeHandle([None])  # would wait until messenger_timeout_s
+    adopt(hermes, handle)
+    machine(script)
+    run_watcher(hermes, sessions_s=10)  # ends: the delivery is over
+    assert handle.closed == 1, "the messenger was not closed"
+    [event] = events(hermes)
+    assert_event_shape(event)
+    assert (event["kind"], event["host"], event["session"]) == ("no_reply", HOST, T_WORK.id)
+    assert re.search(GONE, event["text"]), "no reason that the session is gone: %s" % event["text"]
+    assert len(hermes.woken) == 1, "reported %d times" % len(hermes.woken)
+
+
+def test_target_gone_wakes_the_origin(machine):
+    hermes = FakeHermes()
+    adopt(hermes, FakeHandle([None]))
+    machine([[]])
+    run_watcher(hermes, sessions_s=10)
+    [(key, text)] = hermes.woken
+    assert key == ORIGIN and re.search(GONE, text) and events(hermes) == []
+
+
+def test_reply_found_at_close_wins_over_target_gone(machine):
+    class Late(FakeHandle):
+        def close(self):
+            self.closed += 1
+            return PONG
+
+    hermes = FakeHermes(wake_ok=False)
+    adopt(hermes, Late([None]))
+    machine([[]])
+    run_watcher(hermes, sessions_s=10)
+    [event] = events(hermes)
+    assert event["kind"] == "reply" and "PONG" in event["text"], event
+
+
+def test_gone_target_whose_send_was_never_confirmed_is_one_error_with_the_reason(machine):
+    class Unsent(FakeHandle):
+        def close(self):
+            self.closed += 1
+            return Delivery(sent=False, reply=None, idle=False, error="SendMessage failed")
+
+    hermes = FakeHermes(wake_ok=False)
+    adopt(hermes, Unsent([None]))
+    machine([[]])
+    run_watcher(hermes, sessions_s=10)
+    [event] = events(hermes)
+    assert (event["kind"], event["host"], event["session"]) == ("error", HOST, T_WORK.id), event
+    assert re.search(GONE, event["text"]), "no reason that the session is gone: %s" % event["text"]
+    assert "SendMessage failed" in event["text"], event["text"]
+
+
+def test_a_listing_started_before_the_adoption_does_not_end_the_delivery(machine):
+    """The listing without the target is under way when the messenger is adopted; all later ones fail,
+    so it stays the last listing the watcher has."""
+    hermes = FakeHermes(wake_ok=False)
+    handle = FakeHandle([None] * 5 + [PONG])
+    track(hermes)  # something to list for before the adoption
+    host = machine([[], RemoteError(HOST, "unreachable")])
+    list_sessions = host.list_sessions
+
+    def list_and_adopt(remote):
+        found = list_sessions(remote)
+        if host.list_calls == 1:
+            time.sleep(0.05)  # the adoption is later than the listing's start on a coarse clock too
+            adopt(hermes, handle)
+        return found
+
+    host.list_sessions = list_and_adopt
+    run_watcher(hermes, sessions_s=10)
+    assert handle.closed == 0, "a listing from before the adoption ended the delivery"
+    assert [e["session"] for e in events(hermes, "reply")] == [T_WORK.id], events(hermes)
+    assert events(hermes, "no_reply") == [], events(hermes)
+
+
+@pytest.mark.parametrize("script", [
+    [RemoteError(HOST, "unreachable")],
+    [[T_WORK], RemoteError(HOST, "timeout")],
+    [[T_WORK]],
+], ids=["listing_fails", "listing_fails_later", "still_listed"])
+def test_delivery_goes_on_unless_a_listing_shows_the_target_gone(machine, script):
+    """Guard (green before the fix)."""
+    hermes = FakeHermes(wake_ok=False)
+    handle = FakeHandle([None] * 8 + [PONG])
+    adopt(hermes, handle)
+    machine(script)
+    run_watcher(hermes, sessions_s=10)
+    assert [e["kind"] for e in events(hermes)] == ["reply"]
+    assert handle.closed == 0
+
+
 # --- the inbox (R5) --------------------------------------------------------------------------
 
 

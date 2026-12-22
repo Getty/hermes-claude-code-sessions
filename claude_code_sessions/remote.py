@@ -35,7 +35,8 @@ import re
 import secrets
 import shlex
 import subprocess
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
 
 
 # The host stands before `--`, so it must never be readable as an ssh option: no leading "-".
@@ -97,6 +98,9 @@ class Remote:
     ssh: tuple[str, ...] = ("ssh",)
     os: str = "posix"            # "windows": every call through WINDOWS_COMMAND
     bash: str | None = None      # Windows: the Git-Bash that runs the scripts
+    # time.monotonic() after which no call waits any longer, whatever its own timeout (k44); `spawn` is
+    # not bound by it
+    deadline: float | None = field(default=None, compare=False)
 
     def __post_init__(self):
         if not isinstance(self.host, str) or not _HOST.fullmatch(self.host):
@@ -368,13 +372,17 @@ def _decode(data: bytes) -> str:
 
 
 def _call(remote: Remote, cmd: list[str], data: bytes | None, timeout: float):
+    if remote.deadline is not None:
+        timeout = min(timeout, remote.deadline - time.monotonic())
+        if timeout <= 0:
+            raise RemoteError(remote.host, "timeout", "not asked: the overall time is used up")
     # Binary mode: in text mode Popen on Windows writes every "\n" of the input as "\r\n".
     try:
         return subprocess.run(
             cmd, input=data, capture_output=True, timeout=timeout,
             stdin=None if data is not None else subprocess.DEVNULL, creationflags=_no_window())
     except subprocess.TimeoutExpired:  # run() has already killed the child
-        raise RemoteError(remote.host, "timeout", "no answer within %ss" % timeout) from None
+        raise RemoteError(remote.host, "timeout", "no answer within %gs" % round(timeout, 1)) from None
     except FileNotFoundError as exc:
         raise _start_failed(remote, exc) from None
 

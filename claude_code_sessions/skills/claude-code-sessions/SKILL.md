@@ -36,8 +36,8 @@ but open permission requests: report the rest once; say those still wait, not th
 - `claude_sessions` `send`: `message` (with `basis`) to the session in that place; never starts one.
   - `replied`: the reply is in the result. `not_sent`: it did not arrive; say so, never as sent.
   - `sent`: delivered, no reply yet; it comes later in this conversation or in `claude_inbox` `list`.
-    If `note` says none came in time, read it with `claude_sessions` `result`. Never resend or poll.
-- `claude_sessions` `result`: the session's last replies, read from its transcript.
+    `note`: none in time: `claude_sessions` `result`; it runs no more: tell the user. Never resend or poll.
+- `claude_sessions` `result`: last replies in its transcript; by place, or by `host` + its `id` as `session`.
 - `claude_sessions` `stop`: stops it; it is no longer listed, at once; its conversation survives.
 - `claude_sessions` `follow`: only when the user asks to hear about a session Hermes did not start
   ("tell me when X on Y is done", "keep an eye on X"), never on your own; its finish, a question or

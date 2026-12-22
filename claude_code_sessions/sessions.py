@@ -36,6 +36,8 @@ _MCP_FOOTER = re.compile(r"(?:Entertoconfirm|Spacetoselect)·?Esctoreject(?:all)
 _DECORATION = re.compile(r"[\s─-╿]+")
 # "Not logged in · Please run /login" in `claude logs`, compared like the MCP dialog (k68).
 _NOT_LOGGED_IN = re.compile(r"Notloggedin·?Pleaserun/login", re.IGNORECASE)
+# Claude Code's line for a missing `--settings` file (k82), its words set apart by blanks or cursor moves.
+_SETTINGS_MISSING = re.compile(r"Settings\s+file\s+not\s+found[^\r\n]{0,300}")
 
 
 class SessionError(Exception):
@@ -236,3 +238,10 @@ def looks_stuck_on_mcp_dialog(logs_text: str) -> bool:
 def not_logged_in(logs_text: str) -> bool:
     """True when the logs show Claude Code's "Not logged in · Please run /login"."""
     return bool(_NOT_LOGGED_IN.search(_DECORATION.sub("", _ESCAPE.sub("", logs_text))))
+
+
+def settings_missing(logs_text: str) -> str | None:
+    """Claude Code's "Settings file not found: ..." from the logs, on one line; None without it. A prompt
+    can quote it too, so it alone does not say that the session died (k82)."""
+    found = _SETTINGS_MISSING.search(_ESCAPE.sub(" ", logs_text))
+    return " ".join(found.group(0).split()) if found else None

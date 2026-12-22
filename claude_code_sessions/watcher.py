@@ -19,7 +19,8 @@ watcher only lists for it (no spool); once it leaves `blocked` it works again, a
 straight from `blocked`) is reported once. A working one that two consecutive listings show blocked
 at the permission prompt, with no request of it in the spool at either, hangs at Claude Code's own
 prompt (the hook gave up): reported once as stuck, it stays working; again only after it left that
-state. A late reply of an adopted messenger, or its end without one, wakes that conversation too.
+state. A late reply of an adopted messenger, or its end without one (also because its target
+left the listing, k58), wakes that conversation too.
 Whatever cannot wake its conversation goes into the open events (`inbox`, `drain`, `discard`).
 A listing that shows a tracked session finished clears its answered marker (k64, `mark_answered`).
 
@@ -323,7 +324,8 @@ def adopt(hermes, handle, *, host: str, target_session_id: str, origin: str) -> 
     """Hand an open messenger (`messenger.DeliveryHandle`) to the watcher of `host` in `hermes`.
 
     The caller starts that watcher with `ensure`. The watcher closes the handle on a reply, when
-    the target turns idle after working, or when the handle ran out of time.
+    the target turns idle after working, when the host no longer lists the target (k58), or when the
+    handle ran out of time.
     """
     with _lock:
         _messengers.setdefault((hermes, host), []).append(
@@ -789,15 +791,16 @@ class Watcher:
         by_id = {info.id: info for info in self._listing or []}
         for messenger in self._open_messengers():
             handle = messenger["handle"]
-            delivery = handle.wait(0)
+            delivery, gone = handle.wait(0), False
             if delivery is None:
-                info = by_id.get(messenger["target"])
-                if info is None or self._listing_at < messenger["at"]:  # only what was seen since adoption
+                if self._listing_at < messenger["at"]:  # only what was seen since adoption
                     continue
-                if not _finished(info):
+                info = by_id.get(messenger["target"])
+                gone = info is None  # the host no longer lists it: no reply can come (k58)
+                if not gone and not _finished(info):
                     messenger["worked"] = True
                     continue
-                if not messenger["worked"]:  # idle, but it has not picked up the message yet
+                if not gone and not messenger["worked"]:  # idle, but it has not picked up the message yet
                     continue
                 delivery = await asyncio.to_thread(handle.close)
             with _lock:
@@ -806,10 +809,13 @@ class Watcher:
                     found.remove(messenger)
                 if not found:
                     _messengers.pop((self.hermes, self.host), None)
-            await self._report_delivery(messenger, delivery)
+            await self._report_delivery(messenger, delivery, gone)
 
-    async def _report_delivery(self, messenger: dict, delivery) -> None:
+    async def _report_delivery(self, messenger: dict, delivery, gone: bool) -> None:
+        """Report the end of an adopted delivery; `gone`: it was closed because the host no longer lists
+        the target. A reply that closing still found is a reply."""
         target = messenger["target"]
+        why = ": the session is gone, the host no longer lists it" if gone else ""
         where = "%s on %s" % (_one_line(target), _one_line(self.host))
         if delivery is not None and delivery.reply is not None:
             text = _marked("Reply from session %s; the sender's name and the reply follow." % where,
@@ -819,16 +825,16 @@ class Watcher:
                                        _quote(delivery.error))
             kind = "reply"
         elif delivery is not None and not delivery.sent and delivery.error:
-            text = _marked("Message to session %s failed, no reply (keine Antwort); the error output "
-                           "follows." % where, _quote(delivery.error))
+            text = _marked("Message to session %s failed, no reply (keine Antwort)%s; the error output "
+                           "follows." % (where, why), _quote(delivery.error))
             kind = "error"
         elif delivery is not None and delivery.error:
-            text = _marked("Message to session %s sent, no reply (keine Antwort); the messenger reported "
-                           "an error, its output follows." % where, _quote(delivery.error))
+            text = _marked("Message to session %s sent, no reply (keine Antwort)%s; the messenger reported "
+                           "an error, its output follows." % (where, why), _quote(delivery.error))
             kind = "no_reply"
         else:
-            text = _marked("Message to session %s sent, no reply (keine Antwort): the session is idle or "
-                           "the deadline has passed." % where)
+            text = _marked("Message to session %s sent, no reply (keine Antwort)%s."
+                           % (where, why or ": the session is idle or the deadline has passed"))
             kind = "no_reply"
         await self._deliver(kind, messenger["origin"], target, text)
 
