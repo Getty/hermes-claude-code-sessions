@@ -1,0 +1,23 @@
+---
+claimed_at: 2026-12-22T23:46:08Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T23:46:03Z
+created: 2026-12-22T22:29:47Z
+id: 154
+priority: medium
+started: 2026-12-22T22:33:41Z
+status: done
+tags:
+- sessions
+title: stop by entry alone can end another conversation's session without asking
+updated: 2026-12-22T23:46:08Z
+---
+
+From the k75 work, by reading, not run. stop with entry (or host + path) and no session picks the only session in the folder, as send did before k75. A session Hermes started is stopped without a confirmation, so a stop meant for an ended session can end a later one that Hermes started for another conversation. Wanted: the same rule as send (ambiguous, naming the session), or a confirmation. Tests for both ways of addressing.
+
+2026-12-22 22:33 sweep3: step 1, failing tests (hccs-test-writer), then fix (hccs-worker), review, commit
+
+sweep3: tests and fix in the tree, affected tests green; review next
+
+2026-12-22 23:46 Committed as e24ea3c (design text in 0204ab7; local, not pushed). Not exercised on Windows.
