@@ -1,0 +1,20 @@
+---
+class: standard
+completed: 2026-12-22T21:02:02Z
+created: 2026-12-20T21:39:07Z
+id: 135
+priority: low
+started: 2026-12-22T20:03:15Z
+status: done
+tags:
+- transcript
+title: 'Transcript: cap the last uncapped fields (tool name, tool id, toolUseId, interrupt
+  notice)'
+updated: 2026-12-22T21:02:09Z
+---
+
+Found in the k131 review (k128). transcript.py caps every shown text since k131, but tool name, tool id, result toolUseId and the interrupt notice text are bounded only by the 256 KiB host line cap and the 2 MiB answer budget. Not a size risk; for completeness cap them to SUMMARY_CAP and add them to the field-cap test. Check: make test.
+
+Implemented, tests written; at the reviewer.
+
+2026-12-22 21:02 Committed as c1dfa7f after review; full suite 3141 pytest, 352 node passed. Not pushed. Not exercised on Windows.
