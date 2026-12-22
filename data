@@ -1,0 +1,24 @@
+---
+claimed_at: 2026-12-22T11:59:47Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T11:59:53Z
+created: 2026-12-22T07:14:59Z
+id: 140
+priority: low
+started: 2026-12-22T11:21:24Z
+status: done
+tags:
+- tools
+- hosts
+title: claude_sessions open scans all hosts without an overall bound
+updated: 2026-12-22T11:59:53Z
+---
+
+Found in k44: claude_sessions open scans every host with no bound over all of them together, so several slow hosts can exceed Hermes' 420 s tool deadline. claude_hosts add and scan have ADD_DEADLINE_S since k44 (12de871). Check: make test.
+
+2026-12-22 11:02 Test step (draft): holds. test_open_deadline.py red (440 virtual s for 4 hosts of 110 s).
+
+2026-12-22 11:30 Worker: open sets one Remote.deadline (ADD_DEADLINE_S, 300 s, name kept because tests use it) over all hosts, still sequential; a cut or not asked host is in errors with ssh's timeout reason. All unit and contract test files green, one process per file (not make test). Hermes v1.0.7 364f6582. Not exercised on Windows. No commit yet.
+
+2026-12-22 11:59 Committed in ee63913 (reviewed; make test: 2853 pytest, 0 skipped, 334 node). Not exercised on Windows.
