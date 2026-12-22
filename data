@@ -1,0 +1,26 @@
+---
+claimed_at: 2026-12-22T07:14:08Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T07:14:14Z
+created: 2026-12-08T11:24:52Z
+id: 44
+priority: medium
+started: 2026-12-22T05:30:18Z
+status: done
+tags:
+- tools
+- hosts
+title: hosts add can exceed Hermes' 420 s tool deadline
+updated: 2026-12-22T07:14:14Z
+---
+
+Review finding (not now). claude_hosts add (ssh checks plus discovery under the search roots) has no overall bound and can run past Hermes' 420 s tool deadline on a slow or large host. Bound it below the deadline and report what was not finished; test with a slow fake host.
+
+2026-12-22 05:40 Step 1 (test-writer): holds at HEAD (no overall bound; slow fake host: add returns ok after ~15 s with a 5 s bound). Red: tests/unit/test_add_deadline.py (6 red, 1 guard). Names: tools.ADD_DEADLINE_S read at call time; cut scan -> ok + scan_error naming scan; step before saving runs out -> error, nothing saved, step named. Open: a messenger probe cut by the bound (save with messenger_ok false, or error) is not pinned. Next: build.
+
+2026-12-22 05:48 Step 2 (worker): built. Remote.deadline caps every ssh call; tools.ADD_DEADLINE_S = 300 over all steps of add, and over scan alone. Cut messenger probe: saved, messenger_ok false, warning names the bound. test_add_deadline 7 passed on its own; under 17 parallel test processes 2 of 7 failed on time (its 5 s bound, about 2.5 s needed unloaded). Also found: sessions open scans all hosts with no overall bound.
+
+2026-12-22 06:01 Step 3 (test-writer): test_add_deadline.py now runs in virtual time (fake clock and subprocess.run at the Remote.deadline seam, real tool/discovery/fake ssh), no real seconds; added cut messenger probe and scan alone. 9 passed, 3x while 10-12 parallel pytest processes ran (13-17 s). Mutations in a copy caught. test_add_deadline, test_tools, test_watcher: 731 passed. Full make test not run in this step. Seen, not from block 1: test_watcher test_stuck_session_keeps_the_watcher_listing_without_reading_the_spool fails under heavy load (listing gap 0.027 s, below 0.9 x SESSIONS), 11 of 36 runs. Not exercised on Windows.
+
+2026-12-22 07:14 Committed as 12de871 after review; full suite on that tree: 2685 pytest passed, 0 skipped, 149 node. Not exercised on Windows. Not pushed.
