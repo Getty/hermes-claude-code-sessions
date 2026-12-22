@@ -1,0 +1,20 @@
+---
+class: standard
+created: 2026-12-11T04:56:35Z
+id: 92
+priority: medium
+status: backlog
+tags:
+- permissions
+- watcher
+title: Two Hermes processes on one Hermes home both judge the same permission request
+updated: 2026-12-22T22:29:39Z
+---
+
+Found while deciding k46 (Gegenleser hccs-reviewer, 2026-12-11). k46 makes a request belong to the Hermes whose plugin state tracks its session. Two processes on ONE Hermes home (e.g. gateway daemon + CLI, Desktop + CLI) share that state (file-locked, per home), but _watchers is per process, and claude_sessions list / claude_inbox list call resume in each. So both processes treat the session as their own and both judge and answer the same request. Decide how one process holds a host (e.g. a lease in plugin state), test with two watchers on one state and one spool, make test green.
+
+2026-12-22 09:24 Test step (drafts, not in the tree: .dev/scratch/block2/tests/unit/): holds. test_two_processes.py: 3 red, 3 guards. Proposed: claim file per request beside state.json (O_EXCL, generation on takeover); open: the claim winner may be a process that cannot wake the conversation.
+
+2026-12-22 10:22 Checked 2026-12-22: still holds (red drafts written, not in the tree). Left on purpose before a public launch: it needs new coordination between processes (a claim file per request beside the state, exclusive create, takeover after a time limit), and a mistake there leaves requests unanswered, while today's fault is a double judgement. Also open: the claiming process may be one that cannot wake the conversation.
+
+2026-12-22 22:29 Recommendation (product decision, not built): keep it out until a double judgement is seen in practice, then take a lease per host in the shared plugin state rather than a claim file per request. One process holds a host for about 30 s and renews it with every pass; the other processes leave the spool alone and take over when the lease runs out, so a crashed holder costs a delay, never an unanswered request (the hook waits up to 600 s). Preferred holder: the process that can wake the conversation (gateway or Desktop), a CLI only when nobody else holds it. Why not per request: every request would need its own takeover, and a mistake there leaves requests unanswered. Today's fault is only a doubled model call and possibly two differing verdicts, of which the first answer counts. Question for the maintainer: is it accepted that a CLI process does not judge while the gateway runs?
