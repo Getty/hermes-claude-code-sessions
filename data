@@ -1,0 +1,21 @@
+---
+class: standard
+completed: 2026-12-22T14:26:08Z
+created: 2026-12-22T13:50:23Z
+id: 151
+priority: low
+started: 2026-12-22T14:21:30Z
+status: done
+tags:
+- tests
+- acceptance
+title: 'tests/live/test_acceptance.py: FakeCtx has no register_command, register()
+  fails there'
+updated: 2026-12-22T14:26:16Z
+---
+
+FakeCtx in tests/live/test_acceptance.py has no register_command, so register() fails there. Found with k148. Same file as k105.
+
+2026-12-22 14:21 Done in tests/live, uncommitted: FakeCtx.register_command added in test_acceptance.py and, same defect, in test_follow_live.py (both failed at register() at 2dd87b9 with AttributeError). HCCS_LIVE=1: test_acceptance.py 1 passed, test_follow_live.py 1 passed; make test 3016 passed plus 334 desktop tests. Claude Code 2.1.355, Hermes pin 364f6582. Not exercised on Windows.
+
+2026-12-22 14:26 Committed as 89742fe (local, not pushed). Review passed by hccs-reviewer.
