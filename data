@@ -1,0 +1,22 @@
+---
+class: standard
+completed: 2026-12-22T21:02:30Z
+created: 2026-12-22T15:22:12Z
+id: 152
+priority: medium
+started: 2026-12-22T20:03:01Z
+status: done
+tags:
+- sessions
+- trust
+title: 'Start: a link that moves between the folder check and the start still changes
+  where the session runs'
+updated: 2026-12-22T21:02:37Z
+---
+
+claude_sessions start resolves the real folder once (check_trust in _sessions_start, tools.py). After it come pending_mcp_servers (claude mcp list, up to 90 s), permissions.install, record_mcp_choice and the start, all through the link path. Only the trust write checks the real folder again. A link moved in that window in an already trusted folder (bypassPermissions, waiting MCP servers) changes where the MCP choice is written and where the session runs. Found by reading in the k150 review, not reproduced; it was there before k150. Related, from reading: a yes that comes after the mark expired (360 s, only with a raised approvals.timeout) counts as no yes; if the new target needs none, the session starts without asking. Done: the MCP write and the start go to the folder the yes named, or nothing happens; a test shows each.
+Small leftover from k147 to take along: the docstring at tests/unit/test_watcher.py:109 still says "keine Antwort" stays in the text.
+
+Implemented, tests written; at the reviewer.
+
+2026-12-22 21:02 Committed as cf30a56 after review; full suite 3141 pytest, 352 node passed. Not pushed. Not exercised on Windows.
