@@ -1,0 +1,27 @@
+---
+claimed_at: 2026-12-22T11:58:20Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T11:58:29Z
+created: 2026-12-20T12:43:22Z
+id: 121
+priority: low
+started: 2026-12-22T11:20:50Z
+status: done
+tags:
+- desktop
+- overview
+title: 'Sessions page: a socket left open across a plugin reload does not restart
+  the overview poll'
+updated: 2026-12-22T11:58:29Z
+---
+
+Found in k117. After an unload stops the poll, a page socket that stayed open keeps its viewer count and repeats the last snapshot from memory without asking the hosts; after a reload nothing restarts the poll for it until the next GET /overview or a new socket, so the open page shows stale data. Decide whether a reload should restart the poll for held leases. Check: make test.
+
+2026-12-22 11:01 Test step (draft): holds, and wider: Hermes' loader re-imports the modules on load, so the open socket keeps the old, stopped Overview for good. test_socket_reload.py red (2 cases). Proposal: the socket loop re-resolves _overview() each tick, moves its viewer, else ensure_polling(). FakeOverview in test_overview_socket.py then needs ensure_polling.
+
+2026-12-22 11:29 Worker: the /events loop looks _overview() up on every tick (PUSH_CHECK_S), moves its viewer to a new object (open new, close old, the finally closes the current one), else ensure_polling(). A failing lookup keeps the socket and is logged once per run of failures. All unit and contract test files green, one process per file (not make test). Hermes v1.0.7 364f6582. Not exercised on Windows. No commit yet.
+
+2026-12-22 11:36 Test step: test_socket_reload.py plus 3 socket tests in test_overview_socket.py (red at eeadb48, green now). FakeOverview gained ensure_polling.
+
+2026-12-22 11:58 Committed in ee63913 (reviewed; make test: 2853 pytest, 0 skipped, 334 node). Not exercised on Windows.
