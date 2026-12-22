@@ -1,0 +1,21 @@
+---
+class: standard
+created: 2026-12-22T23:45:00Z
+id: 158
+priority: low
+status: backlog
+tags:
+- sessions
+- ui
+title: Small leftovers from the reviews of k153, k155, k156
+updated: 2026-12-22T23:45:00Z
+---
+
+None of these was seen in use; found by reading or in tests during the review of k153 to k156.
+
+(1) k156: an entry that matches a session as text asks the host nothing. So with "proj" and an entry that is a link to one of its worktrees, send, result, stop or remove by proj still reach the worktree session, which list shows under the other entry. Same cause: a real folder renamed and replaced by a link of the same name still matches the session of the old folder.
+(2) k156: follow by host + session does not resolve links; the session is reported under its folder name instead of the entry.
+(3) k156: Windows hosts still compare the path as text only; resolving links and junctions is not measured there (see k104).
+(4) k155: a local ssh killed on Windows can end with a small positive exit code before the first event; send then says not_sent although the message may arrive. Needs measuring on Windows. No test covers "255 after the start marker" on the Windows path (tried once by hand with a fake ssh: unknown, as wanted).
+(5) k153: Retry removes its own button, so the keyboard focus is probably lost.
+(6) k153: no test holds that a session with a state (working) and status waiting does not show what it waits for.
