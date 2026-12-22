@@ -15,10 +15,10 @@ together; results and notices neither count nor interrupt a run. Above that stay
 LAST_MESSAGES single messages, looking back over at most MAX_WINDOW lines; a read from the mark that finds
 more than that (more than MAX_WINDOW lines, told by the line count before they travel, or more than
 LAST_MESSAGES messages) is a reset, which answers like a first read. Tool input and result text, command and
-bash text and notices are cut to TEXT_CAP, user, assistant and peer text to TALK_CAP (card k132), command
-names and peer senders to SUMMARY_CAP; a line over LINE_CAP bytes is cut on the host before ssh; and every
-answer stays within ANSWER_BUDGET bytes of JSON, its oldest messages dropped (a read from the mark that would
-exceed it is a reset).
+bash text and notices are cut to TEXT_CAP, user, assistant and peer text to TALK_CAP (card k132), command and
+tool names, tool ids, peer senders and the interrupt notice to SUMMARY_CAP; a line over LINE_CAP bytes is cut
+on the host before ssh; and every answer stays within ANSWER_BUDGET bytes of JSON, its oldest messages dropped
+(a read from the mark that would exceed it is a reset).
 """
 from __future__ import annotations
 
@@ -113,7 +113,7 @@ FIRST_WINDOW = 1000     # trailing lines of a first read; widened fourfold, only
 MAX_WINDOW = 16000      # trailing lines a first read widens to at most; then it answers with what it found
 TEXT_CAP = 4000         # characters of a tool's input and result, a command's args and output, bash, a notice
 TALK_CAP = 20000        # characters of a user, assistant or peer text
-SUMMARY_CAP = 200       # characters of a tool call's one-line summary, a command's name, a peer's sender
+SUMMARY_CAP = 200       # characters of a tool call's one-line summary, a name, a tool id, a peer's sender
 LINE_CAP = 256 * 1024   # bytes of one transcript line; the host sends a longer one as `_CUT_LINE<bytes>`
 ANSWER_BUDGET = 2 * 1024 * 1024   # UTF-8 bytes of an answer's JSON (ensure_ascii off); the oldest messages go first
 _CUT_LINE = "hccs-line-cut "   # never the start of a JSON line
@@ -269,7 +269,7 @@ def _results(number: int, content: list) -> list[dict]:
     for block in content:
         if isinstance(block, dict) and block.get("type") == "tool_result":
             tid = block.get("tool_use_id")
-            out.append({"line": number, "kind": "result", "toolUseId": tid if isinstance(tid, str) else "",
+            out.append({"line": number, "kind": "result", "toolUseId": _short(tid) if isinstance(tid, str) else "",
                         "text": _cut(_shown(_blocks_text(block.get("content")) or "")),
                         "isError": block.get("is_error") is True})
     return out
@@ -308,7 +308,7 @@ def _user_items(item: dict, number: int) -> list[dict]:
     if not shown.strip():
         return []
     if _INTERRUPT.fullmatch(shown.strip()):
-        return [{"line": number, "kind": "notice", "text": shown.strip()}]
+        return [{"line": number, "kind": "notice", "text": _short(shown.strip())}]
     return [{"line": number, "kind": "user", "text": _cut(shown, TALK_CAP)}]
 
 
@@ -327,8 +327,8 @@ def _assistant_items(item: dict, number: int) -> list[dict]:
                 out.append({"line": number, "kind": "assistant", "text": _cut(shown, TALK_CAP)})
         elif block.get("type") == "tool_use" and isinstance(block.get("name"), str):
             tid, value = block.get("id"), block.get("input")
-            out.append({"line": number, "kind": "tool", "id": tid if isinstance(tid, str) else "",
-                        "name": block["name"], "summary": _summary(block["name"], value),
+            out.append({"line": number, "kind": "tool", "id": _short(tid) if isinstance(tid, str) else "",
+                        "name": _short(block["name"]), "summary": _summary(block["name"], value),
                         "input": _cut(_input_text(value))})
     return out
 

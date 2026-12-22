@@ -746,6 +746,11 @@ def cut_note(left):
                                  % ("t" * HUGE_FIELD))], ("notice", "text"), "text"),
     ("compact text", [json.dumps({"type": "system", "subtype": "compact_boundary", "content": "k" * HUGE_FIELD})],
      ("notice", "text"), "text"),
+    ("tool name", [assistant(use("n" * HUGE_FIELD))], ("tool", "name"), "summary"),
+    ("tool id", [assistant(use(id="i" * HUGE_FIELD))], ("tool", "id"), "summary"),
+    ("result tool id", [result({"content": "ok"}, id="i" * HUGE_FIELD)], ("result", "toolUseId"), "summary"),
+    ("interrupt notice", [user("[Request interrupted by user %s]" % ("z" * HUGE_FIELD))], ("notice", "text"),
+     "summary"),
 ])
 def test_no_field_of_an_entry_is_uncapped(home, name, lines, field, cap):
     kind, key = field
@@ -758,3 +763,14 @@ def test_no_field_of_an_entry_is_uncapped(home, name, lines, field, cap):
     else:
         assert len(got) <= t.TEXT_CAP + 250, "%s is %d characters" % (name, len(got))
         assert "more characters left out]" in got
+
+
+def test_a_capped_tool_id_still_matches_the_id_of_its_result(home):
+    """k135: the page pairs a result with its call by the id, so both are cut the same way."""
+    long_id = "toolu_" + "i" * HUGE_FIELD
+
+    got = entries(home, assistant(use(id=long_id)), result({"content": "ok"}, id=long_id))
+
+    call, answer = only(got, "tool"), only(got, "result")
+    assert len(call["id"]) <= tr().SUMMARY_CAP + 50, "the id is %d characters" % len(call["id"])
+    assert answer["toolUseId"] == call["id"], "the result no longer finds its call"
