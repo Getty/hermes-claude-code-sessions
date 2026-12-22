@@ -1,0 +1,37 @@
+---
+claimed_at: 2026-12-22T10:19:51Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T10:19:58Z
+created: 2026-12-22T07:15:50Z
+id: 141
+priority: high
+started: 2026-12-22T10:19:58Z
+status: done
+tags:
+- desktop
+- webapp
+- ui
+title: 'Sessions page: tiles per host, filter, plain states'
+updated: 2026-12-22T10:19:58Z
+---
+
+Maintainer approved a draft on 2026-12-22. Overview part of docs/architecture.md 6.11: host sections, tiles as real buttons, states in plain words, order, filter All / Needs you / Working, unreachable host, loading/empty/error states, theme only. Replaces the two columns of k130. Includes k112 (age from generatedAt, guard test). Check: make test, and a look at the page in the Webapp of the pinned Hermes.
+
+2026-12-22 07:21 Worker: started; same plugin.js as k142, built together.
+
+2026-12-22 07:24 Page tests for 6.11 written in tests/desktop (overview-tiles, session-view, page.mjs; overview-columns of k130 removed). HEAD: 205 tests, 162 fail, 43 pass. Waiting for the page half of the worker.
+
+2026-12-22 07:28 Page half: node --test 'tests/desktop/*.test.mjs' passes 205/205 against the current plugin.js (HEAD page: 162 fail, 43 pass). Not looked at in a Webapp, not exercised on Windows.
+
+2026-12-22 07:40 Worker: tiles, filter, states, unreachable host, loading/empty/error stand; ages count from generatedAt with the least clock offset seen (k112).
+
+2026-12-22 08:31 Worker: overview done, not committed. node 205/205, tests/unit 2585, tests/contract 163 passed. Looked at in the Webapp of Hermes v1.0.7 (dark, light, narrow, wide, classic, no hosts, error, loading). Ages (k112) count from generatedAt. Not exercised: Windows, Electron Desktop.
+
+2026-12-22 09:06 Worker: the overview's error line also loses Desktop's IPC envelope (shared errorText, see k142). make test not run.
+
+2026-12-22 09:30 Test writer: blocked without status and waitingFor pinned in tests/desktop/overview-tiles.test.mjs; desktop tests 267/267 (note on k142).
+
+2026-12-22 09:36 Worker, review findings: a foreign session blocked without status and waitingFor is "Waiting", muted, not under Needs you, sorted with the rest. node tests/desktop 267/267. Not run: make test. Not exercised on Windows.
+
+2026-12-22 10:19 Committed as 5250e0f (local, not pushed). Reviewed in round 3: 2748 pytest passed, 0 skipped, 289 node. Not exercised on Windows.
