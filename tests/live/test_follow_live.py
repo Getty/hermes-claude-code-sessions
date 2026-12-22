@@ -291,7 +291,7 @@ def test_follow_a_foreign_session_linux(monkeypatch, capsys):
         assert listed(s)["tracking"] == "followed"
         again = call("claude_sessions", action="follow", host=ALIAS, session=s)
         assert again["status"] == "ok" and again["tracking"] == "followed", again
-        assert "schon verfolgt" in again["note"], again
+        assert "Was already followed" in again["note"], again
         step("c_follow", {"first": out["tracking"], "again_note": again["note"][:40]})
 
         # e + f need their sessions now, so that S is still sleeping while they are checked

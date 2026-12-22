@@ -234,7 +234,7 @@ def test_probe_messenger_runs_haiku_prompt(bindir, tmp_path):
            'for a in "$@"; do printf "%%s\\n" "$a"; done > %s' % seen)
 
     assert disc().probe_messenger(remote_of(), "claude_with_ok") is True
-    assert seen.read_text().splitlines() == ["-p", "--model", "haiku", "antworte nur OK"]
+    assert seen.read_text().splitlines() == ["-p", "--model", "haiku", "answer only OK"]
 
 
 def test_probe_messenger_false_on_nonzero_exit(bindir):

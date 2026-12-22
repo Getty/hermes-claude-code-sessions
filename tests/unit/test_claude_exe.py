@@ -20,7 +20,7 @@ Seam of the test writer's choice (the worker builds to it):
 - So the answer depends only on whether a file `claude.exe` is on the PATH, and the worker may look for it by
   any means a Git-Bash script has (`command -v claude.exe` and the like). Nothing here pins which command
   or which module (`discovery.discover_commands` or the tool) asks.
-- The error text is German like the neighbouring "Claude Code fehlt auf ..."; only `claude.exe`, `claude.cmd`,
+- The error text is English like the neighbouring "Claude Code is missing on ..."; only `claude.exe`, `claude.cmd`,
   `npm` and "native" (installer) are looked for, case-blind.
 """
 import json
@@ -182,5 +182,5 @@ def test_k85_a_posix_host_is_not_asked_for_claude_exe(env, host):
 def test_k85_a_windows_host_without_any_claude_keeps_its_old_refusal(env, host):
     out = add_host(env)
     assert out["status"] == "error", out
-    assert "Claude Code fehlt" in out["error"], out
+    assert "Claude Code is missing" in out["error"], out
     assert HOST not in env.registry.load(env.reg).hosts

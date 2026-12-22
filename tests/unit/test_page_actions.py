@@ -329,12 +329,12 @@ ACTIONS = [("/send", SEND, "send"), ("/stop", STOP, "stop"), ("/answer", ALLOW, 
 @pytest.mark.parametrize("path, body, name", ACTIONS)
 @pytest.mark.parametrize("status, http", [("not_found", 404), ("rejected", 403), ("error", 502)])
 def test_a_failed_result_is_an_http_error_with_the_text_in_the_body(spies, path, body, name, status, http):
-    spies.results[name] = {"status": status, "error": "Sitzung nicht da <b>x</b>"}
+    spies.results[name] = {"status": status, "error": "session not there <b>x</b>"}
 
     got = call("POST", path, body)
 
     assert got.status_code == http, got.text
-    assert "Sitzung nicht da <b>x</b>" in got.text
+    assert "session not there <b>x</b>" in got.text
 
 
 @pytest.mark.parametrize("path, body, name", ACTIONS)
@@ -348,12 +348,12 @@ def test_a_result_that_is_no_failure_is_200_with_the_result(spies, path, body, n
 
 
 def test_not_sent_is_200_with_status_not_sent_and_the_reason_so_the_page_can_tell_it_from_success(spies):
-    spies.results["send"] = {"status": "not_sent", "error": "Senden nicht bestaetigt"}
+    spies.results["send"] = {"status": "not_sent", "error": "sending not confirmed"}
 
     got = call("POST", "/send", SEND)
 
     assert got.status_code == 200, got.text
-    assert got.json()["status"] == "not_sent" and got.json()["error"] == "Senden nicht bestaetigt"
+    assert got.json()["status"] == "not_sent" and got.json()["error"] == "sending not confirmed"
 
 
 @pytest.mark.parametrize("path, body, name", ACTIONS)

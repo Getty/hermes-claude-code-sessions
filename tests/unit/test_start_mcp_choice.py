@@ -137,7 +137,7 @@ def test_start_in_a_repository_below_a_trusted_folder_asks_and_then_trusts_exact
 
 # --- k149: a folder reached through a symbolic link ----------------------------------------------
 
-LINK_WORDS = r"(?i)link|verknüpf|verweis|zeigt auf"
+LINK_WORDS = r"(?i)link"
 
 
 @pytest.fixture
@@ -230,7 +230,7 @@ def test_start_after_the_link_was_pointed_elsewhere_trusts_and_starts_nothing(en
     assert config_file.read_bytes() == before, "trust written for a folder nobody was asked about"
     said = out.get("description") or out.get("error") or ""
     if new == "untrusted":
-        assert str(other) in said or re.search(r"(?i)geändert|ändert|changed", said), out
+        assert str(other) in said or re.search(r"(?i)points to another folder", said), out
     if new == "untrusted" and out["status"] == "confirm_needed":
         assert str(other) in said, "asks again without naming the folder it would trust: %s" % said
 

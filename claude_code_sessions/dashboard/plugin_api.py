@@ -295,13 +295,14 @@ def _as_http(result: dict) -> dict:
 def _confirmed(body) -> None:
     """Only the JSON boolean `true` in `confirm` counts: the page's dialog sets it, nothing else."""
     if body.confirm is not True:
-        raise HTTPException(status_code=400, detail="confirm: true fehlt; nur der Bestätigungsdialog der Seite setzt es")
+        raise HTTPException(status_code=400, detail="confirm: true is missing; only the page's confirmation dialog "
+                                                    "sets it")
 
 
 @router.post("/send")
 async def post_send(body: _Send):
     if not body.text.strip():
-        raise HTTPException(status_code=400, detail="text ist leer")
+        raise HTTPException(status_code=400, detail="text is empty")
     return await _answer_of(_do_send, body.host, body.session, body.text)
 
 
@@ -324,7 +325,7 @@ async def get_permissions():
 @router.post("/answer")
 async def post_answer(body: _Answer):
     if body.decision not in ("allow", "deny"):
-        raise HTTPException(status_code=400, detail="decision muss allow oder deny sein, nicht %r" % body.decision)
+        raise HTTPException(status_code=400, detail="decision must be allow or deny, not %r" % body.decision)
     if body.decision == "allow":
         _confirmed(body)
     return await _answer_of(_do_answer, body.request_id, body.decision, body.message)

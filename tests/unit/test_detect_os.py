@@ -371,6 +371,6 @@ def test_no_key_at_all_says_where_was_looked_what_is_not_searched_and_the_way_ou
     assert "Git for Windows" in text
     assert "WOW6432Node" in text                    # among the places looked
     assert "scoop" in low and "portabl" in low      # named as not searched (portable / portables)
-    assert "Installer" in text                      # the way out: Git for Windows with its installer
-    for setting in ("config", "konfig", "ssh_command", "bash_path"):
+    assert "installer" in text                      # the way out: Git for Windows with its installer
+    for setting in ("config", "ssh_command", "bash_path"):
         assert setting not in low, "the message must offer no setting: %r" % setting

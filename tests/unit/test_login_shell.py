@@ -13,7 +13,7 @@ Names fixed by these tests (my shape, the worker takes them):
   bent; tcsh: exit 1) with `discovery.LOGIN_SHELL_MESSAGE` as its text, and on exit 127 (no bash) with
   `discovery.BASH_MISSING_MESSAGE % host`.
 - LOGIN_SHELL_MESSAGE is exactly the text of the card; BASH_MISSING_MESSAGE is (my wording):
-  "bash wurde auf %s nicht gefunden; jeder Befehl läuft dort als bash -lc, also muss bash installiert sein."
+  "bash was not found on %s; every command runs there as bash -lc, so bash must be installed."
 - ssh failures (exit 255) stay `remote.RemoteError`.
 
 The host is played by a small ssh stand-in (see SSH_STUB); the live container run of the card (fish,
@@ -31,9 +31,9 @@ from fakes import sh_words, ssh_words, write_script
 
 
 HOST = "box1"
-LOGIN_SHELL_MESSAGE = ("Die Anmeldeshell verändert die Befehlszeile (z. B. fish, tcsh); "
-                       "für diesen Nutzer bash, zsh oder sh einstellen.")
-BASH_MISSING_START = "bash wurde auf box1 nicht gefunden"
+LOGIN_SHELL_MESSAGE = ("The login shell changes the command line (e.g. fish, tcsh); "
+                       "set bash, zsh or sh for this user.")
+BASH_MISSING_START = "bash was not found on box1"
 MARKER = re.compile(r"hccs-[0-9a-f]{32}")
 
 # What the user's login shell does to the command line `ssh host -- <command>` carries, by SHELLSIM:
@@ -141,4 +141,4 @@ def test_the_messages_are_the_constants():
     d = disc()
     assert d.LOGIN_SHELL_MESSAGE == LOGIN_SHELL_MESSAGE
     assert d.BASH_MISSING_MESSAGE % HOST == BASH_MISSING_START + (
-        "; jeder Befehl läuft dort als bash -lc, also muss bash installiert sein.")
+        "; every command runs there as bash -lc, so bash must be installed.")

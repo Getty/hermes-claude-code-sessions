@@ -76,15 +76,14 @@ MCP_DIALOG_WARNING = ("The session hangs at Claude Code's dialog \"new MCP serve
                       "then asks for the new MCP servers.")
 
 # `start`'s warning for a session whose Claude Code is not logged in on the host (k68).
-NOT_LOGGED_IN_WARNING = ("Claude Code ist auf %s nicht angemeldet (not logged in): die Sitzung kann nichts "
-                         "tun. Der Nutzer meldet sich dort einmal selbst an (claude, dann /login); danach "
-                         "diese Sitzung stoppen und neu starten.")
+NOT_LOGGED_IN_WARNING = ("Claude Code on %s is not logged in: the session cannot do anything. The user logs in there "
+                         "once themselves (claude, then /login); after that, stop this session and start it again.")
 
 # `start`'s error when the host refuses bypassPermissions until its disclaimer was accepted (k68).
-BYPASS_DISCLAIMER_ERROR = ("Claude Code auf %s startet im Modus bypassPermissions erst, wenn der Hinweis dazu "
-                           "einmal von Hand bestätigt wurde: der Nutzer startet dort selbst einmal "
-                           "claude --dangerously-skip-permissions im Terminal, nimmt den Hinweis an und beendet "
-                           "es; dann erneut starten. Das Plugin schreibt dafür nichts. (%s)")
+BYPASS_DISCLAIMER_ERROR = ("Claude Code on %s starts in bypassPermissions mode only after its disclaimer was "
+                           "accepted once by hand: the user runs claude --dangerously-skip-permissions there once in "
+                           "the terminal themselves, accepts the disclaimer and ends it; then start again. The "
+                           "plugin writes nothing for this. (%s)")
 
 _MCP_CHOICES = ("enable", "disable")
 
@@ -153,15 +152,14 @@ def _text(args: dict, key: str, *, required: bool = True) -> str | None:
     value = args.get(key)
     if value is None or value == "":
         if required:
-            raise _rejected("%s fehlt" % key)
+            raise _rejected("%s is missing" % key)
         return None
     if not isinstance(value, str):
-        raise _rejected("%s muss Text sein, nicht %r" % (key, value))
+        raise _rejected("%s must be text, not %r" % (key, value))
     return value
 
 
-_ASK_THE_USER = ("Gibt es keine Worte des Nutzers, auf die sich die Antwort stützt: den Nutzer fragen und "
-                 "nichts erfinden.")
+_ASK_THE_USER = "If there are no words of the user that the answer rests on: ask the user and invent nothing."
 
 
 def _framed(args: dict, message: str, *, bases: tuple[str, ...] = provenance.BASES) -> str:
@@ -169,13 +167,13 @@ def _framed(args: dict, message: str, *, bases: tuple[str, ...] = provenance.BAS
     basis is missing or not one of `bases`, or `user_said`/`interpreted` come without `user_words`."""
     basis, words = args.get("basis"), args.get("user_words")
     if not isinstance(basis, str) or basis not in bases:
-        raise _rejected("basis %s; eine von %s (interpreted ist der Normalfall, mit den Worten des Nutzers als "
-                        "user_words). %s" % ("fehlt" if basis in (None, "") else "%r passt nicht" % (basis,),
+        raise _rejected("basis %s; use one of %s (interpreted is the normal case, with the user's words as "
+                        "user_words). %s" % ("is missing" if basis in (None, "") else "%r does not fit" % (basis,),
                                              list(bases), _ASK_THE_USER))
     if basis != "hermes" and (not isinstance(words, str) or not words.strip()):
-        raise _rejected("basis %s braucht user_words: die Worte des Nutzers wörtlich (bei interpreted die "
-                        "Anweisung, auf die du dich stützt, meist sein ganzer ursprünglicher Auftrag, nicht nur "
-                        "der letzte Zug; bei user_said seine wörtliche Antwort). %s" % (basis, _ASK_THE_USER))
+        raise _rejected("basis %s needs user_words: the user's words verbatim (for interpreted the instruction you "
+                        "rely on, usually their whole original task, not just the last turn; for user_said their "
+                        "literal answer). %s" % (basis, _ASK_THE_USER))
     return provenance.framed(basis, words if isinstance(words, str) else None, message)
 
 
@@ -190,7 +188,7 @@ def _session_view(info: sessions.SessionInfo) -> dict:
 def _known_host(reg: registry.Registry, alias: str) -> Host:
     host = reg.hosts.get(alias)
     if host is None:
-        raise _not_found("Rechner %s ist nicht bekannt (claude_hosts list)" % alias)
+        raise _not_found("Host %s is not known (claude_hosts list)" % alias)
     return host
 
 
@@ -201,11 +199,11 @@ def _temporary_entry(host: Host, path: str) -> Entry:
         try:
             path = norm_windows(path)
         except ValueError as exc:
-            raise _rejected("path: %s; ein Windows-Ordner C:/... oder ~/..." % exc) from None
+            raise _rejected("path: %s; use a Windows folder C:/... or ~/..." % exc) from None
         if not (path.startswith("~/") or path[1:3] == ":/"):
-            raise _rejected("path %r muss ein Windows-Ordner C:/... sein oder mit ~/ beginnen" % path)
+            raise _rejected("path %r must be a Windows folder C:/... or start with ~/" % path)
     elif not (path.startswith("/") or path.startswith("~/")):
-        raise _rejected("path %r muss absolut sein oder mit ~/ beginnen" % path)
+        raise _rejected("path %r must be absolute or start with ~/" % path)
     name = _NOT_NAME_CHAR.sub("-", path.rstrip("/").rsplit("/", 1)[-1]).strip("-") or "session"
     return Entry(name=name, host=host.alias, path=path, description="")
 
@@ -216,11 +214,11 @@ def _place(args: dict, reg: registry.Registry) -> tuple[Host, Entry]:
     if name is not None:
         entry = reg.entries.get(name)
         if entry is None:
-            raise _not_found("Eintrag %s ist nicht bekannt (claude_hosts list)" % name)
+            raise _not_found("Entry %s is not known (claude_hosts list)" % name)
         return reg.hosts[entry.host], entry
     alias, path = _text(args, "host", required=False), _text(args, "path", required=False)
     if alias is None or path is None:
-        raise _rejected("entry oder host und path angeben")
+        raise _rejected("give entry, or host and path")
     host = _known_host(reg, alias)
     return host, _temporary_entry(host, path)
 
@@ -229,7 +227,7 @@ def _choose(entry: Entry, own: list[sessions.SessionInfo], wanted: str | None) -
     """The session of `entry` to talk to. An exact id wins over a name (k9); an empty choice is
     no choice."""
     if not own:
-        raise _Done("no_session", note="Auf %s läuft für %s (%s) keine Sitzung."
+        raise _Done("no_session", note="No session is running on %s for %s (%s)."
                     % (entry.host, entry.name, entry.path))
     if wanted:
         for info in own:
@@ -237,11 +235,11 @@ def _choose(entry: Entry, own: list[sessions.SessionInfo], wanted: str | None) -
                 return info
         found = transcript.pick_target(entry, own, wanted)
         if found is None:
-            raise _not_found("keine Sitzung %r im Ordner %s auf %s" % (wanted, entry.path, entry.host),
+            raise _not_found("no session %r in the folder %s on %s" % (wanted, entry.path, entry.host),
                              sessions=[_session_view(s) for s in own])
         return found
     if len(own) > 1:
-        raise _Done("ambiguous", error="Mehrere Sitzungen im Ordner; session angeben.",
+        raise _Done("ambiguous", error="Several sessions in the folder; pass session.",
                     sessions=[_session_view(s) for s in own])
     return own[0]
 
@@ -289,7 +287,7 @@ def _managed(args: dict, deps: Deps, *, look_up: bool) -> tuple[Host, Remote, st
             return host, remote, info.id, info
     if _SHORT_ID.fullmatch(wanted):
         return host, remote, wanted, None
-    raise _not_found("keine Sitzung %r auf %s" % (wanted, host.alias))
+    raise _not_found("no session %r on %s" % (wanted, host.alias))
 
 
 def _not_listed(remote: Remote, short_id: str) -> bool:
@@ -330,9 +328,9 @@ def _suggestions(found: list[discovery.ProjectCandidate], project: str | None) -
                                   "claude_md_head": c.claude_md_head} for c in found[:SUGGESTIONS_SHOWN]],
                  "total": len(found)}
     if len(found) > SUGGESTIONS_SHOWN:
-        out["hint"] = ("%d weitere Ordner nicht gezeigt; mit claude_hosts scan und project (Teil des Ordnernamens) "
-                       "eingrenzen. Ordner tiefer als die Suchtiefe: mit host + path bei claude_sessions start/send, "
-                       "oder als Eintrag mit path über accept_entries." % (len(found) - SUGGESTIONS_SHOWN))
+        out["hint"] = ("%d more folders not shown; narrow them with claude_hosts scan and project (part of the "
+                       "folder name). Folders below the search depth: with host + path in claude_sessions "
+                       "start/send, or as an entry with path through accept_entries." % (len(found) - SUGGESTIONS_SHOWN))
     return out
 
 
@@ -354,34 +352,34 @@ def _hosts_add(args: dict, deps: Deps, approved: str | None = None) -> dict:
     alias = _text(args, "host")
     registry._check_alias(alias)
     project = _text(args, "project", required=False)
-    description = ("Rechner %s aufnehmen: per ssh prüfen, Befehle (claude, claude_with_*) erkennen, Hook-Dateien "
-                   "unter %s ablegen, den Botenbefehl prüfen, den Rechner speichern und unter den Suchwurzeln "
-                   "Projekte als Einträge vorschlagen (nicht gespeichert). Erst mit confirm: true."
+    description = ("Take up host %s: check it over ssh, find the commands (claude, claude_with_*), put the hook "
+                   "files under %s, test the messenger command, save the host, and suggest projects below the search "
+                   "roots as entries (not saved). Only with confirm: true."
                    % (alias, permissions.HOOK_DIR))
     if not _approves(approved, description):
         return {"status": "confirm_needed", "host": alias, "description": description}
     reg = registry.load(deps.registry_path)  # a broken file stops here, before any ssh
     deadline = time.monotonic() + ADD_DEADLINE_S
     remote = dataclasses.replace(deps.remote(alias), deadline=deadline)
-    step = "Betriebssystem erkennen"
+    step = "detecting the operating system"
     try:
         found = discovery.detect_os(remote)  # Windows: every later call goes through its Git-Bash
         remote = dataclasses.replace(remote, os=found.os, bash=found.bash)
         if found.os != "windows":
-            step = "Anmeldeshell prüfen"
+            step = "checking the login shell"
             discovery.check_login_shell(remote)  # k43: a bent command line stops here, nothing is saved
-        step = "Befehle (claude, claude_with_*) erkennen"
+        step = "finding the commands (claude, claude_with_*)"
         commands = discovery.discover_commands(remote)
         if "claude" not in commands:
             return {"status": "error", "host": alias, "commands": commands,
-                    "error": "Claude Code fehlt auf %s; die Installation ist nicht Teil dieses Werkzeugs." % alias}
-        step = "Hook-Dateien ablegen"
+                    "error": "Claude Code is missing on %s; installing it is not part of this tool." % alias}
+        step = "putting the hook files there"
         permissions.install(remote)
     except RemoteError as exc:
         if exc.reason != "timeout" or time.monotonic() < deadline:
             raise
-        raise _Done("error", host=alias, error="%s nicht aufgenommen, nichts gespeichert: die Frist von %s s für "
-                    "alle Schritte lief ab bei: %s (%s)" % (alias, ADD_DEADLINE_S, step, exc)) from None
+        raise _Done("error", host=alias, error="%s not taken up, nothing saved: the time limit of %s s for all steps "
+                                               "ran out at: %s (%s)" % (alias, ADD_DEADLINE_S, step, exc)) from None
     old = reg.hosts.get(alias)
     host = Host(alias=alias,
                 search_roots=list(old.search_roots) if old else list(DEFAULT_SEARCH_ROOTS),
@@ -394,18 +392,18 @@ def _hosts_add(args: dict, deps: Deps, approved: str | None = None) -> dict:
     registry.save_host(deps.registry_path, host)
     out = {"status": "ok", "host": dataclasses.asdict(host), "messenger_ok": messenger_ok}
     if not messenger_ok:
-        out["warning"] = ("Der Botenbefehl %s antwortet auf %s nicht; Nachrichten an Sitzungen dort "
-                          "werden scheitern." % (host.messenger_command, alias))
+        out["warning"] = ("The messenger command %s does not answer on %s; messages to sessions there will fail."
+                          % (host.messenger_command, alias))
         if probe_cut:
-            out["warning"] += (" Ungewiss: die Frist von %s s für alle Schritte lief während dieser Prüfung ab; "
-                               "add wiederholen prüft erneut." % ADD_DEADLINE_S)
+            out["warning"] += (" Uncertain: the time limit of %s s for all steps ran out during this check; calling "
+                               "add again checks once more." % ADD_DEADLINE_S)
     try:
         out.update(_suggestions(discovery.scan_projects(remote, host.search_roots), project))
     except _ERRORS as exc:  # the host is saved; only the suggestions are missing
         out["suggestions"], out["scan_error"] = [], str(exc)
         if time.monotonic() >= deadline:
-            out["scan_error"] = ("Die Projektsuche wurde abgebrochen, die Frist von %s s für alle Schritte ist um "
-                                 "(%s). claude_hosts scan holt sie nach." % (ADD_DEADLINE_S, exc))
+            out["scan_error"] = ("The project search was cut off, the time limit of %s s for all steps is up (%s). "
+                                 "claude_hosts scan makes up for it." % (ADD_DEADLINE_S, exc))
     out.update(_skipped_roots(host))
     return out
 
@@ -423,13 +421,13 @@ _ENTRY_FIELDS = ("name", "host", "path", "description", "command", "permission_m
 
 def _entry_from(item: Any) -> Entry:
     if not isinstance(item, dict):
-        raise ValueError("Eintrag muss ein Objekt sein, nicht %r" % (item,))
+        raise ValueError("entry must be an object, not %r" % (item,))
     unknown = sorted(set(item) - set(_ENTRY_FIELDS))
     if unknown:
-        raise ValueError("unbekannte Felder %s" % unknown)
+        raise ValueError("unknown fields %s" % unknown)
     missing = [k for k in ("name", "host", "path", "description") if not isinstance(item.get(k), str)]
     if missing:
-        raise ValueError("Felder fehlen: %s" % missing)
+        raise ValueError("fields missing: %s" % missing)
     return Entry(name=item["name"], host=item["host"], path=item["path"], description=item["description"],
                  command=item.get("command"), permission_mode=item.get("permission_mode") or "auto",
                  model=item.get("model"))
@@ -447,16 +445,16 @@ def _entry_line(item: Any, reg: registry.Registry) -> str:
     line += ")"
     old = reg.entries.get(item.get("name")) if isinstance(item.get("name"), str) else None
     if old is not None:
-        line += " ersetzt den bestehenden Eintrag %s (%s:%s)" % (old.name, old.host, old.path)
+        line += " replaces the existing entry %s (%s:%s)" % (old.name, old.host, old.path)
     return line
 
 
 def _hosts_accept(args: dict, deps: Deps, approved: str | None = None) -> dict:
     items = args.get("entries")
     if not isinstance(items, list) or not items:
-        raise _rejected("entries fehlt (Liste von {name, host, path, description, ...})")
+        raise _rejected("entries is missing (a list of {name, host, path, description, ...})")
     reg = registry.load(deps.registry_path)
-    description = ("Diese Einträge in die Verzeichnisdatei schreiben: %s. Erst mit confirm: true."
+    description = ("Write these entries to the hosts file: %s. Only with confirm: true."
                    % "; ".join(_entry_line(item, reg) for item in items))
     if not _approves(approved, description):
         return {"status": "confirm_needed", "entries": items, "description": description}
@@ -467,7 +465,7 @@ def _hosts_accept(args: dict, deps: Deps, approved: str | None = None) -> dict:
             entry = _entry_from(item)
             host = reg.hosts.get(entry.host)
             if host is not None and entry.command is not None and entry.command not in host.commands:
-                raise ValueError("Befehl %r steht nicht in der Erlaubnisliste von %s %s"
+                raise ValueError("command %r is not on the allowed list of %s: %s"
                                  % (entry.command, host.alias, host.commands))
             registry.save_entry(deps.registry_path, entry)
         except (RegistryError, ValueError) as exc:
@@ -476,7 +474,7 @@ def _hosts_accept(args: dict, deps: Deps, approved: str | None = None) -> dict:
         saved.append(entry.name)
     out = {"status": "ok" if saved or not rejected else "rejected", "saved": saved, "rejected": rejected}
     if not saved and rejected:
-        out["error"] = "Kein Eintrag geschrieben."
+        out["error"] = "No entry written."
     return out
 
 
@@ -492,7 +490,7 @@ def _sessions_list(args: dict, deps: Deps) -> dict:
     name = _text(args, "entry", required=False)
     if name is not None:
         if name not in reg.entries:
-            raise _not_found("Eintrag %s ist nicht bekannt (claude_hosts list)" % name)
+            raise _not_found("Entry %s is not known (claude_hosts list)" % name)
     else:
         alias = _text(args, "host", required=False)
         if alias is not None:
@@ -531,32 +529,36 @@ def _confirmed_servers(args: dict) -> list[str] | None:
     if value is None:
         return None
     if not isinstance(value, list) or not all(isinstance(n, str) for n in value):
-        raise _rejected("mcp_servers muss eine Liste von Namen sein, nicht %r" % (value,))
+        raise _rejected("mcp_servers must be a list of names, not %r" % (value,))
     return value
+
+
+_LINK_TO = ", a link to the real folder "
 
 
 def _start_description(host: str, folder: str, command: str, model: str | None, mode: str, trust: bool,
                        link_to: str | None, servers: list[str], mcp: str, changed: bool) -> str:
     # The command is always named: a claude_with_* starter sends the task to another provider (k98).
-    parts = ["Sitzung auf %s im Ordner %s starten (Befehl %s%s, Modus %s)."
-             % (host, folder, command, ", Modell %s" % model if model else "", mode)]
+    # A link's real folder too, whatever the yes is for: the session runs there (k150).
+    parts = ["Start a session on %s in the folder %s%s (command %s%s, mode %s)."
+             % (host, folder, _LINK_TO + link_to if link_to else "", command,
+                ", model %s" % model if model else "", mode)]
     if changed:
-        parts.append("Die wartenden MCP-Server sind nicht die bestätigten (mcp_servers); bitte erneut fragen.")
+        parts.append("The waiting MCP servers are not the confirmed ones (mcp_servers); please ask again.")
     if mode == "bypassPermissions":
-        parts.append("Start im Modus bypassPermissions: die Sitzung fragt nichts und führt jedes Werkzeug "
-                     "ohne Freigabe aus.")
+        parts.append("Start in bypassPermissions mode: the session asks nothing and runs every tool without "
+                     "approval.")
     if trust:
         # The real folder is what gets trusted, so the yes has to name it (k149).
-        parts.append("Claude Code auf %s vertraut dem Ordner %s noch nicht%s. Vertrauen heißt: die Hooks, "
-                     "Einstellungen und MCP-Server des Projekts dürfen laufen. Das Plugin trägt das Vertrauen "
-                     "für genau diesen Ordner ein."
-                     % (host, link_to or folder, " (%s ist ein Link dorthin)" % folder if link_to else ""))
+        parts.append("Claude Code on %s does not trust the folder %s yet. Trust means: the project's hooks, "
+                     "settings and MCP servers may run. The plugin records the trust for exactly this folder."
+                     % (host, link_to or folder))
     if servers:
-        parts.append("Das Projekt bringt MCP-Server mit, die noch nicht freigegeben sind: %s. %s"
+        parts.append("The project brings MCP servers that are not approved yet: %s. %s"
                      % (", ".join(servers),
-                        "Sie bleiben aus (mcp: disable)." if mcp == "disable" else
-                        "Sie starten mit der Sitzung; mit mcp: \"disable\" bleiben sie aus."))
-    parts.append("Erst mit confirm: true%s." % (" und mcp_servers: genau diese Liste" if servers else ""))
+                        "They stay off (mcp: disable)." if mcp == "disable" else
+                        "They start with the session; with mcp: \"disable\" they stay off."))
+    parts.append("Only with confirm: true%s." % (" and mcp_servers: exactly this list" if servers else ""))
     return " ".join(parts)
 
 
@@ -565,24 +567,24 @@ def _sessions_start(args: dict, deps: Deps, approved: str | None = None) -> dict
     # Only for this start, never saved (k72); the entry field's rule, checked before anything runs.
     model = _text(args, "model", required=False)
     if model is not None and (model.startswith("-") or not registry._MODEL.fullmatch(model)):
-        raise _rejected("model %r: nur A-Z a-z 0-9 . _ : [ ] / -, nicht mit - am Anfang" % model)
+        raise _rejected("model %r: only A-Z a-z 0-9 . _ : [ ] / -, and no - at the start" % model)
     reg = registry.load(deps.registry_path)
     host, entry = _place(args, reg)
     if claude_config.has_control(entry.path):
-        raise _rejected("Der Pfad %r enthält ein Steuerzeichen; dort startet keine Sitzung." % entry.path)
+        raise _rejected("The path %r contains a control character; no session starts there." % entry.path)
     command = _text(args, "command", required=False) or entry.command or host.default_command
     if command not in host.commands:
-        raise _rejected("Befehl %r steht nicht in der Erlaubnisliste von %s: %s"
+        raise _rejected("command %r is not on the allowed list of %s: %s"
                         % (command, host.alias, host.commands))
     if host.os == "windows" and command != "claude":  # claude starts natively there (k77)
-        raise _rejected("Befehl %r ist ein Wrapper: auf dem Windows-Rechner %s ist er ein Bash-Skript und startet "
-                        "nicht nativ, dort startet nur claude." % (command, host.alias))
+        raise _rejected("command %r is a wrapper: on the Windows host %s it is a Bash script and does not start "
+                        "natively; only claude starts there." % (command, host.alias))
     mode = _text(args, "permission_mode", required=False) or entry.permission_mode or "auto"
     if mode not in PERMISSION_MODES:
-        raise _rejected("permission_mode %r ist keiner von %s" % (mode, list(PERMISSION_MODES)))
+        raise _rejected("permission_mode %r is none of %s" % (mode, list(PERMISSION_MODES)))
     mcp = _text(args, "mcp", required=False) or "enable"
     if mcp not in _MCP_CHOICES:
-        raise _rejected("mcp %r ist keiner von %s" % (mcp, list(_MCP_CHOICES)))
+        raise _rejected("mcp %r is none of %s" % (mcp, list(_MCP_CHOICES)))
     confirmed_servers = _confirmed_servers(args)
     remote = deps.remote(host.alias)
     # The folder in one spelling, a `~` path expanded with the host's home first: the trust key, the
@@ -592,8 +594,8 @@ def _sessions_start(args: dict, deps: Deps, approved: str | None = None) -> dict
     home = norm(_host_home(remote))
     folder = norm(home.rstrip("/") + entry.path[1:] if entry.path == "~" or entry.path.startswith("~/")
                   else entry.path)
-    home_error = ("%s auf %s ist das Home-Verzeichnis oder ein Ordner darüber: Claude Code vertraut ihm nie "
-                  "dauerhaft, dort startet keine Sitzung. Einen Projektordner im Home wählen."
+    home_error = ("%s on %s is the home directory or a folder above it: Claude Code never trusts it permanently, so "
+                  "no session starts there. Choose a project folder inside the home directory."
                   % (folder, host.alias))
     if _home_or_above(folder, home, windows=host.os == "windows"):
         raise _rejected(home_error)
@@ -604,8 +606,8 @@ def _sessions_start(args: dict, deps: Deps, approved: str | None = None) -> dict
         raise _rejected(home_error) from None
     link_to = None if claude_config.same_folder(real, folder, windows=host.os == "windows") else real
     pending = claude_config.pending_mcp_servers(remote, folder)
-    # The yes covers what the dialog showed: the same command, model, mode, trust and waiting servers now
-    # (k50); the confirming call names the servers it was shown (any order).
+    # The yes covers what the dialog showed: the same command, model, mode, real folder, trust and waiting
+    # servers now (k50); the confirming call names the servers it was shown (any order).
     def describe(changed: bool) -> str:
         return _start_description(host.alias, folder, command, entry.model, mode, not trusted, link_to,
                                   pending, mcp, changed)
@@ -613,7 +615,10 @@ def _sessions_start(args: dict, deps: Deps, approved: str | None = None) -> dict
     needs_yes = mode == "bypassPermissions" or not trusted or bool(pending)
     covered = _approves(approved, describe(False)) or _approves(approved, describe(True))
     changed = approved is not None and set(confirmed_servers or []) != set(pending)
-    if (needs_yes and not covered) or changed:
+    # With a link now or in the dialog, a yes to another text never starts, even where a start needs none
+    # now: the user may have been shown another real folder (k150).
+    linked = approved is not None and (link_to is not None or _LINK_TO in approved)
+    if ((needs_yes or linked) and not covered) or changed:
         return {"status": "confirm_needed", "host": host.alias, "path": folder, "permission_mode": mode,
                 "trust": not trusted, "mcp_servers": pending, "description": describe(changed)}
     hook_settings = permissions.install(remote)
@@ -644,10 +649,9 @@ def _sessions_start(args: dict, deps: Deps, approved: str | None = None) -> dict
         if exc.kind == "bypass_disclaimer":
             raise _Done("error", error=BYPASS_DISCLAIMER_ERROR % (host.alias, exc)) from None
         if exc.kind == "untrusted":
-            raise _Done("error", error="Claude Code auf %s hält den Ordner %s weiter für nicht "
-                                       "vertrauenswürdig%s: %s"
+            raise _Done("error", error="Claude Code on %s still does not trust the folder %s%s: %s"
                                        % (host.alias, folder, "" if trusted else
-                                          ", obwohl das Vertrauen eingetragen ist", exc)) from None
+                                          ", although the trust is recorded", exc)) from None
         raise
     # A session can die before its init although `claude --bg` printed its id (k82, a missing settings file).
     # Dead means: its logs are unreadable or name that file, and the host does not list it.
@@ -660,8 +664,8 @@ def _sessions_start(args: dict, deps: Deps, approved: str | None = None) -> dict
         logs, said = "", str(exc)
     if said is not None and _not_listed(remote, short_id):
         return {"status": "error", "id": short_id, "name": name, "host": host.alias, "path": entry.path,
-                "error": "Die Sitzung %s auf %s ist gleich nach dem Start gestorben, der Rechner listet sie nicht "
-                         "mehr; der Auftrag läuft nicht. Aus ihren Logs: %s" % (short_id, host.alias, said)}
+                "error": "The session %s on %s died right after the start, the host no longer lists it; the task is "
+                         "not running. From its logs: %s" % (short_id, host.alias, said)}
     # Tracked only now, so that no dead session has to be taken back from a running watcher. Nothing is lost
     # meanwhile: the watcher leaves a request of an unknown session in the spool, where its hook waits up to
     # 600 s (k46), and a session that has finished by now is still reported.
@@ -690,9 +694,9 @@ def _answer_gate(args: dict, deps: Deps, host: Host, target: sessions.SessionInf
     if not watcher._asks(target):
         return False
     if args.get("basis") != "user_said" and watcher.answered(state, host.alias, target.id):
-        raise _rejected("Die Sitzung %s fragt nach deiner Antwort erneut: nicht noch einmal selbst antworten, "
-                        "sondern ihre Frage dem Nutzer vorlegen. Senden nur mit basis user_said und seiner "
-                        "wörtlichen Antwort als user_words. Nichts gesendet." % target.id)
+        raise _rejected("The session %s asks again after your answer: do not answer it yourself once more, put its "
+                        "question to the user. Send only with basis user_said and their literal answer as "
+                        "user_words. Nothing sent." % target.id)
     return True
 
 
@@ -713,7 +717,7 @@ def _deliver(args: dict, deps: Deps, settings: registry.Settings, host: Host, re
     late reply is read in the transcript (6.9)."""
     asking = _answer_gate(args, deps, host, target)
     if not target.name:
-        return {"status": "error", "error": "Sitzung %s auf %s hat keinen Namen; nicht erreichbar."
+        return {"status": "error", "error": "Session %s on %s has no name; it cannot be reached."
                 % (target.id, host.alias)}
     handle = messenger.start_delivery(remote, target.name, message, command=host.messenger_command,
                                       timeout_s=settings.messenger_timeout_s)
@@ -732,26 +736,26 @@ def _deliver(args: dict, deps: Deps, settings: registry.Settings, host: Host, re
             adopted = True
             watcher.ensure(deps.hermes, remote)
             return {"status": "sent", **where,
-                    "note": "Gesendet; die Antwort folgt in diese Unterhaltung oder in claude_inbox list."}
+                    "note": "Sent; the reply comes into this conversation or into claude_inbox list."}
         if delivery.reply is not None:
             done = {"status": "replied", **where, "reply": delivery.reply.body}
             if delivery.error:
-                done["note"] = "Antwort erhalten; der Bote meldete außerdem: %s" % delivery.error
+                done["note"] = "Reply received; the messenger also reported: %s" % delivery.error
             return done
         if not delivery.sent:
-            error = delivery.error or "Senden nicht bestätigt"
+            error = delivery.error or "sending not confirmed"
             if gone:
-                error = "Die Sitzung läuft auf %s nicht mehr (nicht mehr gelistet): %s" % (host.alias, error)
+                error = "The session no longer runs on %s (no longer listed): %s" % (host.alias, error)
             return {"status": "not_sent", **where, "error": error}
         if gone:
             return {"status": "sent", **where,
-                    "note": "Gesendet, aber die Sitzung läuft auf %s nicht mehr (nicht mehr gelistet): es kommt "
-                            "keine Antwort%s." % (host.alias, "; der Bote meldete: %s" % delivery.error
+                    "note": "Sent, but the session no longer runs on %s (no longer listed): no reply "
+                            "will come%s." % (host.alias, "; the messenger reported: %s" % delivery.error
                                                   if delivery.error else "")}
         return {"status": "sent", **where,
-                "note": "Gesendet, keine Antwort innerhalb der Frist (%s). %s"
-                        % (delivery.error or "Sitzung untätig",
-                           "Später mit result lesen." if adopt else "Sie steht später im Transkript.")}
+                "note": "Sent, no reply within the time limit (%s). %s"
+                        % (delivery.error or "session idle",
+                           "Read it later with result." if adopt else "It will be in the transcript later.")}
     finally:
         if not adopted:
             handle.close()
@@ -759,17 +763,17 @@ def _deliver(args: dict, deps: Deps, settings: registry.Settings, host: Host, re
 
 def _sessions_result(args: dict, deps: Deps) -> dict:
     if not (args.get("entry") or args.get("path") or (args.get("host") and args.get("session"))):
-        raise _rejected("entry, host + path oder host + session angeben")
+        raise _rejected("give entry, host + path or host + session")
     host, remote, short_id, target = _managed(args, deps, look_up=True)
     if target is None:
-        raise _not_found("keine Sitzung %r auf %s" % (short_id, host.alias))
+        raise _not_found("no session %r on %s" % (short_id, host.alias))
     replies = transcript.read_result(remote, target)
     return {"status": "ok", "host": host.alias, "id": target.id, "name": target.name, "replies": replies}
 
 
 def _session_line(host: str, short_id: str, name: str | None, cwd: str | None) -> str:
     """A session as the confirmation dialog names it (k50)."""
-    return "%s%s auf %s%s" % (short_id, " (%s)" % name if name else "", host, " in %s" % cwd if cwd else "")
+    return "%s%s on %s%s" % (short_id, " (%s)" % name if name else "", host, " in %s" % cwd if cwd else "")
 
 
 def _drop_waiting(deps: Deps, host: Host, remote: Remote, short_id: str, info: sessions.SessionInfo | None,
@@ -801,9 +805,9 @@ def _stop(args: dict, deps: Deps, approves: Callable[[str], bool]) -> dict:
         if info is None:
             info = next((i for i in sessions.list_sessions(remote) if i.id == short_id), None)
         if info is None:
-            raise _not_found("keine Sitzung %r auf %s" % (short_id, host.alias))
-        description = ("Sitzung %s stoppen. Sie hat nicht Hermes gestartet. claude stop beendet sie; die "
-                       "Unterhaltung bleibt. Erst mit confirm: true."
+            raise _not_found("no session %r on %s" % (short_id, host.alias))
+        description = ("Stop session %s. Hermes did not start it. claude stop ends it; the conversation stays. Only "
+                       "with confirm: true."
                        % _session_line(host.alias, short_id, info.name, info.cwd))
         if not approves(description):  # the session the dialog named, not one the handle points at now
             return {"status": "confirm_needed", "host": host.alias, "id": short_id, "name": info.name,
@@ -818,7 +822,7 @@ def _stop(args: dict, deps: Deps, approves: Callable[[str], bool]) -> dict:
     sessions.stop(remote, short_id)
     _drop_waiting(deps, host, remote, short_id, info, record)
     return {"status": "ok", "host": host.alias, "id": short_id,
-            "note": "Gestoppt; die Unterhaltung bleibt, claude --resume geht weiter."}
+            "note": "Stopped; the conversation stays, claude --resume continues it."}
 
 
 def _sessions_remove(args: dict, deps: Deps, approved: str | None = None) -> dict:
@@ -831,8 +835,8 @@ def _sessions_remove(args: dict, deps: Deps, approved: str | None = None) -> dic
         name, cwd = info.name, info.cwd
     else:
         name, cwd = None, (record["entry"]["path"] if record else None)
-    description = ("Sitzung %s entfernen. claude rm entfernt die Sitzung und auch ihren Worktree (worktree), wenn "
-                   "das sicher geht. Erst mit confirm: true." % _session_line(host.alias, short_id, name, cwd))
+    description = ("Remove session %s. claude rm removes the session and also its worktree when that is safe. Only "
+                   "with confirm: true." % _session_line(host.alias, short_id, name, cwd))
     if not _approves(approved, description):
         return {"status": "confirm_needed", "host": host.alias, "id": short_id, "name": name, "cwd": cwd,
                 "description": description}
@@ -865,25 +869,25 @@ def _sessions_follow(args: dict, deps: Deps) -> dict:
     the session changes."""
     host, remote, short_id, info = _managed(args, deps, look_up=True)
     if info is None:
-        raise _not_found("keine Sitzung %r auf %s" % (short_id, host.alias))
+        raise _not_found("no session %r on %s" % (short_id, host.alias))
     state = deps.hermes.state
     where = {"host": host.alias, "id": info.id, "name": info.name}
     if watcher.tracking(state, host.alias, info.id) == "own":
         return {"status": "ok", **where, "tracking": "own",
-                "note": "Diese Sitzung hat dieses Hermes gestartet: ihr Ende, ihre Fragen und ihre Freigaben laufen "
-                        "schon hierher. Nichts geändert."}
+                "note": "This Hermes started this session: its finish, its questions and its permission requests "
+                        "already come here. Nothing changed."}
     if watcher._finished(info):
-        raise _rejected("Sitzung %s auf %s ist schon fertig (%s): es käme keine Meldung mehr. Ihre letzten Antworten "
-                        "liest claude_sessions result." % (info.id, host.alias, info.state or info.status))
+        raise _rejected("Session %s on %s has already finished (%s): no report would come any more. Read its last "
+                        "replies with claude_sessions result." % (info.id, host.alias, info.state or info.status))
     entry = _follow_entry(args, registry.load(deps.registry_path), host, info)
     how = watcher.follow(state, host.alias, info.id, entry=entry, session_id=info.session_id,
                          origin=deps.hermes.current_session_key())
     if how == "own":  # started by this Hermes meanwhile
-        return {"status": "ok", **where, "tracking": "own", "note": "Diese Sitzung hat dieses Hermes gestartet."}
+        return {"status": "ok", **where, "tracking": "own", "note": "This Hermes started this session."}
     watcher.ensure(deps.hermes, remote)
-    note = ("Wurde schon verfolgt; ihre Meldungen gehen ab jetzt in diese Unterhaltung." if how == "updated" else
-            "Verfolgt: ihr Ende, eine Frage im Klartext und ein Hängen kommen in diese Unterhaltung (sonst in "
-            "claude_inbox list). Ihre Freigaben bleiben bei dem, der sie gestartet hat; Hermes beantwortet sie nicht.")
+    note = ("Was already followed; its reports go to this conversation from now on." if how == "updated" else
+            "Followed: its finish, a question in plain text and a hang come to this conversation (otherwise to "
+            "claude_inbox list). Its permission requests stay with whoever started it; Hermes does not answer them.")
     return {"status": "ok", **where, "tracking": "followed", "note": note}
 
 
@@ -893,14 +897,14 @@ def _sessions_unfollow(args: dict, deps: Deps) -> dict:
     where = {"host": host.alias, "id": short_id, "name": info.name if info else None}
     how = watcher.unfollow(deps.hermes.state, host.alias, short_id)
     if how == "own":
-        raise _rejected("Sitzung %s auf %s hat dieses Hermes gestartet: loslassen geht nicht, ihre Freigaben "
-                        "gehören hierher und blieben sonst unbeantwortet. Zum Beenden claude_sessions stop."
+        raise _rejected("This Hermes started session %s on %s: it cannot be unfollowed, its permission requests "
+                        "belong here and would otherwise stay unanswered. To end it: claude_sessions stop."
                         % (short_id, host.alias))
     if how == "not_followed":
         return {"status": "ok", **where, "tracking": "foreign",
-                "note": "Diese Sitzung wird nicht verfolgt; nichts geändert."}
+                "note": "This session is not followed; nothing changed."}
     return {"status": "ok", **where, "tracking": "foreign",
-            "note": "Losgelassen: keine Meldungen mehr; die Sitzung läuft weiter, offene Ereignisse bleiben."}
+            "note": "Unfollowed: no more reports; the session goes on, open events stay."}
 
 
 
@@ -920,10 +924,10 @@ def _sessions_open(args: dict, deps: Deps) -> dict:
         matches.extend({"host": alias, "path": path} for alias, path in found)
     extra = {"errors": errors} if errors else {}
     if not matches:
-        return {"status": "not_found", "error": "Kein Ordner %s mit CLAUDE.md unter den Suchwurzeln." % project,
+        return {"status": "not_found", "error": "No folder %s with a CLAUDE.md below the search roots." % project,
                 **extra}
     if len(matches) > 1:
-        return {"status": "ambiguous", "error": "Mehrere Treffer; host und path wählen.",
+        return {"status": "ambiguous", "error": "Several matches; choose host and path.",
                 "matches": matches, **extra}
     return {"status": "ok", **matches[0], **extra}
 
@@ -944,7 +948,7 @@ def _inbox_list(args: dict, deps: Deps) -> dict:
 def _inbox_permissions(args: dict, deps: Deps) -> dict:
     limit = args.get("limit", DECISIONS_SHOWN)
     if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
-        raise _rejected("limit muss eine positive Zahl sein, nicht %r" % (limit,))
+        raise _rejected("limit must be a positive number, not %r" % (limit,))
     return {"status": "ok", "decisions": judge.decisions(deps.hermes.state)[-limit:]}
 
 
@@ -958,7 +962,7 @@ def _inbox_answer(args: dict, deps: Deps) -> dict:
     wanted = _text(args, "id")
     decision = _text(args, "decision")
     if decision not in ("allow", "deny"):
-        raise _rejected("decision muss allow oder deny sein, nicht %r" % decision)
+        raise _rejected("decision must be allow or deny, not %r" % decision)
     message = _text(args, "message", required=False) or ""
     # A permission answer is consent: only the user's words carry it, never `hermes` (k69).
     framed = _framed(args, message or decision, bases=("user_said", "interpreted"))
@@ -966,27 +970,26 @@ def _inbox_answer(args: dict, deps: Deps) -> dict:
     doubt = next((ev for ev in watcher.inbox(state)
                   if ev.get("kind") == "doubt" and wanted in (ev.get("id"), ev.get("request_id"))), None)
     if doubt is None:
-        raise _not_found("keine offene Freigabe-Abfrage %s (claude_inbox list)" % wanted)
+        raise _not_found("no open permission request %s (claude_inbox list)" % wanted)
     session = doubt.get("session") or ""
     if not _answerable_here(state, doubt):
         # k46: the request belongs to the Hermes that started the session (another Hermes, or this one
         # before the host stopped listing the session); a followed session's too (6.8). It can never be
         # answered here, so its doubt leaves the inbox.
         watcher.discard(state, [doubt["id"]])
-        raise _rejected("Die Abfrage %s gehört zur Sitzung %s, die dieses Hermes auf %s nicht gestartet hat oder "
-                        "nicht mehr verfolgt: ein anderes Hermes oder jemand von Hand hat sie gestartet (eine "
-                        "verfolgte Sitzung eingeschlossen), oder der Rechner listet sie nicht mehr. Wartet sie "
-                        "noch, beantworten kann sie nur der Nutzer in der Sitzung selbst (claude attach %s auf "
-                        "%s) oder das Hermes, das sie gestartet hat und verfolgt. Der Zweifel ist aus dem "
-                        "Eingang entfernt: hier kann er nie beantwortet werden."
-                        % (doubt["request_id"], session or "?", doubt["host"], session or "<Kennung>",
+        raise _rejected("The request %s belongs to the session %s, which this Hermes did not start on %s or no "
+                        "longer tracks: another Hermes or someone by hand started it (a followed session included), "
+                        "or the host no longer lists it. If it still waits, only the user can answer it in the "
+                        "session itself (claude attach %s on %s), or the Hermes that started and tracks it. The "
+                        "doubt was removed from the inbox: it can never be answered here."
+                        % (doubt["request_id"], session or "?", doubt["host"], session or "<id>",
                            doubt["host"]))
     tool_name = doubt.get("tool_name", "")
     if decision == "allow" and tool_name == "AskUserQuestion":
         # k55: Claude Code ignores a hook's allow on AskUserQuestion; the session would block.
-        raise _rejected("allow auf AskUserQuestion (Abfrage %s) beantwortet die Frage nicht: Claude Code "
-                        "übergeht es, und die Sitzung bliebe blockiert. Die Antwort des Nutzers geht als deny "
-                        "mit der Antwort als message. Nichts beantwortet, der Zweifel bleibt offen."
+        raise _rejected("allow on AskUserQuestion (request %s) does not answer the question: Claude Code ignores it, "
+                        "and the session would stay blocked. The user's answer goes as deny with the answer as "
+                        "message. Nothing answered, the doubt stays open."
                         % doubt["request_id"])
     remote = deps.remote(doubt["host"])
     try:
@@ -1001,23 +1004,22 @@ def _inbox_answer(args: dict, deps: Deps) -> dict:
         permissions.answer(remote, doubt["request_id"], decision, framed, updated_input=updated_input)
     except NotPending:
         watcher.discard(state, [doubt["id"]])
-        attach = "claude attach %s auf %s" % (session, doubt["host"]) if session else \
-            "claude attach mit ihrer Kennung auf %s" % doubt["host"]
+        attach = "claude attach %s on %s" % (session, doubt["host"]) if session else \
+            "claude attach with its id on %s" % doubt["host"]
         return {"status": "not_pending", "id": doubt["id"],
-                "note": "Die Abfrage wartet nicht mehr (beantwortet, oder der Freigabe-Hook hat nach "
-                        "höchstens 600 s aufgegeben). Wartet die Sitzung noch an ihrer eigenen "
-                        "Freigabe-Abfrage: %s." % attach}
+                "note": "The request no longer waits (answered, or the permission hook gave up after at most 600 s). "
+                        "If the session still waits at its own permission prompt: %s." % attach}
     request = PermissionRequest(id=doubt["request_id"], session_id=doubt.get("session", ""), cwd="",
                                 tool_name=doubt.get("tool_name", ""), tool_input=doubt.get("tool_input") or {},
                                 suggestions=[])
     with watcher._lock:  # the watcher logs its own decisions under this lock
-        judge.log_decision(state, request, judge.Verdict(decision, message or "vom Maintainer entschieden"),
+        judge.log_decision(state, request, judge.Verdict(decision, message or "decided by the maintainer"),
                            by="maintainer")
     watcher.discard(state, [doubt["id"]])
     out = {"status": "ok", "id": doubt["id"], "decision": decision}
     if decision == "allow" and message:  # Claude Code takes a hook's `message` with a deny only (k71)
-        out["note"] = ("Erlaubt, aber die message hat die Sitzung nicht erreicht: ein allow trägt keine Nachricht. "
-                       "Soll die Sitzung sie bekommen, mit claude_sessions send schicken.")
+        out["note"] = ("Allowed, but the message did not reach the session: an allow carries no message. If the "
+                       "session should get it, send it with claude_sessions send.")
     return out
 
 
@@ -1060,8 +1062,8 @@ def _run(tool: str, args: Any, deps: Deps, session_id: str = "") -> str:
 
     def act() -> dict:
         if action not in actions:
-            raise _rejected("%s: action %s; eine von %s" % (
-                tool, "fehlt" if action in (None, "") else "%r ist unbekannt" % (action,), sorted(actions)))
+            raise _rejected("%s: action %s; use one of %s" % (
+                tool, "is missing" if action in (None, "") else "%r is unknown" % (action,), sorted(actions)))
         if not confirm_gate.gated(tool, args):
             return actions[action](args, deps)
         # k50: `confirm: true` counts only with the mark Hermes' approval left for exactly this call,
@@ -1113,7 +1115,7 @@ def page_send(deps: Deps, host: str, session: str, text: str) -> dict:
         message = _framed(args, text)
         known, remote, _short_id, target = _managed(args, deps, look_up=True)
         if target is None:
-            raise _not_found("keine Sitzung %r auf %s" % (session, known.alias))
+            raise _not_found("no session %r on %s" % (session, known.alias))
         return _deliver(args, deps, registry.load(deps.registry_path).settings, known, remote, target, message,
                         adopt=False)
 

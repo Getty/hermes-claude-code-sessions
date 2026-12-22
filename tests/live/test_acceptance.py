@@ -170,7 +170,7 @@ class FakeLlm:
     def complete(self, messages, *, provider=None, model=None, temperature=None, max_tokens=None,
                  timeout=None, agent_id=None, profile=None, purpose=None, task=None):
         prompt = messages[-1]["content"]
-        named = re.search(r"^Werkzeug \(JSON-Zeichenkette\): (\".*\")$", prompt, re.M)
+        named = re.search(r"^Tool \(JSON string\): (\".*\")$", prompt, re.M)
         tool = json.loads(named.group(1)) if named else None
         block = re.search(r"\nBEGIN\n(.*)\nEND\n", prompt, re.S)
         try:

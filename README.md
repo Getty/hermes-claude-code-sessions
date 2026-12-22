@@ -132,7 +132,6 @@ Early: version 0.1.0, no release yet; the install command takes the current `mai
 - **Windows as a host:** run on one test machine, from Linux and from itself, with cmd.exe and Git-Bash as
   the ssh shell. Windows PowerShell 5.1 is partly tested, from Linux only. PowerShell 7 (pwsh) is untested.
 - **macOS:** no test is recorded.
-- Some of the plugin's texts, among them those in the approval dialog, are still in German.
 
 ## Guides
 

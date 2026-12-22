@@ -18,7 +18,7 @@ from .remote import Remote, RemoteError, run, run_native, run_raw
 COMMAND_RE = re.compile(r"^claude_with_[a-z0-9_]+$")
 
 HEAD_LINES = 20
-PROBE_PROMPT = "antworte nur OK"
+PROBE_PROMPT = "answer only OK"
 PROBE_TIMEOUT_S = 120
 
 # Prints, one per line, those arguments that `command -v` finds.
@@ -71,10 +71,9 @@ class GitForWindowsMissing(Exception):
 # is. fish reads backslash escapes inside single quotes (the pair collapses), tcsh stops at `!`
 # and at the newline; a POSIX shell (bash, zsh, sh) passes it on unchanged.
 SHELL_PROBE = "a\\\\b 'c' $d !e\nf"
-LOGIN_SHELL_MESSAGE = ("Die Anmeldeshell verändert die Befehlszeile (z. B. fish, tcsh); "
-                       "für diesen Nutzer bash, zsh oder sh einstellen.")
-BASH_MISSING_MESSAGE = ("bash wurde auf %s nicht gefunden; jeder Befehl läuft dort als bash -lc, "
-                        "also muss bash installiert sein.")
+LOGIN_SHELL_MESSAGE = ("The login shell changes the command line (e.g. fish, tcsh); set bash, zsh or sh for this "
+                       "user.")
+BASH_MISSING_MESSAGE = "bash was not found on %s; every command runs there as bash -lc, so bash must be installed."
 
 
 class LoginShellError(Exception):
@@ -85,11 +84,10 @@ class LoginShellError(Exception):
 # natively there (k77), and CreateProcess runs only claude.exe; claude.cmd would need cmd.exe,
 # which reads & | ^ %VAR% in the prompt.
 NATIVE_CLAUDE_MESSAGE = (
-    "Auf %s findet Git-Bash claude, aber kein claude.exe auf dem PATH (etwa nur die npm-Installation mit "
-    "claude.cmd). Eine Sitzung startet claude dort nativ, und das geht nur mit claude.exe vom nativen "
-    "Installer (Schritt 4 der Windows-Anleitung); claude.cmd bräuchte cmd.exe, das & | ^ %%VAR%% im Auftrag "
-    "auswertet. Der Nutzer richtet Claude Code auf %s mit dem nativen Installer ein, dann erneut add; die "
-    "Installation ist nicht Teil dieses Werkzeugs.")
+    "On %s Git-Bash finds claude, but no claude.exe on the PATH (perhaps only the npm install with claude.cmd). A "
+    "session starts claude natively there, and that works only with claude.exe from the native installer (step 4 of "
+    "the Windows guide); claude.cmd would need cmd.exe, which interprets & | ^ %%VAR%% in the task. The user sets up "
+    "Claude Code on %s with the native installer, then add again; installing it is not part of this tool.")
 
 
 class NativeClaudeMissing(Exception):
@@ -130,15 +128,14 @@ def detect_os(remote: Remote) -> HostOs:
                 return HostOs("windows", bash)
     if checked:
         raise GitForWindowsMissing(
-            "%s: Git for Windows ist in der Registry eingetragen, aber seine Git-Bash fehlt (nicht "
-            "gefunden: %s). Git for Windows mit seinem Installer neu einrichten oder reparieren."
+            "%s: Git for Windows is in the registry, but its Git-Bash is missing (not found: %s). Reinstall or "
+            "repair Git for Windows with its installer."
             % (remote.host, ", ".join(checked)))
     raise GitForWindowsMissing(
-        "%s ist ein Windows-Rechner ohne Git for Windows (kein InstallPath vom Typ REG_SZ unter "
-        "%s); dieses Werkzeug braucht es dort, weil Hook, Projektsuche und Bote in Git-Bash laufen. "
-        "Ein Git aus scoop oder ein portables Git trägt sich dort nicht ein und wird nicht gesucht. "
-        "Ausweg: Git for Windows mit seinem Installer einrichten; die Installation ist nicht Teil "
-        "dieses Werkzeugs." % (remote.host, ", ".join(_GIT_KEYS)))
+        "%s is a Windows host without Git for Windows (no InstallPath of type REG_SZ under %s); this tool needs it "
+        "there because the hook, the project search and the messenger run in Git-Bash. A Git from scoop or a "
+        "portable Git is not registered there and is not searched for. The way out: set up Git for Windows with its "
+        "installer; installing it is not part of this tool." % (remote.host, ", ".join(_GIT_KEYS)))
 
 
 def git_bash_at(windows: Remote, key: str) -> str | None:
@@ -260,7 +257,7 @@ def find_project(remotes: list[tuple[Host, Remote]], name: str) -> list[tuple[st
 
 
 def probe_messenger(remote: Remote, command: str) -> bool:
-    """Does `<command> -p --model haiku "antworte nur OK"` exit 0? Only `claude` and names
+    """Does `<command> -p --model haiku "answer only OK"` exit 0? Only `claude` and names
     matching COMMAND_RE are run at all."""
     if command != "claude" and not COMMAND_RE.fullmatch(command):
         return False

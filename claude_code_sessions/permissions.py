@@ -95,7 +95,7 @@ class NotPending(Exception):
     def __init__(self, host: str, id: str):
         self.host = host
         self.id = id
-        super().__init__("keine offene Abfrage %s" % id)
+        super().__init__("no open request %s" % id)
 
 
 @dataclass

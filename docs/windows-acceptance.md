@@ -305,7 +305,7 @@ Nenne „Claude-Code“ in den Sätzen: Bei „Nimm den Rechner … auf“ griff
 Skill. Die Sätze sind Vorschläge; das Modell darf anders formulieren, die erwarteten Werkzeugaufrufe zählen.
 
 Freigabe-Karte des Desktops (k50; `apps/desktop/src/components/assistant-ui/tool/approval.tsx:561-686`,
-gelesen): Chip „Approval needed“, Kopf „Command details“, als Beschreibung der deutsche Text des Plugins
+gelesen): Chip „Approval needed“, Kopf „Command details“, als Beschreibung der englische Text des Plugins
 (was genau geschieht), als Befehl `<claude_hosts> (plugin approval rule)` bzw. `<claude_sessions> …`, Knöpfe
 „Reject“, „Always allow…“ (mit „Allow this session“) und „Run ↵“. **In dieser Abnahme immer „Run“ (einmal)
 oder „Reject“, nie „Always allow“** (es hinterließe einen toten Eintrag in `command_allowlist`). Ohne
@@ -375,7 +375,7 @@ Linux-Gegenstück: `tests/live/test_acceptance.py` Schritte 2a/2b; `tests/unit/t
 5. **k88-Diagnose:** „Schicke der Sitzung: Antworte nur mit PONG.“ Zeit vom Absenden bis zur Antwort
    stoppen. Festhalten: `status` (`replied` oder `sent`), die ganze `note`, die Zeit.
    - `replied` mit PONG: bestanden.
-   - `sent` nach etwa 60 s („Gesendet; die Antwort folgt …“): `result` fragen, ob PONG da ist; warten, ob
+   - `sent` nach etwa 60 s („Sent; the reply comes …“): `result` fragen, ob PONG da ist; warten, ob
      später ein Wecken „Reply from session …“ oder ein `claude_inbox`-Eintrag kommt (festhalten). Dann
      `"$env:HERMES_HOME\claude-code-sessions.yaml"` um `settings:` mit `reply_wait_s: 240` ergänzen (oberste
      Ebene; die Datei wird bei jedem Aufruf neu gelesen, Obergrenze 300 s) und die Nachricht wiederholen.
@@ -388,7 +388,7 @@ Linux-Gegenstück: `tests/live/test_acceptance.py` Schritte 2a/2b; `tests/unit/t
    | `sent` nach ~60 s, später SendMessage im Transkript und „Reply from session …“, mit 240 s `replied` | Zielsitzung langsamer als `reply_wait_s` (unter Linux in 1 von 3 Läufen so, Antwort nach ~60 s; k88) |
    | SendMessage im Transkript, aber nie „Reply from …“ | Zustellung an den Boten scheitert auf diesem Weg (Befund k88) |
    | keine SendMessage, PONG nur in `result` | Zielsitzung antwortet nicht über den Boten (Befund k88) |
-   | unter 60 s „Gesendet, keine Antwort innerhalb der Frist (…)“ | der Bote endete früh; der Text in Klammern nennt den Grund |
+   | unter 60 s „Sent, no reply within the time limit (…)“ | der Bote endete früh; der Text in Klammern nennt den Grund |
 
 6. „Stoppe die Sitzung im Eintrag `probe`.“ → Karte → „Run“ → `ok`. Danach „Entferne sie.“ → Karte →
    „Run“ → `ok` (nach `stop` findet Hermes sie über Rechner + id).
@@ -519,7 +519,7 @@ simuliert).
 Nur festhalten, nicht beheben:
 
 - Ein Projekt, dessen Regeln Claude Code in einen Worktree schicken: Sitzung unter keinem Eintrag (k59).
-- Nachricht an eine beendete Sitzung: „gesendet“, erst später „keine Antwort“ (k58, k63).
+- Nachricht an eine beendete Sitzung: „gesendet“, erst später „no reply“ (k58, k63).
 - `errors.log` mit Versuchen des Kurators, die Skill zu ändern („Invalid skill name“): harmlos.
 
 ### M Optional: Installationsdialog des Desktops (k61)

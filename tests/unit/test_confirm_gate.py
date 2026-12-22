@@ -25,7 +25,7 @@ Decisions of the test writer (not of the maintainer); the worker takes these nam
   A handler that returns `confirm_needed` calls `confirm_gate.store_preview(session_id, tool, args,
   result["description"])`; with `confirm: true` on an action of 11 it takes the approval mark
   (session_id, tool, canonical args) and without one answers `confirm_needed` and does nothing.
-- The hook's `block` message is German, says to call without `confirm` first (text holds "confirm")
+- The hook's `block` message says to call without `confirm` first (text holds "confirm")
   and the approve `rule_key` starts with `claude-code-sessions` (the plugin id) and holds the
   `tool_call_id`; two previews with the same `tool_call_id` get different keys.
 """
@@ -547,7 +547,7 @@ def test_the_accept_entries_dialog_says_when_an_entry_is_replaced(tools_env):
     new = tools_env.call("claude_hosts", action="accept_entries", entries=[ENTRIES[0]])["description"]
     replacing = {**ENTRIES[0], "name": "alpha", "path": "/srv/dev/elsewhere"}   # `alpha` is in the file
     out = tools_env.call("claude_hosts", action="accept_entries", entries=[ENTRIES[0], replacing])["description"]
-    words = ("ersetz", "überschreib", "replace")
+    words = ("replace",)
     assert any(w in out.casefold() for w in words), "an existing entry is replaced and the dialog says nothing"
     assert not any(w in new.casefold() for w in words), "a new entry is no replacement"
     assert "/srv/dev/alpha" in out, "the dialog should show what the existing entry points at today"

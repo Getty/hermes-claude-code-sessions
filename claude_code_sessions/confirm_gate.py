@@ -44,11 +44,11 @@ MARK_TTL_S = 300 + 60
 MAX_KEPT = 256  # previews, and marks, per process; the oldest go first
 monotonic = time.monotonic  # the clock; the tests replace it
 
-BLOCK_NO_PREVIEW = ("confirm ohne passende Vorschau: erst ohne confirm aufrufen und die Beschreibung aus "
-                    "confirm_needed dem Nutzer zeigen, dann mit confirm: true und genau denselben Argumenten "
-                    "aufrufen. Hermes fragt den Nutzer dann selbst; nicht zusätzlich im Chat fragen. Braucht die "
-                    "Aktion kein Ja, führt schon der Aufruf ohne confirm sie aus.")
-BLOCK_UNCHECKABLE = "confirm nicht prüfbar (%s); nichts ausgeführt."
+BLOCK_NO_PREVIEW = ("confirm without a matching preview: first call without confirm and show the user the "
+                    "description from confirm_needed, then call with confirm: true and exactly the same arguments. "
+                    "Hermes then asks the user itself; do not ask in the chat as well. If the action needs no yes, "
+                    "the call without confirm already runs it.")
+BLOCK_UNCHECKABLE = "confirm could not be checked (%s); nothing was run."
 
 _lock = threading.Lock()
 _previews: dict[tuple, tuple[float, str, str]] = {}   # key -> (expires, description, nonce)
@@ -99,11 +99,11 @@ def _canonical(tool_name: str, args: dict) -> str:
     try:
         from tools.arg_coercion import coerce_tool_args  # Hermes' core
     except ImportError as exc:
-        raise _Uncheckable("Hermes' Typ-Reparatur fehlt: %s" % exc) from None
+        raise _Uncheckable("Hermes' type repair is missing: %s" % exc) from None
     try:
         fixed = coerce_tool_args(tool_name, copy.deepcopy(args))
         if not isinstance(fixed, dict):
-            raise _Uncheckable("Argumente sind kein Objekt")
+            raise _Uncheckable("the arguments are not an object")
         kept = {k: v for k, v in fixed.items()
                 if k not in ("confirm", "mcp_servers") and v is not None and v != ""}
         return json.dumps(kept, sort_keys=True, ensure_ascii=False, separators=(",", ":"))

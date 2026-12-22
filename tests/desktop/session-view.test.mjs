@@ -954,11 +954,10 @@ for (const tracking of ['followed', 'foreign']) {
 
 // --- an answer the backend did not take ---------------------------------------------------------
 // /answer resolves (HTTP 200) with a status other than "ok" when nothing was answered. For "not_pending" the
-// page always says "This request is no longer waiting.": the answer's `note` is written for the model, in
-// German. Any other status shows the answer's `error`, else its `note`, else that sentence.
+// page always says "This request is no longer waiting.": the answer's `note` is written for the model. Any other status shows the answer's `error`, else its `note`, else that sentence.
 
 const GONE = 'This request is no longer waiting.'
-const NOTE = 'Diese Anfrage ist nicht mehr offen. Lies die Liste neu.'
+const NOTE = 'The request no longer waits (answered, or the permission hook gave up after at most 600 s).'
 const UNTAKEN = [
   ['not_pending with a note', { status: 'not_pending', id: 'ev-1', note: NOTE }, GONE],
   ['not_pending with an error and a note', { status: 'not_pending', error: 'request gone', note: NOTE }, GONE],

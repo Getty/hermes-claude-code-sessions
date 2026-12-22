@@ -146,11 +146,11 @@ def test_a_slow_project_scan_is_cut_and_the_host_is_saved(add):
 
 
 def test_a_messenger_probe_cut_by_the_bound_saves_the_host_and_names_the_cause(add):
-    out, clock, path = add("antworte")
+    out, clock, path = add("answer only OK")
     assert clock.elapsed == pytest.approx(BOUND_S), "not cut at the bound: %s s, %s" % (clock.elapsed, out)
     assert out["status"] == "ok" and _saved(path), out
     assert out["messenger_ok"] is False, out
-    assert re.search(r"Frist von %s s" % BOUND_S, out.get("warning", "")), "the cause is not named: %s" % out
+    assert re.search(r"time limit of %s s for all steps" % BOUND_S, out.get("warning", "")), "the cause is not named: %s" % out
 
 
 def test_scan_alone_that_runs_into_the_bound_is_an_error(add):
@@ -163,8 +163,8 @@ def test_scan_alone_that_runs_into_the_bound_is_an_error(add):
 
 
 @pytest.mark.parametrize("slow_on, step", [
-    ("uname -s", r"uname|Betriebssystem|detect|\bOS\b"),
-    ("compgen", r"compgen|claude_with|Befehl|command"),
+    ("uname -s", r"uname|detect|\bOS\b"),
+    ("compgen", r"compgen|claude_with|command"),
     ("permission-hook.sh", r"[Hh]ook"),
 ], ids=["os_probe", "command_discovery", "hook_install"])
 def test_a_step_before_saving_that_runs_out_is_an_error_naming_it(add, slow_on, step):

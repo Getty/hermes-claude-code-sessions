@@ -903,15 +903,15 @@ class Watcher:
                                        _quote(delivery.error))
             kind = "reply"
         elif delivery is not None and not delivery.sent and delivery.error:
-            text = _marked("Message to session %s failed, no reply (keine Antwort)%s; the error output "
-                           "follows." % (where, why), _quote(delivery.error))
+            text = _marked("Message to session %s failed, no reply%s; the error output follows."
+                           % (where, why), _quote(delivery.error))
             kind = "error"
         elif delivery is not None and delivery.error:
-            text = _marked("Message to session %s sent, no reply (keine Antwort)%s; the messenger reported "
-                           "an error, its output follows." % (where, why), _quote(delivery.error))
+            text = _marked("Message to session %s sent, no reply%s; the messenger reported an error, its output "
+                           "follows." % (where, why), _quote(delivery.error))
             kind = "no_reply"
         else:
-            text = _marked("Message to session %s sent, no reply (keine Antwort)%s."
+            text = _marked("Message to session %s sent, no reply%s."
                            % (where, why or ": the session is idle or the deadline has passed"))
             kind = "no_reply"
         await self._deliver(kind, messenger["origin"], target, text)

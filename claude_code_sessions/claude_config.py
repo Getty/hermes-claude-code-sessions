@@ -311,7 +311,7 @@ def _trust_state(remote: Remote, path: str) -> tuple[dict, str, str, str, str]:
     A control character in the folder's path or its real path is refused: it could forge a line of the
     question to the user, or of this answer."""
     if has_control(path):
-        raise ConfigError("Der Pfad %r für %s enthält ein Steuerzeichen; er wird nicht verwendet."
+        raise ConfigError("The path %r for %s contains a control character; it is not used."
                           % (path, remote.host))
     done = _bash(remote, _TRUST_READ, path)
     if done.rc == _CONTROL_RC:
@@ -331,8 +331,8 @@ def _trust_state(remote: Remote, path: str) -> tuple[dict, str, str, str, str]:
 
 
 def _control_in_real(remote: Remote, path: str) -> ConfigError:
-    return ConfigError("Der echte Pfad des Ordners %s auf %s (oder der des Home-Verzeichnisses) enthält ein "
-                       "Steuerzeichen; er wird nicht verwendet." % (path, remote.host))
+    return ConfigError("The real path of the folder %s on %s (or that of the home directory) contains a control "
+                       "character; it is not used." % (path, remote.host))
 
 
 def _refuse_home(remote: Remote, path: str, real: str, home: str) -> None:
@@ -365,7 +365,7 @@ def trust_folder(remote: Remote, path: str, expect: str | None = None) -> None:
     elsewhere by now, nothing is written."""
     _, real, _, _, home = _trust_state(remote, path)
     if expect is not None and not same_folder(real, expect, windows=remote.os == "windows"):
-        raise ConfigError("%s auf %s zeigt jetzt auf einen anderen Ordner; bitte erneut fragen (%s statt %s)."
+        raise ConfigError("%s on %s now points to another folder; please ask again (%s instead of %s)."
                           % (path, remote.host, real, expect))
     _refuse_home(remote, path, real, home)
     path = real

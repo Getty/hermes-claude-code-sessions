@@ -578,13 +578,13 @@ def test_answer_without_req_raises_and_leaves_no_ans(home, tmp_path, behavior):
         permissions_mod().answer(make_remote(), "gone-1", behavior, "x")
 
     assert not isinstance(info.value, (ValueError, remote_mod().RemoteError))
-    assert "keine offene Abfrage gone-1" in str(info.value)
+    assert "no open request gone-1" in str(info.value)
     assert list(spool(home).iterdir()) == []
     assert ssh_calls(tmp_path) == 1, "check and write must be one remote call"
 
 
 def test_answer_without_spool_dir_raises_and_creates_nothing(home):
-    with pytest.raises(Exception, match="keine offene Abfrage gone-2"):
+    with pytest.raises(Exception, match="no open request gone-2"):
         permissions_mod().answer(make_remote(), "gone-2", "allow")
 
     assert not (spool(home) / "gone-2.ans").exists()
@@ -743,7 +743,7 @@ def test_pending_does_not_list_stale_requests(home):
 def test_answer_on_stale_request_raises_not_pending_and_writes_nothing(home, tmp_path, behavior):
     put_spool_file(home, "old-1.req", STALE)
 
-    with pytest.raises(permissions_mod().NotPending, match="keine offene Abfrage old-1"):
+    with pytest.raises(permissions_mod().NotPending, match="no open request old-1"):
         permissions_mod().answer(make_remote(), "old-1", behavior, "x")
 
     assert spool_names(home) == [], "the stale request is removed, no answer is written"

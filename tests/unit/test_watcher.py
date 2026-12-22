@@ -923,7 +923,7 @@ def test_no_reply_when_target_goes_idle(machine):
     assert handle.closed >= 1, "the messenger was not closed"
     [event] = events(hermes)
     assert (event["kind"], event["session"]) == ("no_reply", T_WORK.id)
-    assert "keine Antwort" in event["text"]
+    assert "no reply" in event["text"]
 
 
 def test_no_reply_when_messenger_deadline_passed(machine):
@@ -932,7 +932,7 @@ def test_no_reply_when_messenger_deadline_passed(machine):
     machine([[T_WORK]])
     run_watcher(hermes, sessions_s=10)
     [event] = events(hermes)
-    assert event["kind"] == "no_reply" and "keine Antwort" in event["text"]
+    assert event["kind"] == "no_reply" and "no reply" in event["text"]
 
 
 def test_idle_target_not_yet_working_is_not_no_reply(machine):
@@ -1415,7 +1415,7 @@ def test_sent_without_reply_but_with_error_is_no_reply(machine):
     assert event["kind"] == "no_reply", "a confirmed send is no failure: %r" % (event,)
     for shown in (text, event["text"]):
         quoted = assert_quoted(shown, T_WORK.id)
-        assert "keine Antwort" in shown
+        assert "no reply" in shown
         assert any(STRAY in line for line in quoted), "the error is not named, quoted: %r" % shown[:600]
         assert any(line.startswith(INJECTED) for line in quoted), quoted
 
@@ -1778,7 +1778,7 @@ def test_stuck_session_wakes_origin_once(machine, logs, session):
     low = text.lower()
     assert "MCP" in text and "dialog" in low, text
     assert "stop" in low and "again" in low, "the text must say to stop the session and start it again: %s" % text
-    assert "interactive" not in low and "interaktiv" not in low, "k54: no advice to open the folder by hand: %s" % text
+    assert "interactive" not in low, "k54: no advice to open the folder by hand: %s" % text
 
 
 def test_stuck_session_without_wake_goes_to_inbox(machine):

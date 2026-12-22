@@ -2,12 +2,12 @@
 name: claude-code-sessions
 description: "Use when work goes to Claude Code sessions, here or via ssh"
 ---
-
 # Claude Code sessions
 
-Claude Code sessions do the project work; you start them, talk to them and report to the user. Three
-tools, each with a required `action`: `claude_hosts`, `claude_sessions`, `claude_inbox`. Not in your
-tool list: search `tool_search` for "claude sessions", call each by its exact name through `tool_call`.
+Claude Code sessions do the project work; you start them, talk to them and report to the user. Answer in
+the user's own language, also when you pass on the plugin's English texts (dialog descriptions, errors,
+notes). Three tools, each with a required `action`: `claude_hosts`, `claude_sessions`, `claude_inbox`. Not in
+your tool list: search `tool_search` for "claude sessions", call each by its exact name through `tool_call`.
 
 ## At the start of a conversation
 
@@ -32,7 +32,7 @@ but open permission requests: report the rest once; say those still wait, not th
   you a task for that place. The `prompt` carries their task, never answers they did not give
   ("if it asks: X"). A `command` must be on the host's allowed list, else `rejected`.
   The user names a model ("with haiku"): pass it as `model`, for this start only.
-  Pass a `warning` (MCP dialog, not logged in) or a bypassPermissions disclaimer `error` on as is.
+  Pass a `warning` (MCP dialog, not logged in) or a bypassPermissions disclaimer `error` on in full.
 - `claude_sessions` `send`: `message` (with `basis`) to the session in that place; never starts one.
   - `replied`: the reply is in the result. `not_sent`: it did not arrive; say so, never as sent.
   - `sent`: delivered, no reply yet; it comes later in this conversation or in `claude_inbox` `list`.

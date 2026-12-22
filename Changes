@@ -57,9 +57,10 @@ Revision history for hermes-claude-code-sessions
     folder's own or a parent folder's) wait for approval. Inside a git
     repository trust reaches a folder only from the folder up to the
     repository's root (a worktree also counts its main repository's root), so
-    a new clone below a trusted folder is asked for; when trust is asked for a
-    link, the question names the real folder. A path with a control character
-    is refused. It asks once (confirm_needed: host, folder, command, model if
+    a new clone below a trusted folder is asked for. For a link the question
+    always names the real folder, and a link that points elsewhere at the yes
+    is asked again, with nothing started. A path with a control character is
+    refused. It asks once (confirm_needed: host, folder, command, model if
     set, mode, trust, servers; a claude_with_* command sends the task to
     another provider); after the user's yes the plugin answers both
     first-start dialogs on the host itself (the folder's
@@ -297,3 +298,8 @@ Revision history for hermes-claude-code-sessions
     Not exercised on Windows.
   - claude_sessions result takes host + session, as stop and remove do. Not
     exercised on Windows.
+  - All texts of the plugin are English: the approval dialog, tool errors and
+    notes, inbox and wake texts, the permission judge's prompt and reasons,
+    and the Sessions page's errors. There is no language setting; the shipped
+    skill tells Hermes to answer in the user's language, and tasks and entry
+    descriptions may be in any language. Not exercised on Windows.

@@ -160,6 +160,8 @@ neuen Ordner an zwei Dialogen an, die das Plugin selbst beantwortet, nach dem Ja
   Elternordner bis zur Wurzel des Repositorys, denn weiter schaut `--bg` nicht; ein git-Worktree gilt auch über die
   Wurzel seines Haupt-Repositorys als vertraut. Schlüssel ist der echte Pfad: einen über einen Symlink geschriebenen
   beachtet Claude Code nicht. Ein Link auf das Home oder darüber wird abgelehnt (k149, live 2.1.355).
+  Bei einem Link nennt die Startfrage immer auch den echten Ordner, gleich wofür das Ja gebraucht wird; zeigt er
+  beim Ja woandershin, startet nichts und das Plugin fragt neu (k150).
 - **Projekt-MCP-Server** (`.mcp.json`). Die Sitzung hängt sonst nach wenigen Sekunden am Dialog
   „new MCP servers found". Hat der Ordner oder ein Ordner darüber eine `.mcp.json` (Claude Code
   sucht bis zur Wurzel, über git-Grenzen und das Home hinweg, dem echten Pfad nach; k148), liest das Plugin die offenen Server vor
@@ -318,7 +320,8 @@ Systemprompt mit Zeiger die Antworten an und fragte bei Push und PR zurück.
 Ablehnungstext für `AskUserQuestion` (k48) und Fragen-Wecken (k56) sagen dasselbe; der Weck-Text
 ist knapp, weil sein Kopf mit langen Namen unter 600 Zeichen bleiben muss, die vollen Regeln
 stehen in der Skill.
-Sprache der Texte an die Sitzung: Englisch, wie die übrigen Texte an Sitzungen.
+Sprache aller Texte des Plugins, an Sitzungen, an Hermes und an den Nutzer: Englisch, ohne Umschaltung (k147).
+Was Nutzer oder Sitzung schreiben, bleibt in ihrer Sprache; Hermes antwortet dem Nutzer in dessen Sprache.
 
 Grenze: Jede andere Sitzung desselben Nutzers kann eine Nachricht mit diesem Kopf schicken; der
 Vorspann ist eine Herkunftsangabe, kein Echtheitsnachweis. Bei einer Freigabe mit `allow` nimmt

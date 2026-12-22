@@ -561,8 +561,8 @@ def test_add_probes_the_login_shell_of_a_posix_host_after_the_os_probe_and_befor
 
 
 @pytest.mark.parametrize("probe_says", [
-    "Die Anmeldeshell verändert die Befehlszeile (z. B. fish, tcsh); für diesen Nutzer bash, zsh oder sh einstellen.",
-    "bash wurde auf box3 nicht gefunden; jeder Befehl läuft dort als bash -lc, also muss bash installiert sein.",
+    "The login shell changes the command line (e.g. fish, tcsh); set bash, zsh or sh for this user.",
+    "bash was not found on box3; every command runs there as bash -lc, so bash must be installed.",
 ], ids=["bent-echo-or-tcsh", "no-bash"])
 def test_add_refuses_a_host_whose_shell_probe_fails_and_changes_nothing(env, probe_says):
     """k43: the text of the probe's failure is the error; nothing is discovered, installed or saved."""
@@ -589,7 +589,7 @@ def test_add_without_claude_is_error(env):
     env.commands["box3"] = []
     out = env.call("claude_hosts", action="add", host="box3", confirm=True)
     assert out["status"] == "error"
-    assert "Claude Code fehlt auf box3" in out["error"]
+    assert "Claude Code is missing on box3" in out["error"]
     assert env.calls("permissions.install") == []
     assert file_unchanged(env)
 
@@ -718,7 +718,7 @@ def test_start_reports_a_session_stuck_on_the_mcp_dialog(env, logs):
     low = warning.lower()
     assert "/srv/dev/alpha" in warning, "the warning names no folder: %s" % warning
     assert "dialog" in low and "stop" in low and "again" in low, warning
-    assert "interactive" not in low and "interaktiv" not in low, "k54: no advice to open the folder by hand: %s" % warning
+    assert "interactive" not in low, "k54: no advice to open the folder by hand: %s" % warning
     [(args, _kw)] = env.calls("sessions.read_logs")
     assert (args[0].host, args[1]) == ("box1", STARTED)
     assert len(env.calls("watcher.track")) == 1, "a stuck session is still tracked"
@@ -766,7 +766,7 @@ def test_start_survives_unreadable_logs(env):
 #   enable, disable)` are the writes; they are recorded in `env.log`.
 # - confirm_needed carries `host`, `path`, `trust` (bool), `mcp_servers` (list of names) and
 #   `description`; the existing bypassPermissions confirm is the same answer, naming everything.
-# - Texts of the plugin are German or English as elsewhere in tools.py; the tests look for the
+# - Texts of the plugin are English; here the tests look for the
 #   names of things (server, host, command), not for words.
 
 MCP_PENDING = ["k68dummy", "web.docs"]
@@ -1005,7 +1005,7 @@ def test_start_refused_as_untrusted_without_a_write_does_not_claim_the_trust_was
     assert out["status"] == "error" and "Workspace not trusted" in out["error"] and ALPHA in out["error"], out
     assert env.calls("claude_config.trust_folder") == [], "a trust nobody was asked for"
     assert len(env.calls("sessions.start")) == 1, env.names()
-    assert not re.search(r"Vertrauen\s+(ist\s+)?(bereits\s+|schon\s+)?eingetragen", out["error"]), out
+    assert not re.search(r"trust\s+((is|was|has been)\s+)?(already\s+)?recorded", out["error"]), out
 
 
 def test_start_with_a_failed_start_does_not_retry(env):
@@ -1550,7 +1550,7 @@ def test_inbox_answer_not_pending_note_says_how_to_reach_a_session_still_waiting
 @pytest.mark.parametrize("id", ["ev-1", "req-7"])
 def test_inbox_answer_rejects_a_doubt_of_a_session_this_hermes_does_not_track(env, id, tracked):
     """k46: an old doubt event (from before the watcher left foreign requests alone) names a session
-    this Hermes does not track on that host: another Hermes owns the request. Rejected with a German
+    this Hermes does not track on that host: another Hermes owns the request. Rejected with a
     text naming host and session, nothing answered, nothing logged; the stale doubt is discarded."""
     if tracked:
         track_record(env, *tracked)
@@ -2089,7 +2089,7 @@ def test_start_accepts_the_yes_to_the_servers_changed_description(env):
     assert changed["status"] == "confirm_needed" and env.log == [], (changed, env.names())
 
     shown = env.pass_the_gate("claude_sessions", {**args, "mcp_servers": list(MCP_PENDING), "confirm": True})
-    assert "nicht die bestätigten" in shown["message"], "the dialog did not show the changed text: %s" % shown
+    assert "are not the confirmed ones" in shown["message"], "the dialog did not show the changed text: %s" % shown
     out = env.call_ungated("claude_sessions", **args, mcp_servers=list(MCP_PENDING), confirm=True)
 
     assert out["status"] == "ok" and out["id"] == STARTED, out
@@ -2137,7 +2137,7 @@ def test_start_asking_again_for_servers_also_writes_no_trust(env):
 # task stays the user's prompt.
 
 USER_WORDS = "Fix the tests, then «stop»; no publishing."
-ASKS_THE_USER = re.compile(r"\buser\b|nutzer|benutzer", re.I)
+ASKS_THE_USER = re.compile(r"\buser\b", re.I)
 
 BAD_SEND_BASIS = [
     pytest.param({}, id="no_basis"),
@@ -2266,9 +2266,7 @@ def test_schemas_offer_basis_and_user_words_on_send_and_answer():
 
 
 # k74: the user_words reading of k69 (the instruction Hermes relies on, normally the user's whole
-# original task, verbatim, not just the last turn) in the schema and in the rejection text. The
-# rejection texts of tools.py are German, so the rejection is checked with German key words; the
-# schema descriptions are English.
+# original task, verbatim, not just the last turn) in the schema and in the rejection text.
 def test_schema_describes_user_words_as_the_whole_original_task_verbatim():
     tools = importlib.import_module("claude_code_sessions.tools")
     for name in ("claude_sessions", "claude_inbox"):
@@ -2281,14 +2279,14 @@ def test_schema_describes_user_words_as_the_whole_original_task_verbatim():
 
 @pytest.mark.parametrize("basis", ["interpreted", "user_said"])
 def test_missing_user_words_rejection_carries_the_whole_original_task_reading(basis):
-    """The rejection of a send without user_words (German, like its neighbours) names the whole
+    """The rejection of a send without user_words names the whole
     original task, verbatim, and no longer says that the task is enough."""
     tools = importlib.import_module("claude_code_sessions.tools")
     with pytest.raises(Exception) as caught:
         tools._framed({"basis": basis}, "msg")
     text = caught.value.result["error"].lower()
-    assert "genügt" not in text and "genuegt" not in text, text
-    for word in ("ganze", "ursprünglich", "wörtlich"):
+    assert "their task is enough" not in text and "is enough" not in text, text
+    for word in ("whole", "original", "verbatim"):
         assert word in text, "%r is missing from the rejection: %r" % (word, text)
 
 
@@ -2610,7 +2608,7 @@ S_WORKING = S_A                                                              # w
 S_FINISHED = replace(S_A, state="done", status="idle", waiting_for=None)    # ended a turn, no question
 S_PERMISSION = replace(S_A, state="blocked", status="idle", waiting_for="permission prompt")
 ANSWER_WORDS = {"basis": "user_said", "user_words": "Nimm blau"}
-GATE_REFUSAL = re.compile(r"\b(user|nutzer)\b", re.I)
+GATE_REFUSAL = re.compile(r"\buser\b", re.I)
 
 
 def send_to(env, listed, **fields):
@@ -2812,7 +2810,7 @@ def test_start_that_asks_for_nothing_new_still_runs_with_the_servers_of_the_dial
 # --- k60: add and scan suggest at most 25 folders (docs/architecture.md 7 point 2) -------------
 #
 # Choices of the test writer (the worker takes them): the hint of a capped result is the key `hint`
-# (text, German like the neighbouring messages); `total` is always there (the hits after the project
+# (text); `total` is always there (the hits after the project
 # filter, before the cap); a result that is not capped has no `hint` key. `project` is a case-insensitive
 # substring of the last path component, filtered in the plugin: scan_projects gets no new argument. An
 # empty `project` counts as absent (like every optional text argument, `_text(required=False)`).
@@ -3076,7 +3074,7 @@ def rejected_on_its_merits(out):
     """`rejected` for a reason of the action, not the dispatcher's refusal of an action it does not offer."""
     assert out["status"] == "rejected", out
     assert isinstance(out.get("error"), str) and out["error"], out
-    assert "unbekannt" not in out["error"], "the dispatcher does not know the action: %s" % out["error"]
+    assert not re.search(r"action .* is unknown", out["error"]), "the dispatcher does not know the action: %s" % out["error"]
 
 
 def only_listing(env):
@@ -3421,7 +3419,7 @@ def test_send_says_the_target_is_gone_and_closes_the_messenger(env, monkeypatch)
     assert env.calls("watcher.adopt") == [], "a messenger for a gone session is handed to the watcher"
     assert env.handles[0].closed, "the messenger was not closed"
     assert out["status"] == "sent" and out["id"] == S_A.id, out
-    assert re.search(r"nicht mehr|beendet|verschwunden|gone|no longer", out.get("note", "")), \
+    assert re.search(r"gone|no longer", out.get("note", "")), \
         "the note does not say the session is gone: %s" % out
 
 
@@ -3438,7 +3436,7 @@ def test_send_to_a_gone_target_whose_send_was_never_confirmed_is_not_sent_with_t
     out = _send_and_then(env, monkeypatch, [], closes_with=unsent)
     assert env.calls("watcher.adopt") == [] and env.handles[0].closed
     assert out["status"] == "not_sent", out
-    assert re.search(r"nicht mehr|gone|no longer", out["error"]), "the reason is missing: %s" % out
+    assert re.search(r"gone|no longer", out["error"]), "the reason is missing: %s" % out
     assert unsent.error in out["error"], "the messenger's own error is lost: %s" % out
 
 
@@ -3514,7 +3512,7 @@ def test_start_dialog_names_the_command_and_the_model_when_set(env, args, comman
     text = _start_dialog(env, **args)
     assert re.search(r"(?<![\w-])%s(?![\w-])" % command, text), "the command is not named: %s" % text
     if model is None:
-        assert not re.search(r"\bmodell?\b", text, re.I), "a model is named though none is set: %s" % text
+        assert not re.search(r"\bmodel\b", text, re.I), "a model is named though none is set: %s" % text
     else:
         assert re.search(r"(?<![\w-])%s(?![\w-])" % model, text), "the model is not named: %s" % text
 

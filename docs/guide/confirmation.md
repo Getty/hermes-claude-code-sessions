@@ -18,17 +18,16 @@ following, and stopping a session Hermes started.
 ## How it works
 
 1. Hermes calls the tool without `confirm` and shows you what would happen; for a start that
-   includes the command and, if one is set, the model, and for a link the real folder that gets trusted.
-   Nothing runs yet.
+   includes the command and, if one is set, the model, and for a link also the real folder the session
+   runs in. Nothing runs yet.
 2. Hermes calls it again with `confirm: true` and the same arguments. Now Hermes puts that same description
    to you in its approval dialog: a prompt in the CLI, a card in Desktop, `/approve` in a messaging channel.
 3. The action runs only if you approve it there. If you deny it, or do not answer within
-   `approvals.timeout`, nothing happens.
+   `approvals.timeout`, nothing happens. If the folder of a start is a link that points to another folder by
+   then, nothing starts and Hermes asks again.
 
 A `confirm: true` without that preview first is blocked, and each preview serves one approval. "Always" in
 the dialog applies to that one call only; it leaves an unused entry in `command_allowlist`.
-
-The descriptions in the dialog are in German at present.
 
 ## When the dialog does not appear
 

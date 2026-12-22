@@ -239,11 +239,11 @@ test('a send to a session of another host names that host', async () => {
 })
 
 test('a sent message without a reply shows the note', async () => {
-  const { page } = await start({ post: () => ({ status: 'sent', note: 'Gesendet, keine Antwort innerhalb der Frist.' }) })
+  const { page } = await start({ post: () => ({ status: 'sent', note: 'Sent, no reply within the time limit (session idle). It will be in the transcript later.' }) })
   await openSession(page, S1)
   await type(page, 'Stand?')
   await click(control(page, /send/i, 'Send'))
-  assert.ok(page.text().includes('Gesendet, keine Antwort innerhalb der Frist.'))
+  assert.ok(page.text().includes('Sent, no reply within the time limit (session idle). It will be in the transcript later.'))
   assert.equal(inputOf(page).props.value, '')
 })
 
@@ -281,7 +281,7 @@ test('a failed send shows the error as text and keeps the words for another try'
   let fail = true
   const { h, page } = await start({
     post: () => {
-      if (fail) throw new Error('502: host box1 antwortet nicht <b>so</b>')
+      if (fail) throw new Error('502: ssh to box1 failed: timeout <b>so</b>')
       return { status: 'sent', note: 'ok jetzt' }
     }
   })
@@ -289,7 +289,7 @@ test('a failed send shows the error as text and keeps the words for another try'
   await type(page, 'bitte nochmal')
   await click(control(page, /send/i, 'Send'))
   page.check()
-  assert.ok(page.textNodes().some(n => n.text.includes('502: host box1 antwortet nicht <b>so</b>')), 'the error is shown as a text child')
+  assert.ok(page.textNodes().some(n => n.text.includes('502: ssh to box1 failed: timeout <b>so</b>')), 'the error is shown as a text child')
   assert.equal(inputOf(page).props.value, 'bitte nochmal')
   fail = false
   await click(control(page, /send/i, 'Send'))
@@ -477,13 +477,13 @@ test('a failed answer shows its message as text', async () => {
   const { page } = await start({
     permissions: () => [P1],
     post: () => {
-      throw new Error('403: Die Abfrage gehoert zu einer Sitzung, die dieses Hermes nicht gestartet hat')
+      throw new Error('403: The request req-7 belongs to the session 3f9a1c20, which this Hermes did not start on box1 or no longer tracks')
     }
   })
   await openSession(page, S1)
   await click(control(page, /deny/i, 'Deny'))
   page.check()
-  assert.ok(page.text().includes('Die Abfrage gehoert zu einer Sitzung'))
+  assert.ok(page.text().includes('belongs to the session 3f9a1c20, which this Hermes did not start'))
 })
 
 test('the view asks again when an overview frame shows the session changed, once, and not for a changed age', async () => {
@@ -602,17 +602,17 @@ test('/send is posted with a timeoutMs above the backend worst case (340 s)', as
 })
 
 test('a send the backend reports as not_sent shows the error as text and keeps the typed words', async () => {
-  const { page } = await start({ post: () => ({ status: 'not_sent', host: 'box1', id: '3f9a1c20', error: 'Senden nicht bestaetigt <b>x</b>' }) })
+  const { page } = await start({ post: () => ({ status: 'not_sent', host: 'box1', id: '3f9a1c20', error: 'sending not confirmed <b>x</b>' }) })
   await openSession(page, S1)
   await type(page, 'dieser Text darf nicht verloren gehen')
   await click(control(page, /send/i, 'Send'))
   page.check()
-  assert.ok(page.textNodes().some(n => n.text.includes('Senden nicht bestaetigt <b>x</b>')), 'the reason is not shown as text')
+  assert.ok(page.textNodes().some(n => n.text.includes('sending not confirmed <b>x</b>')), 'the reason is not shown as text')
   assert.equal(inputOf(page).props.value, 'dieser Text darf nicht verloren gehen', 'the words were cleared although nothing went out')
 })
 
 test('after not_sent the same words can be sent again, and a reply then clears them', async () => {
-  let answer = { status: 'not_sent', error: 'Senden nicht bestaetigt' }
+  let answer = { status: 'not_sent', error: 'sending not confirmed' }
   const { h, page } = await start({ post: () => answer })
   await openSession(page, S1)
   await type(page, 'nochmal')

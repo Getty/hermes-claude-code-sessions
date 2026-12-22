@@ -18,7 +18,7 @@ def answer(env, decision, **extra):
 
 def test_allow_with_a_message_says_the_message_did_not_reach_the_session(env):
     note = str(answer(env, "allow", message="aber nur in tmp/").get("note") or "")
-    assert re.search(r"message|Nachricht|Text", note) and re.search(r"\b(no|not|nicht|kein\w*)\b", note), \
+    assert re.search(r"message", note) and re.search(r"\b(no|not)\b", note), \
         "the result does not say that the message was not delivered: %r" % note
     assert re.search(r"send", note), "no way on named (claude_sessions send): %r" % note
 
