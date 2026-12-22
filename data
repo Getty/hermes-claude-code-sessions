@@ -1,0 +1,23 @@
+---
+claimed_at: 2026-12-22T07:14:34Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T07:14:40Z
+created: 2026-12-22T05:29:53Z
+id: 139
+priority: high
+started: 2026-12-22T07:14:40Z
+status: done
+tags:
+- docs
+title: README for readers who do not know the plugin; details move to docs/guide/
+updated: 2026-12-22T07:14:40Z
+---
+
+README: what it is and for what, requirements, install, first steps (take up a host, start a session, with example sentences to Hermes), then links. Windows host, Sessions page and Confirmation move in full to docs/guide/ (English), nothing of substance lost; the move from the old name is only linked. Status says what ran on Windows and what did not, only as the cards show it. The install path is replayed in a fresh throwaway home at the pin v1.0.7: installed, enabled, three tools registered. No licence claimed.
+
+2026-12-22 05:39 Done (hccs-worker): README.md rewritten for newcomers; new docs/guide/ (install, windows-host, sessions-page, confirmation, permissions), page text corrected to k130/k131. Install replayed at the pin v1.0.7 (364f6582) from origin/main 448cb37 in a fresh throwaway home: installed as plugins/claude-code-sessions, scan verdict safe (not printed by Hermes), enabled via config.yaml, tools claude_hosts, claude_sessions, claude_inbox registered. Answering y at the enable prompt and 'hermes plugins enable' not run. tests/unit test_windows_host_guide, test_attach_command, test_discovery: 224 passed; 36 relative links resolve. Full suite not run. Not exercised on Windows. Also found: the approval dialog texts (tools.py confirm_needed descriptions) are German; README says so. Left over: .dev/scratch/readme-home and readme-home-tty (deletion was not permitted here).
+
+2026-12-22 05:51 Review findings 1-6 applied in README.md and docs/guide/ (hccs-worker), each checked against the code or the cards. From the uncommitted plugin change: install.md names the 5-minute limit on take-up and scan, confirmation.md the command and model in the start dialog; result by host + session left out, no guide covers that spot. So these guides belong in or after the commit of that plugin change. 37 relative links and anchors resolve; test_windows_host_guide + test_attach_command: 195 passed. Full suite not run, not exercised on Windows.
+
+2026-12-22 07:14 Committed as e990681 after review. Not pushed.
