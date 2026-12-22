@@ -1,0 +1,27 @@
+---
+claimed_at: 2026-12-22T11:18:18Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T11:18:18Z
+created: 2026-12-11T07:55:11Z
+id: 93
+priority: low
+started: 2026-12-22T10:22:01Z
+status: done
+tags:
+- watcher
+- permissions
+title: 'A stuck session that blocks again before the next listing stays stuck: its
+  permission request is never judged'
+updated: 2026-12-22T11:18:18Z
+---
+
+From the k30 review. A session marked stuck on the new-MCP-servers dialog stays stuck as long as the listing shows it blocked, for any reason (watcher.py _observe). If the user approves the servers via claude attach and the session blocks again on a permission request or a question before the next listing (up to SESSIONS_S), it stays stuck: if it is the host only session, the spool is never read, its request is never judged and the k38 hang report never fires. The finish is still reported once it leaves blocked. Not a regression (before k30 the watcher ended). Open: whether the dialog sets waitingFor was never recorded, so the watcher cannot tell the dialog from a permission prompt today. Done: decide (record the dialog waitingFor, or read the spool for stuck sessions too), test, make test green.
+
+2026-12-22 09:24 Test step (drafts, not in the tree: .dev/scratch/block2/tests/unit/): holds. test_stuck_spool.py: 2 red, 1 pin; includes the load-proof replacement of the flaky stuck listing test.
+
+2026-12-22 10:32 Fix step (uncommitted): the watcher reads the spool for stuck sessions too (_watched replaces _active); finish and hang reports unchanged. Green. Not exercised on Windows.
+
+2026-12-22 10:42 tests/unit/test_watcher.py: the stuck 'no spool read' test is replaced by a load-proof one, plus two k93 tests. Green with the worker's uncommitted code; all unit+contract files 2819 passed, 0 failed (desktop part of make test not run). Not exercised on Windows.
+
+2026-12-22 11:18 Done: commit eeadb48 (local, not pushed). Reviewer passed. Not exercised on Windows.
