@@ -1,0 +1,27 @@
+---
+claimed_at: 2026-12-22T11:17:38Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T11:17:38Z
+created: 2026-12-22T10:20:45Z
+id: 145
+priority: high
+started: 2026-12-22T10:20:53Z
+status: done
+tags:
+- desktop
+- webapp
+- ui
+title: 'Allow dialog: Enter or Space on a focused Cancel sends Allow'
+updated: 2026-12-22T11:17:38Z
+---
+
+Hermes' ConfirmDialog (v1.0.7) confirms on Enter/Space from anywhere inside it unless the dialog is destructive in the redesigned shell. Tab to Cancel in the Allow dialog and press Enter: the request is allowed. The Stop dialog likewise in the classic shell. Fix in our page: keys on a focused button answer that button. With a regression test. Present since before 5250e0f; split off from k142.
+
+2026-12-22 10:25 Test step: tests/desktop/dialog-keys.test.mjs (new), fakes extended (ConfirmDialog footer buttons and classic corner X, shell.portal, press with capture, bubble and default click, closest). Command: node --test on tests/desktop. HEAD plugin.js: 318 tests, 10 fail (Enter and Space on focused Cancel: Allow classic and portal, Stop classic; on focused corner X: Allow and Stop classic). Working-tree plugin.js (worker fix): 318 pass. Not exercised on Windows or in a real Desktop.
+
+2026-12-22 10:53 Fix in claude_code_sessions/desktop/plugin.js: AskFirst wraps ConfirmDialog (span, display: contents) and stops Enter/Space in the capture phase when a button or a tabindex=0 area holds the focus; the browser's click or scroll still follows. It replaces keepFromConfirming on the cut text. Key repeats never press a dialog button: a held Enter on Cancel closed the dialog, reopened it from the opener and confirmed. Real key presses in the Webapp of the pinned Hermes 364f6582025d, portal and classic, Allow and Stop: Enter/Space on Cancel = no POST, on Allow/Stop = one POST (the POSTs were answered in the browser, not by the gateway); held Enter on Cancel = no POST, the dialog ends open; cut text still scrolls. node --test on tests/desktop: 318 pass. Open: no regression test for the key repeat. make test not run (the Python modules are being edited in parallel). Not exercised on Windows or in Hermes Desktop.
+
+2026-12-22 11:01 Regression test for the key repeat added (dialog-keys.test.mjs, press() takes repeat): 334/334 pass; 14 of the dialog-keys cases fail without the event.repeat line in AskFirst. Not exercised on Windows.
+
+2026-12-22 11:17 Done: commit eeadb48 (local, not pushed). Reviewer passed. Not exercised on Windows.
