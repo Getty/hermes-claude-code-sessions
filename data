@@ -1,0 +1,11 @@
+---
+class: standard
+created: 2026-12-22T22:30:08Z
+id: 157
+priority: low
+status: backlog
+title: Small leftovers from the reviews of k59, k63, k144, k152
+updated: 2026-12-22T22:30:08Z
+---
+
+(1) k152: when the path of an entry in the hosts file changes between dialog and yes and the new folder needs no yes, the session starts there. (2) k63: a target still on its old turn that asks before the messenger has sent closes the messenger (reported as an error); only with a reply_wait_s shorter than the sending. (3) k59: a posix cwd with ".." is not resolved when matched to an entry. (4) k144: a reply or an error in the message box can also move the requests under the mouse; the Deny hold reacts only to changes of the list. No test for the left alignment of the Allow text. A very long tool name runs out of the dialog title.
