@@ -1,0 +1,28 @@
+---
+claimed_at: 2026-12-22T22:21:57Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T22:21:57Z
+created: 2026-12-22T09:25:52Z
+id: 144
+priority: low
+started: 2026-12-22T20:03:29Z
+status: done
+tags:
+- desktop
+- ui
+title: 'Sessions page: small leftovers from the k142 review'
+updated: 2026-12-22T22:21:57Z
+---
+
+Found in the review of k141/k142 (2026-12-22). (1) Deny acts at once: when the request list shifts right before the click it can hit the next request. (2) Opening a session or going back does not move the keyboard focus. (3) Hermes ConfirmDialog collapses leading spaces, so nested plan steps and indented commands lose their indentation in the dialog (the request box keeps it), and a long text is cut at its lower edge without a hint. (4) At 420x900 with several requests and a very long host name the message box sits partly below the fold. (5) tests/live/test_transcript_live.py was updated to the current model but not run.
+
+Implemented, tests written; at the reviewer.
+
+2026-12-22 21:03 Back from review (round 1): the list is anchored at the bottom, so the index is not the place on screen; a Deny still hit the neighbour. Non-breaking spaces could push part of a command out of the dialog. New approach: any change of the list holds Deny for a moment, visibly; the dialog text is a wrapping pre-wrap element.
+
+2026-12-22 21:55 Back from review (round 2): Deny hold and sideways hiding are fixed; the hint for a long text is guessed and misses a command whose end lies below the edge. It has to be measured.
+
+Implemented, tests written; at the reviewer.
+
+2026-12-22 22:21 Committed as dd910e1 (local, not pushed). Reviewed by hccs-reviewer; full suite 3277 pytest and 376 node passed, 0 failed, 0 skipped. tests/live/test_transcript_live.py ran on 2026-12-22, 1 passed. Not exercised on Windows.
