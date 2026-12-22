@@ -1,0 +1,24 @@
+---
+claimed_at: 2026-12-22T15:21:42Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T15:21:36Z
+created: 2026-12-22T11:21:42Z
+id: 147
+priority: high
+started: 2026-12-22T14:56:30Z
+status: done
+tags:
+- ux
+- docs
+title: 'Approval dialog and tool texts are German: which language for the public?'
+updated: 2026-12-22T15:21:42Z
+---
+
+The text a new user sees first, in Hermes own approval dialog (take up a host, save entries, start, stop, remove: the confirm_needed descriptions in tools.py), and the tool errors and notes are German, while README, guides and the Sessions page are English. Needs a decision by the maintainer: English for all, or by the language Hermes is set to. README (Status) and docs/guide/confirmation.md say today that the texts are German. Not changed on 2026-12-22 on purpose.
+
+2026-12-22 14:56 Decision: every text of the plugin that a person or the model reads becomes English; no language switch. Texts a person or a session writes keep their language; the judge keeps judging German tasks; the skill tells Hermes to answer in the user's language. Step: guard test (test-writer) and translation (worker) in parallel, then the existing tests are adapted.
+
+Implemented with tests; whole suite in parallel parts: 3085 passed, desktop 334 passed. With the reviewer now.
+
+2026-12-22 15:21 Committed as ae3a566 (local, not pushed). hccs-reviewer passed; the full suite on the commit is run by the main agent. Not exercised on Windows.
