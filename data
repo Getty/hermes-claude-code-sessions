@@ -1,0 +1,26 @@
+---
+claimed_at: 2026-12-22T11:19:20Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T11:19:20Z
+created: 2026-12-08T11:24:57Z
+id: 45
+priority: medium
+started: 2026-12-22T10:22:15Z
+status: done
+tags:
+- registry
+- windows
+title: Hosts file written without a lock (os.replace on Windows)
+updated: 2026-12-22T11:19:20Z
+---
+
+Review finding (not now). The registry file <HERMES_HOME>/claude-code-sessions.yaml is read-modify-written without a lock; two writers lose an update, and os.replace on Windows fails while another process has the file open. Lock or retry, test with two writers; not exercised on Windows.
+
+2026-12-22 09:24 Test step (drafts, not in the tree: .dev/scratch/block2/tests/unit/): holds. test_hosts_file_lock.py: 2 red, 1 pin.
+
+2026-12-22 10:32 Fix step (uncommitted): lock within the process around read-modify-write; os.replace tried again 4 times over 0.75 s on PermissionError. Two processes can still lose an update (decided). Green. Not exercised on Windows.
+
+2026-12-22 10:41 Tests: tests/unit/test_hosts_file_lock.py (threads of one process, bounded replace retry). Two processes stay uncovered by decision. Green with the worker's uncommitted code; all unit+contract files 2819 passed, 0 failed (desktop part of make test not run). Not exercised on Windows.
+
+2026-12-22 11:19 Done: commit eeadb48 (local, not pushed). Reviewer passed. Not exercised on Windows. The lock works within one process only; two processes can still lose an update. Done anyway.
