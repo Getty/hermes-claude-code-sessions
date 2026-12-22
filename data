@@ -1,0 +1,24 @@
+---
+claimed_at: 2026-12-22T11:59:27Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T11:59:34Z
+created: 2026-12-20T10:06:37Z
+id: 113
+priority: low
+started: 2026-12-22T11:21:18Z
+status: done
+tags:
+- desktop
+title: Transcript route lists the host twice as often as the 10 s cadence while a
+  working session is open; a host removed mid-request gives 500
+updated: 2026-12-22T11:59:34Z
+---
+
+Found in the review of k108 (k100). claude_code_sessions/dashboard/plugin_api.py: _read_transcript calls found.hosts(host=…), which re-runs claude agents --json when the cached listing is older than 5 s; with a read every 5 s and the poll every 10 s the host is listed about twice as often as docs/architecture.md 6.9 says. README says only what was added crosses ssh, which holds for the transcript only. Also: a host removed from the registry between the registry check and found.hosts raises ValueError and the page gets 500 instead of 404. Check: make test.
+
+2026-12-22 11:02 Test step (draft): holds. test_transcript_listing.py red (404 for /transcript and /attach, listing reuse); after-cadence pin green.
+
+2026-12-22 11:30 Worker: a host removed before the listing is 404 (overview.UnknownHost). The transcript read reuses a good listing up to TICK_S; an error only up to REUSE_S; a session missing in a reused listing causes one fresh listing before the 404. /attach keeps REUSE_S. Remaining: age counts from the question, so on a slow host a read shortly before the next poll can still list once more. All unit and contract test files green, one process per file (not make test). Hermes v1.0.7 364f6582. Not exercised on Windows. No commit yet.
+
+2026-12-22 11:59 Committed in ee63913 (reviewed; make test: 2853 pytest, 0 skipped, 334 node). Not exercised on Windows.
