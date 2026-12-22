@@ -1,0 +1,24 @@
+---
+claimed_at: 2026-12-22T22:22:11Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T22:22:11Z
+created: 2026-12-08T13:55:04Z
+id: 59
+priority: high
+started: 2026-12-22T20:16:07Z
+status: done
+tags:
+- sessions
+- live
+title: A session whose project forces a worktree is lost to entry addressing
+updated: 2026-12-22T22:22:11Z
+---
+
+Windows run (k32): in a project whose rules make Claude Code work in a worktree, the session cwd moves into the worktree. list then shows it under no entry, and result, send, stop and remove by entry answer no_session, even with session given. By host + session id stop and remove still work. claude rm refuses while the worktree has uncommitted changes. Done: sessions are matched to their entry also when their cwd is a worktree of the entry folder (or the tools say how to reach them), test, make test green.
+
+2026-12-22 21:26 Measured on 23 listed sessions: 3 (all blocked) keep reporting the start folder as cwd while the transcript lies under the worktree's project folder, so the path cannot be derived. Added to this card: when the file is not at the derived place, the host looks it up by the checked session UUID.
+
+Implemented, tests written; at the reviewer.
+
+2026-12-22 22:22 Committed as bc23179 (local, not pushed). Reviewed by hccs-reviewer; full suite 3277 pytest and 376 node passed, 0 failed, 0 skipped. Not exercised on Windows.
