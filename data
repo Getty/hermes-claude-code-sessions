@@ -1,0 +1,22 @@
+---
+class: standard
+created: 2026-12-08T17:30:15Z
+id: 70
+priority: low
+started: 2026-12-22T11:21:36Z
+status: backlog
+tags:
+- sessions
+title: 'start: tie the mcp choice to the yes, resolve symlinked home spellings'
+updated: 2026-12-22T12:00:38Z
+---
+
+Non-blocking findings from the k68 review (round 2). (1) confirm_needed does not return mcp: an asking call with mcp "disable" followed by a confirming call without mcp enables the servers (default enable), though the user was told they stay off. Fix: return mcp in confirm_needed and treat a differing value like a differing server list. (2) The home check compares text only; a symlinked spelling of the home folder is not resolved, so trust could be written under another spelling of home. Done: tests for both, make test green.
+
+2026-12-22 11:02 Test step (draft), part 1: only partly holds. A confirming call with another mcp is already blocked by the k50 gate (pin green); only the mcp field in confirm_needed is missing (red). Part 2 (symlinked home) not looked at.
+
+2026-12-22 11:30 Worker, point 1: confirm_needed of start returns mcp. The k50 gate already blocks a confirming call with another mcp, gate unchanged. Note: it also blocks when mcp enable is added explicitly on the confirming call only (safe, costs a round). Point 2 (symlinked home) still open. All unit and contract test files green, one process per file (not make test). Hermes v1.0.7 364f6582. Not exercised on Windows. No commit yet.
+
+2026-12-22 11:49 Test writer: test_start_mcp_choice.py no longer asserts the mcp field in confirm_needed; it pins block, no start, no recorded MCP choice. Added a regression test in test_overview.py for a failing tools import in _Query._ask (fails at the 10 s deadline with the import outside try, checked on a throwaway copy). Those files plus test_overview*.py: 48 passed. Not make test, not exercised on Windows.
+
+2026-12-22 12:00 Back to backlog. Point 1 is already prevented by the confirmation gate since k50, pinned by tests/unit/test_start_mcp_choice.py (ee63913). Point 2 (symlinked home) is open.
