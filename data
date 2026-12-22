@@ -1,0 +1,28 @@
+---
+claimed_at: 2026-12-22T13:48:53Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T13:48:59Z
+created: 2026-12-22T12:12:18Z
+id: 148
+priority: high
+started: 2026-12-22T13:48:59Z
+status: done
+tags:
+- sessions
+- mcp
+- bug
+title: start asks for the MCP servers of a .mcp.json in a parent folder too
+updated: 2026-12-22T13:48:59Z
+---
+
+Second half of k138, not specific to Windows. Claude Code counts a .mcp.json in a parent folder (the home folder, a monorepo root) as the project; claude_config.pending_mcp_servers looks for the file in the folder itself only and answers with no servers. So start gives no confirm_needed, mcp: disable records nothing, and the session hangs at the dialog "new MCP servers found in this project". Done: servers from parent folders are found, asked for and recorded as today; checked live on Linux; make test.
+
+2026-12-22 12:24 Test step done. Recording: claude 2.1.355, Linux, throwaway tree and config, 'claude mcp list' only, no sessions. a) Servers of a .mcp.json in any parent show as Pending approval in the child: one and two levels, child or parent a git root, parent is home or above home, through a symlink (real parents). No stop at home or git root; filesystem root itself not tried. b) disabledMcpjsonServers in <child>/.claude/settings.local.json settles it even untrusted; enabledMcpjsonServers settles it once the child folder itself is trusted (what start writes).
+Also found, separate from this card: trust on an ancestor only (not a git root) does NOT make enabled count in mcp list, also for a folder's own .mcp.json; start writes no trust then. Not checked with a real session.
+Red tests in tests/unit (test_claude_config, test_windows_paths, test_start_mcp_choice), plus the blanks param in test_watcher (passes). Full tests/unit: 12 failed, 2717 passed; all 12 are the missing parent search. They pass with a parent walk tried on a scratch copy. Next: worker; make test and a live check still open. Not exercised on Windows.
+
+2026-12-22 12:44 Worker step done, only claude_config.py. (1) The .mcp.json search walks up the real parents. (2) Live, claude 2.1.355, Linux, haiku: with no git repository around and only a parent trusted, an enabled choice in the child is ignored and the session hangs at the MCP dialog; disable is fine. Fix: record_mcp_choice with enable then also writes the folder's own trust key, only when an ancestor is trusted and no .git lies in the folder or above; trust_folder now checks the folder's own key. After the fix no dialog for enable and disable, untrusted and parent-trusted folder. Full suite 2892 passed, desktop 334. Next: test-writer adds the tests for (2), then review. Not exercised on Windows.
+Also found, not fixed: a nested git repository below a trusted folder counts as trusted for the plugin (trusted_in), but claude --bg refuses it (Workspace not trusted); start then ends in an error that wrongly says the trust was recorded. Also: FakeCtx in tests/live/test_acceptance.py has no register_command, so register() fails there.
+
+2026-12-22 13:48 Reviewed by hccs-reviewer, committed as 2dd87b9 (local, not pushed). Not exercised on Windows.
