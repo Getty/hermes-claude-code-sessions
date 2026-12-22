@@ -1,0 +1,24 @@
+---
+claimed_at: 2026-12-22T11:59:58Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T12:00:05Z
+created: 2026-12-08T18:22:45Z
+id: 71
+priority: low
+started: 2026-12-22T11:21:30Z
+status: done
+tags:
+- permissions
+title: 'claude_inbox answer allow drops the message: the session never sees the user''s
+  note'
+updated: 2026-12-22T12:00:05Z
+---
+
+Found in the k69 review: permissions.answer passes the message only with deny, because the deny reason is the one place Claude Code takes a text. With allow, the framed text (k69) is built and dropped, so a session gets no provenance and a note like "allow, but only in tmp/" is lost. Check what the PermissionRequest hook output of Claude Code 2.1.339 offers for allow (e.g. updatedInput, an additional context field) and either carry the note or say in the tool result that an allow carries no message. Done: test, make test green.
+
+2026-12-22 11:02 Test step (draft): holds. test_allow_message.py red. The test pins a result field note that names the missing message and send.
+
+2026-12-22 11:30 Worker: Claude Code's hooks page (code.claude.com/docs/en/hooks, PermissionRequest decision control) lists message as for deny only; allow takes updatedInput and updatedPermissions; no context field is named there. So an allow with a message returns note: not delivered, use claude_sessions send. Documentation read, no live run. All unit and contract test files green, one process per file (not make test). Hermes v1.0.7 364f6582. Not exercised on Windows. No commit yet.
+
+2026-12-22 11:59 Committed in ee63913 (reviewed; make test: 2853 pytest, 0 skipped, 334 node). Not exercised on Windows.
