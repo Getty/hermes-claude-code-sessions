@@ -3,7 +3,8 @@ docs/architecture.md 6.9). No ssh, no Hermes, no Claude session, no waiting exce
 the hanging-host tests: the clock, the wall clock and the sleep of the poll loop are injected.
 
 `sessions.list_sessions`, `sessions.remote_home` and `watcher.tracking` are replaced by recording fakes
-(the module calls them through their modules, like the tools do).
+(the module calls them through their modules, like the tools do). `remote.run` is faked too, for the lookup
+of the entries' real folders (k156).
 
 Decisions of the test writer (not of the maintainer); the worker takes these names (module
 `claude_code_sessions/overview.py`):
@@ -47,8 +48,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from claude_code_sessions import remote as remote_mod
 from claude_code_sessions import sessions, watcher
-from claude_code_sessions.remote import Remote
+from claude_code_sessions.remote import Completed, Remote
 from claude_code_sessions.sessions import SessionError, SessionInfo
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "agents.json"
@@ -166,6 +168,12 @@ def world(monkeypatch):
         w.tracking_calls.append((state, host, short_id))
         return w.tracked.get((host, short_id), "foreign")
 
+    def run(remote, argv, **kwargs):
+        """The one host call left: the real folders of the entries (k156). None of them resolves."""
+        assert argv[:2] == ["bash", "-c"] and argv[3] == "_", argv
+        return Completed(0, "\0" * len(argv[4:]), "")
+
+    monkeypatch.setattr(remote_mod, "run", run)
     monkeypatch.setattr(sessions, "list_sessions", list_sessions)
     monkeypatch.setattr(sessions, "remote_home", lambda remote: "/home/tester")
     monkeypatch.setattr(watcher, "tracking", tracking)

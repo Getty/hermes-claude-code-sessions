@@ -222,6 +222,7 @@ class Env:
         self.session_id = SESSION_ID   # k50: the conversation Hermes names to hook and handler
         self.log = []            # (name, args, kwargs) in call order
         self.ssh = []            # real ssh attempts (must stay empty)
+        self.lookups = []        # k156: host calls that are no `claude` command, answered as failed
         self.raises = {}         # fake name -> exception it raises
         self.sessions = {"box1": [], "box2": []}
         self.commands = {"box1": ["claude", "claude_with_minimax"], "box2": ["claude"]}
@@ -314,7 +315,15 @@ def env(tmp_path, monkeypatch):
             raise RuntimeError("real ssh attempted through %s" % name)
         return f
 
-    monkeypatch.setattr(remote, "run", trap("remote.run"))
+    # k156: an entry whose path matches no session's cwd as text may ask the host what the path really is.
+    # Such a call fails here, which leaves everything as the text says; a `claude` call stays a trap.
+    def run(on, argv, *args, **kwargs):
+        if argv[0] == "claude":
+            return trap("remote.run")()
+        e.lookups.append(list(argv))
+        return remote.Completed(1, "", "no such folder (test fake)")
+
+    monkeypatch.setattr(remote, "run", run)
     monkeypatch.setattr(remote, "spawn", trap("remote.spawn"))
     monkeypatch.setattr(discovery, "run", trap("discovery.run"))
     monkeypatch.setattr(permissions, "run", trap("permissions.run"))

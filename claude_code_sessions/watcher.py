@@ -1000,6 +1000,11 @@ class Watcher:
                 text += "\n" + _marked("The messenger also reported an error; its output follows.",
                                        _quote(delivery.error))
             kind = "reply"
+        elif delivery is not None and delivery.unknown:
+            text = _marked("Message to session %s may have arrived, no reply%s; do not send it again before reading "
+                           "claude_sessions result. The error output follows." % (where, why),
+                           _quote(delivery.error or "sending not confirmed"))
+            kind = "error"
         elif delivery is not None and not delivery.sent and delivery.error:
             text = _marked("Message to session %s failed, no reply%s; the error output follows."
                            % (where, why), _quote(delivery.error))

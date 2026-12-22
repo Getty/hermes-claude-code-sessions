@@ -2,8 +2,8 @@
 
 Each tool takes an `action` and returns JSON text of a dict with `status`: `ok`, `confirm_needed`,
 `no_session`, `ambiguous`, `not_found`, `rejected`, `error`, `not_pending`, and for `send` also
-`sent`, `replied`, `not_sent`. No exception leaves a tool: a failure is `{"status": "error"}` (or
-`rejected` for input the tool refuses) with the cause in `error`.
+`sent`, `replied`, `not_sent`, `unknown` (the message may have arrived, k155). No exception leaves a tool: a
+failure is `{"status": "error"}` (or `rejected` for input the tool refuses) with the cause in `error`.
 
 `follow` and `unfollow` (architecture 6.8) change nothing on a session and need no confirmation;
 `watcher.tracking` tells own, followed and foreign sessions apart (list, stop, claude_inbox answer).
@@ -270,10 +270,13 @@ def _target(args: dict, deps: Deps, reg: registry.Registry):
     host, entry = _place(args, reg)
     remote = deps.remote(host.alias)
     listing = sessions.list_sessions(remote)
-    others = reg.entries.values()
+    others = [e for e in reg.entries.values() if e.host == host.alias]
     # an entry that is a worktree folder can take a session from `entry` (k59): its `~` counts too
-    trees = [e for e in others if e.host == host.alias and sessions.WORKTREES in e.path.casefold()]
-    own = sessions.sessions_for(entry, listing, _home(remote, [entry, *trees]), others)
+    trees = [e for e in others if sessions.WORKTREES in e.path.casefold()]
+    home = _home(remote, [entry, *trees])
+    # Resolved now, never from a cache: a link that moved must not lead to the old folder's session (k156).
+    real = sessions.real_folders(remote, [entry, *others]) if sessions.needs_real([entry], listing, home) else {}
+    own = sessions.sessions_for(entry, listing, home, others, real or {})  # None (failed): the paths as text only
     return host, entry, remote, _choose(entry, own, _text(args, "session", required=False))
 
 
@@ -312,6 +315,20 @@ def _tracked_record(deps: Deps, host: Host, short_id: str) -> dict | None:
     """The watcher's record of a session on `host`, working or not: one Hermes started or one it
     follows (architecture §6.8). Which of the two it is comes from `watcher.tracking`."""
     return watcher._tracked(deps.hermes.state, host.alias).get(short_id)
+
+
+def _refuse_other_conversation(args: dict, deps: Deps, host: Host, target: sessions.SessionInfo, nothing: str,
+                               what: str) -> None:
+    """`ambiguous` when `args` names a place without `session` and the only session there was started by Hermes
+    for another conversation: it may be a later one than the one meant (send k75, stop k154)."""
+    if _text(args, "session", required=False):
+        return
+    record = _tracked_record(deps, host, target.id) or {}
+    origin = "" if record.get("followed") else record.get("origin")
+    if origin and origin != deps.hermes.current_session_key():
+        raise _Done("ambiguous", error="%s: the session running there was started by another conversation. Pass "
+                    "session only when the user means this one, never for %s meant for an earlier session."
+                    % (nothing, what), sessions=[_session_view(target)])
 
 
 # --- claude_hosts ----------------------------------------------------------------------------
@@ -716,14 +733,7 @@ def _sessions_send(args: dict, deps: Deps) -> dict:
     message = _framed(args, _text(args, "message"))
     reg = registry.load(deps.registry_path)
     host, entry, remote, target = _target(args, deps, reg)
-    if not _text(args, "session", required=False):
-        # k75: the only session there may be a later one, started by another conversation.
-        record = _tracked_record(deps, host, target.id) or {}
-        origin = "" if record.get("followed") else record.get("origin")
-        if origin and origin != deps.hermes.current_session_key():
-            raise _Done("ambiguous", error="Nothing sent: the session running there was started by another "
-                        "conversation. Pass session only when the user means this one, never for a message "
-                        "meant for an earlier session.", sessions=[_session_view(target)])
+    _refuse_other_conversation(args, deps, host, target, "Nothing sent", "a message")
     return _deliver(args, deps, reg.settings, host, remote, target, message, adopt=True)
 
 
@@ -733,8 +743,8 @@ def _deliver(args: dict, deps: Deps, settings: registry.Settings, host: Host, re
     A messenger still waiting when the wait ends is handed to the watcher with `adopt` (the tool: the
     reply goes to the conversation), unless the host no longer lists the target (k58): then it is closed
     and the answer says so; without `adopt` (the page, which has no conversation) it is closed, the
-    answer is what closing yields (replied, sent only when the send is confirmed, else not_sent), and a
-    late reply is read in the transcript (6.9)."""
+    answer is what closing yields (replied, sent only when the send is confirmed, unknown when the messenger
+    did not finish its turn, else not_sent), and a late reply is read in the transcript (6.9)."""
     asking = _answer_gate(args, deps, host, target)
     if not target.name:
         return {"status": "error", "error": "Session %s on %s has no name; it cannot be reached."
@@ -747,7 +757,7 @@ def _deliver(args: dict, deps: Deps, settings: registry.Settings, host: Host, re
         gone = delivery is None and adopt and _not_listed(remote, target.id)
         if delivery is None and (gone or not adopt):
             delivery = handle.close()  # never `sent` on suspicion (6.3)
-        if asking and (delivery is None or delivery.sent or delivery.reply is not None):
+        if asking and (delivery is None or delivery.sent or delivery.unknown or delivery.reply is not None):
             watcher.mark_answered(deps.hermes.state, host.alias, target.id)
         where = {"host": host.alias, "id": target.id, "name": target.name}
         if delivery is None:
@@ -766,6 +776,11 @@ def _deliver(args: dict, deps: Deps, settings: registry.Settings, host: Host, re
             error = delivery.error or "sending not confirmed"
             if gone:
                 error = "The session no longer runs on %s (no longer listed): %s" % (host.alias, error)
+            if delivery.unknown:
+                return {"status": "unknown", **where, "error": error,
+                        "note": "It may have arrived. Do not send it again blindly: %s first."
+                                % ("read claude_sessions result (or ask the user)" if adopt else
+                                   "check the conversation")}
             return {"status": "not_sent", **where, "error": error}
         if gone:
             return {"status": "sent", **where,
@@ -828,8 +843,9 @@ def _drop_waiting(deps: Deps, host: Host, remote: Remote, short_id: str, info: s
 
 
 def _sessions_stop(args: dict, deps: Deps, approved: str | None = None) -> dict:
-    """A session Hermes started on that host is stopped right away; any other one only with
-    confirm, and only when the host lists it (k39)."""
+    """A session Hermes started on that host is stopped right away, one it started for another conversation
+    only when `session` names it (k154); any other one only with confirm, and only when the host lists
+    it (k39)."""
     return _stop(args, deps, lambda description: _approves(approved, description))
 
 
@@ -838,6 +854,8 @@ def _stop(args: dict, deps: Deps, approves: Callable[[str], bool]) -> dict:
     start covers what the dialog named: Hermes' approval for the tool (k50), the page's own dialog for the
     page (architecture 6.9)."""
     host, remote, short_id, info = _managed(args, deps, look_up=False)
+    if info is not None:  # found by its place
+        _refuse_other_conversation(args, deps, host, info, "Nothing stopped", "a stop")
     if watcher.tracking(deps.hermes.state, host.alias, short_id) != "own":  # a followed one too (6.8)
         if info is None:
             info = next((i for i in sessions.list_sessions(remote) if i.id == short_id), None)

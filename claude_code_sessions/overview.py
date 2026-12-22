@@ -16,6 +16,10 @@ profile's overview starts, also for a page still open, until the plugin is loade
 The stop holds for every module copy in the process (card k146): Hermes loads each profile's plugin as its
 own copy, and the page is served by the first profile's.
 
+An entry whose path is a link shows the sessions of its real folder (card k156): when an entry matches no
+listed session as text, the host is asked once for the real folders of all its entries, within the host's
+deadline; the answer is kept for `LINKS_AGE_S`. A failed lookup keeps the last good answer as long.
+
 The module calls `sessions`, `watcher` and the tools' per-host home cache through their modules,
 so the tests can replace them. Nothing here touches Hermes: the caller hands in `deps`, which is
 what `tools.Deps` is (`hermes.state`, `registry_path`, `remote(alias)`).
@@ -39,6 +43,8 @@ log = logging.getLogger(__name__)
 HOST_DEADLINE_S = 15    # how long one host may take to answer
 TICK_S = 10             # the background poll's interval while someone looks
 REUSE_S = 5             # an answer younger than this is reused
+LINKS_AGE_S = 60        # how long the real folders of a host's entries are kept
+LINKS_TIMEOUT_S = 5     # how long asking for them may take
 VIEWER_LEASE_S = 60     # a GET keeps the poll going this long
 
 KIND = "claude"         # room for a second kind of session (architecture 6.9); nothing else is built
@@ -70,16 +76,20 @@ def _spawn_poll(fn: Callable[[], Any]) -> None:
 
 
 class _Query:
-    """One question to one host, on its own thread: the listing and, for `~` entries, the home."""
+    """One question to one host, on its own thread: the listing, for `~` entries the home, and the real folders
+    of the entries when one may be a link (`links(remote, entries, deadline)`)."""
 
-    def __init__(self, deps, alias: str, entries: list[registry.Entry]):
+    def __init__(self, deps, alias: str, entries: list[registry.Entry], links: Callable[..., dict[str, str]],
+                 deadline: float):
         self.done = threading.Event()
         self.listing: list[sessions.SessionInfo] = []
         self.home: str | None = None
+        self.real: dict[str, str] = {}
         self.error: str | None = None
-        _daemon(lambda: self._ask(deps, alias, entries), "claude_code_sessions-ask-%s" % alias)
+        _daemon(lambda: self._ask(deps, alias, entries, links, deadline), "claude_code_sessions-ask-%s" % alias)
 
-    def _ask(self, deps, alias: str, entries: list[registry.Entry]) -> None:
+    def _ask(self, deps, alias: str, entries: list[registry.Entry], links: Callable[..., dict[str, str]],
+             deadline: float) -> None:
         try:
             # The hosts' homes are kept by the tools: one question per host and process, shared with them.
             # Inside the try: during a plugin reload the import itself can fail.
@@ -87,6 +97,8 @@ class _Query:
             remote = deps.remote(alias)
             self.listing = sessions.list_sessions(remote)
             self.home = tools._home(remote, entries)
+            if sessions.needs_real(entries, self.listing, self.home):
+                self.real = links(remote, entries, deadline)
         except Exception as exc:  # any failure makes the host unreachable, never the whole overview
             self.error = str(exc) or type(exc).__name__
         finally:
@@ -110,6 +122,7 @@ class Overview:
         self._answers: dict[str, tuple[float, _Query | None, str | None]] = {}  # alias -> (asked at, query, error)
         self._asking: dict[str, _Query] = {}              # alias -> the question still running
         self._last_good: dict[str, int] = {}              # alias -> wall ms
+        self._links: dict[str, tuple[float, set[str], dict[str, str]]] = {}  # alias -> (at, paths asked, found)
         self._generation = 0                              # bumped by invalidate: older answers are not kept
         self._viewers = 0
         self._touched: float | None = None
@@ -149,9 +162,9 @@ class Overview:
             matched = []
             for info in query.listing:
                 if only is None:
-                    owner = sessions.owner(entries, info, query.home)
+                    owner = sessions.owner(entries, info, query.home, query.real)
                     matched.append((info, owner.name if owner else None))
-                elif sessions.sessions_for(only, [info], query.home, entries):
+                elif sessions.sessions_for(only, [info], query.home, entries, query.real):
                     matched.append((info, only.name))
             out.append(HostAnswer(alias, last_good_at=last_good, sessions=matched, reused=reused))
         return out
@@ -173,7 +186,8 @@ class Overview:
                 query = self._asking.get(alias)
                 if query is None or query.done.is_set():  # a late answer is too old: ask anew
                     entries = [e for e in reg.entries.values() if e.host == alias]
-                    query = self._asking[alias] = _Query(self.deps, alias, entries)
+                    query = self._asking[alias] = _Query(self.deps, alias, entries, self._real_folders,
+                                                         deadline)
                 waiting[alias] = query
         for query in waiting.values():
             query.done.wait(max(0.0, deadline - time.monotonic()))
@@ -196,6 +210,27 @@ class Overview:
                 _at, query, error = kept[alias]
                 out[alias] = (query, error, self._last_good.get(alias), alias not in waiting)
         return out
+
+    def _real_folders(self, remote, entries: list[registry.Entry], deadline: float) -> dict[str, str]:
+        """`sessions.real_folders` of a host's entries, kept for LINKS_AGE_S. The last good answer when the lookup
+        fails, which is not tried again before LINKS_AGE_S either, or when too little of the time up to `deadline`
+        (monotonic) is left to ask: a slow lookup must not cost the host its answer."""
+        paths = {e.path for e in entries}
+        with self._lock:
+            at, asked, found = self._links.get(remote.host, (0.0, set(), {}))
+            if paths <= asked and self._clock() - at < LINKS_AGE_S:
+                return found
+        timeout = min(LINKS_TIMEOUT_S, deadline - time.monotonic() - 1)
+        if timeout <= 0:
+            return found
+        answer = sessions.real_folders(remote, entries, timeout=timeout)
+        with self._lock:
+            if answer is not None:
+                found = answer
+            elif remote.host in self._links:  # another question may have stored a newer one meanwhile
+                found = self._links[remote.host][2]
+            self._links[remote.host] = (self._clock(), paths, found)
+        return found
 
     def invalidate(self) -> None:
         """Forget every answer, and every question still running (its answer goes to its own caller only):

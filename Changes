@@ -6,12 +6,13 @@ Revision history for hermes-claude-code-sessions
   - List the Claude Code sessions of a project entry, start one in the
     background and stop or remove one by its short id. Sessions in a Claude
     Code worktree of an entry's folder are listed under that entry and reached
-    by it.
+    by it. An entry whose path is a link finds the sessions of its real folder
+    (not on Windows hosts).
   - Read the latest assistant replies of a session from its transcript on the
     machine (found by session id when it lies in another project folder, as
     with a worktree), and choose the target session: the only one, none, or a
-    list to ask back when several match and none was named. A send without a
-    named session does not go to a session Hermes started for another
+    list to ask back when several match and none was named. A send or stop by
+    entry or folder alone does not reach a session Hermes started for another
     conversation: it answers ambiguous and names it.
   - Remote commands work on machines whose login profile prints text
     (motd, nvm or conda banners): that output no longer lands in the
@@ -31,7 +32,10 @@ Revision history for hermes-claude-code-sessions
     message sits raw between BEGIN/END hccs-msg-<16hex> marker lines, the
     check that it arrived forgives CRs and trailing line breaks, and stray
     SendMessage calls (notify_when_idle subscriptions to other sessions
-    included) are reported in Delivery.error.
+    included) are reported in Delivery.error. When the messenger ends before
+    its turn does (the local ssh dies, say) and nothing confirms the send,
+    send answers unknown: the message may have arrived, and Hermes reads the
+    result or asks before it sends again.
   - Three Hermes tools in the toolset claude_code_sessions, claude_hosts,
     claude_sessions and claude_inbox, each with a required action,
     synchronous, returning JSON. The hosts live in
@@ -270,19 +274,20 @@ Revision history for hermes-claude-code-sessions
     plain lines. Image tags in a name or folder are broken on every surface.
   - Sessions page: work in an open session. Send delivers what you typed as
     your own words and shows the reply; a message that did not demonstrably go
-    out is reported and keeps your text. Stop session asks first in a dialog
-    naming id, name and folder. Open permission requests of sessions Hermes
-    started stand above the message box and can be allowed (after a dialog) or
-    denied with a reason; a plan to approve is shown whole up to 16 KB, an
-    input or a longer plan kept only in part is named as cut, a question of
-    the session is answered in a text field, and a request that no longer
-    waits is reported. When the list of requests changes, Deny and Answer
-    pause for half a second, dimmed, so a click never hits the neighbour. The
-    Allow dialog shows the text unchanged and left-aligned, scrolls it inside
-    the dialog and says when there is more. Followed and foreign sessions get
-    no such buttons. In the Allow and Stop dialogs Enter and Space answer the
-    button that has the focus, and a held key presses none. Errors are shown
-    in the backend's words. Not exercised on Windows.
+    out, or only may have arrived, is reported as such and keeps your text.
+    Stop session asks first in a dialog naming id, name and folder. Open
+    permission requests of sessions Hermes started stand above the message box
+    and can be allowed (after a dialog) or denied with a reason; a plan to
+    approve is shown whole up to 16 KB, an input or a longer plan kept only in
+    part is named as cut, a question of the session is answered in a text
+    field, and a request that no longer waits is reported. When the list of
+    requests changes, Deny and Answer pause for half a second, dimmed, so a
+    click never hits the neighbour. The Allow dialog shows the text unchanged
+    and left-aligned, scrolls it inside the dialog and says when there is
+    more. Followed and foreign sessions get no such buttons. In the Allow and
+    Stop dialogs Enter and Space answer the button that has the focus, and a
+    held key presses none. Errors are shown in the backend's words. Not
+    exercised on Windows.
   - Sessions page: a followed or foreign session that waits shows the
     command to attach to it from a terminal (ssh -t, quoted for the shell
     of the machine Hermes runs on; under PowerShell every word but the

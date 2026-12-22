@@ -164,12 +164,14 @@ class _MarkedStream:
     """A text stream that hides everything up to and including the marker line.
 
     If the stream ends without the marker, the held-back text is given out unchanged.
+    `marker_seen`: the marker came, so the remote side did start (k155).
     """
 
     def __init__(self, stream, marker: str):
         self._stream = stream
         self._marker = marker
         self._started = False
+        self.marker_seen = False
         self._ready = []  # lines to give out first (reversed)
 
     def _fill(self):
@@ -178,7 +180,7 @@ class _MarkedStream:
         held = []
         for line in self._stream:
             if line.rstrip("\r\n") == self._marker:
-                self._started = True
+                self._started = self.marker_seen = True
                 return
             held.append(line)
         self._started = True  # end of output, no marker: everything is the command's

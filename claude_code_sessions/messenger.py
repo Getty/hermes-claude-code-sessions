@@ -18,6 +18,13 @@ instruction hands the message over raw between two marker lines, so the model ha
 decode. Any other SendMessage of the messenger is recorded and named in `Delivery.error`; a
 confirmed send stays `sent=True`.
 
+Nor is "not sent" assumed (k155): a messenger whose output or run ended before its turn did (the local ssh
+died, close() or the deadline came first), without a confirmed send or a reply, leaves `Delivery.unknown`
+True: the message may have arrived. That holds after a SendMessage reported as failed too, for it may have
+been retried. Only a process that ended by itself with an exit code above 0 before any stream-json event
+(ssh refused, command missing) counts as having sent nothing; not with ssh's own 255 once the remote side's
+marker line was read: then the connection stood and dropped.
+
 Known limits:
 - Claude Code 2.1.339 does not emit the `[Cross-session idle notice]` in the stream-json output;
   the messenger's model receives it, the stream does not show it. The idle rule in `StreamWatch`
@@ -27,6 +34,8 @@ Known limits:
   because the EOF travels through ssh and `claude -p` ends on it.
 - The reply is matched on `origin.name == target`. Claude Code reports the target's plain name
   there, so a target given with a ` [ref]` suffix would never match.
+- A local ssh killed on Windows can end with a small positive exit code. Before the first event that looks like
+  claude failing by itself, so it counts as not sent although the message may have arrived.
 """
 from __future__ import annotations
 
@@ -48,6 +57,8 @@ IDLE_NOTICE = "[Cross-session idle notice]"
 # How long close() waits for the messenger to end after stdin is closed, and after terminate.
 CLOSE_WAIT_S = 5.0
 KILL_WAIT_S = 2.0
+# How long close() waits for the exit code of a messenger whose output has ended.
+EXIT_WAIT_S = 1.0
 # How much of the messenger's stderr is kept for an error message.
 STDERR_KEEP = 4000
 
@@ -95,6 +106,7 @@ class Delivery:
     reply: Reply | None
     idle: bool
     error: str | None
+    unknown: bool = False  # not confirmed, but it may have arrived (k155)
 
 
 def _text(content) -> str:
@@ -202,7 +214,10 @@ class DeliveryHandle:
         self._feed_lock = threading.Lock()
         self._close_lock = threading.Lock()
         self._finish = threading.Event()  # reply, idle, turn ended unsent, end of output: close now
+        self._output_ended = threading.Event()
         self._closed = threading.Event()
+        self._events = False              # a stream-json event was read
+        self._own_exit: int | None = None  # the exit code when it ended before close() did anything
         self._delivery: Delivery | None = None
         self._stderr: list[str] = []
         self._readers = [threading.Thread(target=self._read_stdout, daemon=True),
@@ -219,6 +234,8 @@ class DeliveryHandle:
                 except ValueError:
                     continue
                 with self._feed_lock:
+                    if isinstance(event, dict) and "type" in event:
+                        self._events = True
                     try:
                         self._watch.feed(event)
                     except Exception:  # one odd event must not end the reading
@@ -229,6 +246,7 @@ class DeliveryHandle:
         except Exception:  # pipe closed under us by close(), or worse: the handle still closes
             pass
         finally:
+            self._output_ended.set()
             self._finish.set()
 
     def _read_stderr(self):
@@ -258,6 +276,12 @@ class DeliveryHandle:
             if self._delivery is not None:
                 return self._delivery
             self._finish.set()
+            if self._output_ended.is_set():  # it is ending: its own exit code comes in a moment
+                try:
+                    self._proc.wait(EXIT_WAIT_S)
+                except subprocess.TimeoutExpired:
+                    pass
+            self._own_exit = self._proc.poll()
             try:
                 self._proc.stdin.close()
             except (OSError, ValueError):
@@ -280,9 +304,16 @@ class DeliveryHandle:
 
     def _result(self) -> Delivery:
         watch = self._watch
+        # 255 is ssh's own failure: after the marker line the connection stood, then dropped.
+        dropped = self._own_exit == 255 and getattr(self._proc.stdout, "marker_seen", False)
+        refused = not self._events and self._own_exit is not None and self._own_exit > 0 and not dropped
+        unknown = (watch.sent is not True and watch.reply is None and not watch.turn_ended_unsent
+                   and not refused)
         error = None
         if watch.sent is False:
             error = "SendMessage to %s failed" % watch.target
+            if unknown:
+                error += ", then the messenger ended in the middle of its turn"
         elif watch.sent is None and watch.turn_ended_unsent:
             error = "no send confirmed to %s: the messenger's turn ended" % watch.target
         elif watch.sent is None:
@@ -297,7 +328,8 @@ class DeliveryHandle:
             note = "the messenger made other SendMessage calls, to: %s" % ", ".join(
                 json.dumps(to, ensure_ascii=False) for to in watch.stray)
             error = note if error is None else error + "; " + note
-        return Delivery(sent=watch.sent is True, reply=watch.reply, idle=watch.idle, error=error)
+        return Delivery(sent=watch.sent is True, reply=watch.reply, idle=watch.idle, error=error,
+                        unknown=unknown)
 
 
 def start_delivery(remote: Remote, target: str, message: str, *, command: str,

@@ -8,15 +8,18 @@ does that), but `permission_mode` must be a known mode.
 from __future__ import annotations
 
 import json
+import logging
 import re
 import secrets
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
 from . import remote as _remote
 from .paths import is_drive_path, norm_windows
 from .registry import PERMISSION_MODES, Entry
 from .remote import Remote
+
+log = logging.getLogger(__name__)
 
 WORKTREES = "/.claude/worktrees/"  # below a project's folder: where Claude Code makes its worktrees (k59)
 
@@ -126,6 +129,35 @@ def remote_home(remote: Remote) -> str:
     return home
 
 
+# $@ = folders (`~` and `~/...` below the home). For each its real path and a newline, nothing when it cannot
+# be entered, then a NUL.
+_REAL_FOLDERS = r"""
+for p; do
+  case $p in "~") p=$HOME ;; "~/"*) p=$HOME/${p#"~/"} ;; esac
+  (cd -P -- "$p" 2>/dev/null && pwd -P)
+  printf '\0'
+done
+"""
+
+
+def real_folders(remote: Remote, entries: Iterable[Entry], *, timeout: float = 15) -> dict[str, str] | None:
+    """entry path -> its real folder on the host, links resolved (k156), in one call for all `entries`. A path
+    that leads to no folder is left out. A failure is a log line and None. {} for a Windows host: what resolving
+    gives there is not measured."""
+    paths = list(dict.fromkeys(e.path for e in entries))
+    if remote.os == "windows" or not paths:
+        return {}
+    try:
+        done = _remote.run(remote, ["bash", "-c", _REAL_FOLDERS, "_", *paths], timeout=timeout)
+        found = done.out.split("\0")
+        if done.rc != 0 or len(found) != len(paths) + 1:
+            raise SessionError("exit %d: %s" % (done.rc, _output(done)[:300]))
+    except Exception as exc:
+        log.warning("claude_code_sessions: resolving the entries' folders on %s failed: %s", remote.host, exc)
+        return None
+    return {path: real.removesuffix("\n") for path, real in zip(paths, found) if real.startswith("/")}
+
+
 def _norm(path: str) -> str:
     return path.rstrip("/") or "/"
 
@@ -141,43 +173,61 @@ def _windows_folder(path: str | None) -> str | None:
         return None
 
 
-def _claim(entry: Entry, cwd: str | None, home: str | None) -> int:
+def _claim(entry: Entry, cwd: str | None, home: str | None, real: Mapping[str, str] = {}) -> int:
     """How specific `entry` claims a session with this cwd: the length of its folder's path when the cwd is
     that folder, or a worktree Claude Code made for it (`<folder>/.claude/worktrees/<name>`) or a folder
     below one (k59); 0 when it does not. A Windows entry (`C:/...`, or `~/...` with a home of that form) takes
-    the cwd in any drive spelling and ignores case; a posix one compares exactly. Paths only, no host is asked."""
+    the cwd in any drive spelling and ignores case; a posix one compares exactly.
+
+    The folder is the entry's path as text and, when `real` (`real_folders`) names one for it, its real folder:
+    Claude Code reports the real folder as cwd, also for a session started through a link (k156). Nothing is
+    asked here. The caller asks the host only when an entry claims no session as text (`needs_real`); whoever
+    acts on the session found (send, stop, remove, result, follow) asks anew each time, since a link can move;
+    only the overview keeps an answer, for a limited time."""
     path = entry.path
     if path == "~" or path.startswith("~/"):
-        if not home:
-            return 0
-        path = (home.rstrip("/\\") if is_drive_path(home) else _norm(home)) + path[1:]
-    if is_drive_path(path):
-        want, have = _windows_folder(path), _windows_folder(cwd)
+        path = (home.rstrip("/\\") if is_drive_path(home) else _norm(home)) + path[1:] if home else None
+    return max(_covers(path, cwd), _covers(real.get(entry.path), cwd))
+
+
+def _covers(folder: str | None, cwd: str | None) -> int:
+    """The length of `folder`'s path when `cwd` is it or in a worktree of it, else 0."""
+    if folder is None:
+        return 0
+    if is_drive_path(folder):
+        want, have = _windows_folder(folder), _windows_folder(cwd)
     else:
-        want, have = _norm(path), _norm(cwd) if cwd is not None else None
+        want, have = _norm(folder), _norm(cwd) if cwd is not None else None
     if want is None or have is None:
         return 0
     return len(want) if have == want or have.startswith(want.rstrip("/") + WORKTREES) else 0
 
 
+def needs_real(entries: Iterable[Entry], sessions: list[SessionInfo], home: str | None = None) -> bool:
+    """Whether one of `entries` (all of the sessions' host) claims none of `sessions` as text: its path may be
+    a link."""
+    return bool(sessions) and any(not any(_claim(e, s.cwd, home) for s in sessions) for e in entries)
+
+
 def sessions_for(entry: Entry, sessions: list[SessionInfo], home: str | None = None,
-                 others: Iterable[Entry] = ()) -> list[SessionInfo]:
+                 others: Iterable[Entry] = (), real: Mapping[str, str] = {}) -> list[SessionInfo]:
     """The sessions of the entry: those in its folder or in a worktree of it (`_claim`), without the ones
     that a more specific entry of the same host among `others` has (its folder is that worktree)."""
     rivals = [e for e in others if e.host == entry.host]
     out = []
     for s in sessions:
-        own = _claim(entry, s.cwd, home)
-        if own and all(_claim(e, s.cwd, home) <= own for e in rivals):
+        own = _claim(entry, s.cwd, home, real)
+        if own and all(_claim(e, s.cwd, home, real) <= own for e in rivals):
             out.append(s)
     return out
 
 
-def owner(entries: Iterable[Entry], session: SessionInfo, home: str | None = None) -> Entry | None:
+def owner(entries: Iterable[Entry], session: SessionInfo, home: str | None = None,
+          real: Mapping[str, str] = {}) -> Entry | None:
     """The one entry of `entries` (all of the session's host) it is shown under: the most specific, the first
     of equals; None when it belongs to none."""
-    best = max(entries, key=lambda e: _claim(e, session.cwd, home), default=None)
-    return best if best is not None and _claim(best, session.cwd, home) else None
+    best = max(entries, key=lambda e: _claim(e, session.cwd, home, real), default=None)
+    return best if best is not None and _claim(best, session.cwd, home, real) else None
 
 
 def new_session_name(entry_name: str) -> str:
