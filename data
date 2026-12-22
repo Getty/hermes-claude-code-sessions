@@ -1,0 +1,27 @@
+---
+claimed_at: 2026-12-22T07:13:54Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T07:14:01Z
+created: 2026-12-08T12:02:21Z
+id: 51
+priority: low
+started: 2026-12-22T05:30:12Z
+status: done
+tags:
+- tools
+title: claude_sessions result rejects host + session that stop and remove accept
+updated: 2026-12-22T07:14:01Z
+---
+
+Real Hermes run (k31): result with host and session returns "entry oder host und path angeben", while stop and remove accept host + session. Done: result accepts the same addressing as stop/remove, or the skill says why not; make test green.
+
+Seen again in k79 (Windows target, localhost): result by host + session rejected. (Duplicate k91 archived.)
+
+2026-12-22 05:40 Step 1 (test-writer): holds at HEAD. Red: test_tools.py test_result_by_host_and_session, test_result_of_a_session_the_host_does_not_list_is_not_found, test_result_with_a_host_alone_is_rejected_and_names_the_ways (8 red cases, 1 guard). Next: build.
+
+2026-12-22 05:48 Step 2 (worker): built. result resolves through _managed: entry, host + path or host + session; not listed -> not_found. Schema text and SKILL.md updated. test_tools, test_skill, contract tests green.
+
+2026-12-22 06:01 Step 3 (test-writer): block 1 cases passed again, also under load; nothing added. Not exercised on Windows.
+
+2026-12-22 07:13 Committed as 12de871 after review; full suite on that tree: 2685 pytest passed, 0 skipped, 149 node. Not exercised on Windows. Not pushed.
