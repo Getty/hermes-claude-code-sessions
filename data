@@ -1,0 +1,21 @@
+---
+class: standard
+completed: 2026-12-22T14:26:23Z
+created: 2026-12-20T00:25:08Z
+id: 105
+priority: medium
+started: 2026-12-22T14:21:36Z
+status: done
+tags:
+- tests
+- acceptance
+title: 'Live acceptance test: fake judge does not read judge.py''s tool line since
+  k42'
+updated: 2026-12-22T14:26:30Z
+---
+
+Found in the k88 live check (agentdev k39). tests/live/test_acceptance.py is red at step 4 at 54561ca: its fake judge reads the tool name with ^Werkzeug: (.*)$, but claude_code_sessions/judge.py:70 now writes Werkzeug (JSON-Zeichenkette): "Bash" (k42), so the fake judge doubts the touch request and the scenario stops before send. Reproduced twice with the unmodified test. Fix the fake judge to the current prompt format; the scenario is the Linux stand-in for the Windows acceptance handbook (k103). Check: HCCS_LIVE=1 pytest tests/live/test_acceptance.py green, make test.
+
+2026-12-22 14:21 Done in tests/live/test_acceptance.py, uncommitted: the fake judge reads the line 'Werkzeug (JSON-Zeichenkette)' and decodes the name. Offline check against judge._prompt: old pattern matches nothing, new one yields Bash. HCCS_LIVE=1 test_acceptance.py 1 passed (all 8 steps, one judged request, allow); make test 3016 passed plus 334 desktop tests. Not exercised on Windows.
+
+2026-12-22 14:26 Committed as 89742fe (local, not pushed). Review passed by hccs-reviewer.
