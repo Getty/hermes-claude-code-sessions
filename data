@@ -1,0 +1,26 @@
+---
+claimed_at: 2026-12-22T07:13:29Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T07:13:35Z
+created: 2026-12-09T00:39:01Z
+id: 82
+priority: low
+started: 2026-12-22T05:29:59Z
+status: done
+tags:
+- sessions
+- start
+title: start reports ok for a session that dies because its --settings file is missing
+updated: 2026-12-22T07:13:35Z
+---
+
+Found live on the Windows test VM (k77 step 2): with --settings pointing at a missing file, claude --bg still prints a session id, then the session crashes before init ("Settings file not found"), and start reports ok for a dead session. start could check the hook settings file exists before starting, or look at the session state once after the start. Check: make test.
+
+2026-12-22 05:40 Step 1 (test-writer): holds at HEAD. RECORDED, Linux, Claude Code 2.1.354, claude --bg with a missing --settings file: exit 0, prints 'backgrounded · <id> · <name>'; at once and still 17 s later 'claude logs <id>' exits 1, stderr "Couldn't read logs for <id> — session not found — it may have already ended"; 'claude agents --json' (what the plugin lists) omits it; '--all' shows state failed. 'Settings file not found' appears in NONE of these, only in Claude Code's ~/.claude/jobs/<id>/state.json 'detail' and daemon.log. So the logs-text signal alone does not work here; tests pin: logs fail AND a successful listing lacks the id -> error, not tracked (plus logs holding the settings line AND not listed). Probe session removed. Red: tests/unit/test_tools.py (2 red, 3 guards). Open: whether to read state.json detail to name the real cause.
+
+2026-12-22 05:47 Step 2 (worker): built. tools.start reads the logs first; unreadable, or showing 'Settings file not found', costs one listing; id missing there -> error with id and the text from the logs, not tracked. track/ensure now come after that check: a permission request in between stays in the spool (hook waits up to 600 s), the watcher takes it on its next pass. state.json is not read. test_tools green (489).
+
+2026-12-22 06:01 Step 3 (test-writer): added test: a healthy start makes no listing call after sessions.start. Passed; mutation caught. Not exercised on Windows.
+
+2026-12-22 07:13 Committed as 12de871 after review; full suite on that tree: 2685 pytest passed, 0 skipped, 149 node. Not exercised on Windows. Not pushed.
