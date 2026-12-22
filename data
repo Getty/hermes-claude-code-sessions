@@ -1,0 +1,24 @@
+---
+claimed_at: 2026-12-22T11:59:11Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T11:59:18Z
+created: 2026-12-20T13:23:44Z
+id: 124
+priority: low
+started: 2026-12-22T11:21:12Z
+status: done
+tags:
+- registry
+- windows
+title: 'Registry: a CRLF hosts file is saved with mixed line endings'
+updated: 2026-12-22T11:59:18Z
+---
+
+Found in k107 (worker, reproduced on Linux). registry.save_host / save_entry on a registry file with CRLF endings writes comment lines with CRLF and all other lines with LF: ruamel keeps the CR inside comment tokens; registry.py reads raw bytes and writes with newline="\n". The file still loads. Decide: all LF or keep the file own ending; red test first (write SAMPLE with CRLF bytes, save_host, one consistent line ending). Check: make test.
+
+2026-12-22 11:02 Test step (draft): holds. test_registry_crlf.py red (CRLF cases). Also seen: registry.remove_entry of the last entry under a comment writes invalid YAML (no caller in the package today).
+
+2026-12-22 11:29 Worker: registry._write keeps CRLF when every line of the file has it, else LF. remove_entry of the last entry under a comment writing invalid YAML is untouched (no caller). All unit and contract test files green, one process per file (not make test). Hermes v1.0.7 364f6582. Not exercised on Windows. No commit yet.
+
+2026-12-22 11:59 Committed in ee63913 (reviewed; make test: 2853 pytest, 0 skipped, 334 node). Not exercised on Windows.
