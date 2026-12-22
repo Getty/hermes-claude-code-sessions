@@ -1,0 +1,14 @@
+---
+class: standard
+created: 2026-12-22T07:16:04Z
+id: 143
+priority: low
+status: backlog
+tags:
+- desktop
+- transcript
+title: 'Sessions page: make the history fast and complete in the long run'
+updated: 2026-12-22T07:16:04Z
+---
+
+The maintainer on 2026-12-22 about showing 10 instead of 100 messages: we will see how to optimise it in the long run. Open: older messages past the cap of 100, reading backwards from a mark instead of reading the tail again, less over ssh. Not to be built before a decision.
