@@ -1,0 +1,24 @@
+---
+class: standard
+completed: 2026-12-22T14:26:37Z
+created: 2026-12-20T11:28:23Z
+id: 115
+priority: low
+started: 2026-12-22T12:01:44Z
+status: done
+tags:
+- tests
+title: Live page-actions test races on idle; no page-side test for the k64 answered
+  marker
+updated: 2026-12-22T14:26:44Z
+---
+
+Found in the second review of k109 (k100). (1) tests/live/test_page_actions_live.py:112-114 stops waiting at the first status idle and then reads agents() again; a fresh --bg session can go idle then busy before its first turn, so the test fails before reaching the plugin (seen once in three runs). Check the status from the same read that ended the loop, or wait for a stable idle. (2) tests/unit/test_page_actions.py never sends to an asking session, so swapping the marker and close() order in claude_code_sessions/tools.py _deliver on the page path would go unnoticed. Check: make test, make test-live.
+
+2026-12-22 12:05 Part 2 done (tests/unit): page send to an asking session, marker only when close() confirms the send; the close_did_not_send case is red on a copy with marker and close() swapped in tools._deliver, green on the tree. Part 1 (live test race) not touched by this step.
+
+2026-12-22 13:49 Part 2 done in commit 2dd87b9, part 1 open.
+
+2026-12-22 14:21 Part 1 done in tests/live/test_page_actions_live.py, uncommitted: the wait loop asserts on the status from the read that ended it. HCCS_LIVE=1 1 passed before and after the change; the race is intermittent and was not reproduced, so there is no red run for it. make test 3016 passed plus 334 desktop tests. Part 2 was done in 2dd87b9. Not exercised on Windows.
+
+2026-12-22 14:26 Both parts done: part 2 in 2dd87b9, part 1 in 89742fe (local, not pushed). Review passed by hccs-reviewer.
