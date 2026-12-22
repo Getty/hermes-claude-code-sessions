@@ -552,7 +552,15 @@ const write = async (page, name, value) => {
 }
 const SURFACES = {
   'the overview': async message => shows((await openPage({ rest: failing(message) })).page, DETAIL),
-  'the first read of a conversation': async message => shows((await open({ read: failing(message) })).page, DETAIL),
+  'the first read of a conversation': async message => {
+    // k153: the backend's words are folded away in a closed <details>, not on the screen.
+    const { page } = await open({ read: failing(message) })
+    const text = visibleText(page)
+    assert.ok(!text.includes(DETAIL), `the raw error is on the screen: ${text}`)
+    assert.ok(!/502|"detail"|[{}]|invoking remote method/.test(text), `raw error on the page: ${text}`)
+    const folded = page.elements().find(e => e.type === 'details' && page.text(e).includes(DETAIL))
+    assert.ok(folded && !folded.props.open, 'the detail is not in a closed <details>')
+  },
   'an older read': async message => {
     const { page } = await open({
       read: q => (q.get('messages') === '10' ? answer([U(5, 'newest')], 5, { more: true }) : failing(message)())

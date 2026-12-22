@@ -221,7 +221,11 @@ sieht keinen dieser Dialoge.
 `pid`, `status` (`busy`, `idle`, `waiting`), `waitingFor` (z. B. `"permission prompt"`). Das
 Plugin verträgt fehlende Felder. Zuordnung zu Einträgen über `cwd`: der Ordner des Eintrags oder ein Worktree
 von Claude Code darin (`.claude/worktrees/<name>` und darunter), der genaueste Eintrag gewinnt (k59); Sitzungen
-außerhalb aller Einträge werden ebenfalls gezeigt.
+außerhalb aller Einträge werden ebenfalls gezeigt. Claude Code nennt als `cwd` immer den echten Ordner. Trifft ein
+Eintrag als Text keine Sitzung, fragt das Plugin den Rechner in einem Aufruf nach den echten Ordnern seiner Einträge
+und ordnet auch danach zu (k156). `send`, `result`, `stop` und `remove` fragen dabei jedes Mal neu, damit ein
+umgesetzter Link nicht zur Sitzung des alten Ordners führt; nur die Übersicht merkt sich die Antwort 60 s (§6.9).
+Windows-Rechner bleiben beim Textvergleich, dort ist das Auflösen nicht gemessen.
 
 ### 6.3 Schreiben: Bote pro Nachricht [Entscheidung]
 
@@ -232,7 +236,8 @@ außerhalb aller Einträge werden ebenfalls gezeigt.
    Die Skill des Plugins sagt Hermes das.
 3. **Ja, mehrere**: Hermes wählt, an welche (Parameter); ohne Angabe fragt das Werkzeug zurück.
    Das gilt auch für eine einzige Sitzung, die Hermes für eine andere Unterhaltung gestartet hat: Eine Nachricht an
-   eine beendete Sitzung soll nicht in einer späteren im selben Ordner landen (k75).
+   eine beendete Sitzung soll nicht in einer späteren im selben Ordner landen (k75). `stop` ohne `session` hält es
+   ebenso (k154).
 4. **Ja**: Bote starten, auf demselben Rechner per ssh, als
    `claude -p --input-format stream-json --output-format stream-json --verbose --replay-user-messages`
    mit kleinem Modell, `--permission-mode dontAsk`, `--allowedTools SendMessage,ListAgents`,
@@ -248,7 +253,12 @@ außerhalb aller Einträge werden ebenfalls gezeigt.
 5. Auftrag an den Boten: `SendMessage` an den Namen der Zielsitzung mit der Nachricht, danach
    `notify_when_idle` auf dieselbe Sitzung.
 6. Das Plugin prüft im Stream den tatsächlichen `tool_use` (Empfänger, Text) und das
-   `tool_result` (`"success":true`); sonst Fehler an Hermes, nie „gesendet" auf Verdacht.
+   `tool_result` (`"success":true`); sonst Fehler an Hermes, nie „gesendet" auf Verdacht. Auch „nicht
+   gesendet" nie auf Verdacht (k155): Endet der Bote, bevor sein Zug zu Ende ist (das lokale ssh stirbt, die Frist
+   läuft ab), heißt das Ergebnis `unknown`, die Nachricht kann angekommen sein, und Hermes liest erst `result`, bevor
+   es erneut sendet. `not_sent` bleibt für einen beendeten Zug ohne bestätigtes Senden und für einen Boten, der ohne
+   ein einziges Ereignis von selbst mit Fehler endete (ssh abgelehnt, Befehl fehlt); stand die Verbindung schon (die
+   Startmarke kam an) und endet ssh dann mit 255, ist es `unknown`.
 7. Warten auf eine Peer-Nachricht im Stream: Ereignis `type: "user"` mit
    `origin.kind == "peer"`, `origin.name`, `origin.body`, `origin.msg_id`, `origin.from`. Die
    Untätig-Meldung (`[Cross-session idle notice] …`) der Zielsitzung erscheint in Claude Code
@@ -258,8 +268,8 @@ außerhalb aller Einträge werden ebenfalls gezeigt.
 8. Antwort an Hermes, stdin schließen, Bote endet. Nach der Frist endet er ohnehin; spätere
    Antworten liest Hermes aus dem Transkript der Zielsitzung (§6.7).
 9. **Die Zielsitzung ist weg (k58):** Läuft die Wartezeit von `send` ohne Antwort ab, listet es
-   einmal nach; fehlt das Ziel, sagt das Ergebnis es (`sent` mit Hinweis, `not_sent`, wenn das Senden
-   nie bestätigt war), und der Bote wird geschlossen. Einen übernommenen Boten beendet der Watcher,
+   einmal nach; fehlt das Ziel, sagt das Ergebnis es (`sent` mit Hinweis; `not_sent` oder `unknown`, wenn das
+   Senden nie bestätigt war), und der Bote wird geschlossen. Einen übernommenen Boten beendet der Watcher,
    sobald eine nach der Übernahme begonnene, gelungene Liste das Ziel nicht mehr zeigt, und meldet es
    einmal (`no_reply`; `error`, wenn das Senden nie bestätigt war). Eine beim Schließen gefundene
    Antwort zählt weiter als Antwort; eine misslungene Liste beendet nichts.
@@ -627,7 +637,8 @@ Watcher bleibt, wie er ist; er fragt nur seine Rechner ab, und die Seite braucht
 wiederverwendet. Grund: die Vorgabe aus §2 (keine Kosten, wenn nichts geschieht) gilt auch für die
 Seite; 10 s reichen, um „wartet auf Freigabe" zu sehen, ohne die Rechner zu belasten. Das Mitlesen eines
 Transkripts nimmt eine Liste, die höchstens 10 s alt ist; fehlt die Sitzung darin, wird einmal neu gefragt, bevor es
-404 gibt (k113). Ein offener Socket folgt einem Neuladen des Plugins und stößt das Abfragen wieder an (k121); ein
+404 gibt (k113). Die echten Ordner der Einträge (k156, §6.2) fragt die Übersicht höchstens alle 60 s, mit 5 s Frist
+innerhalb der Frist des Rechners; misslingt das, gilt die letzte gute Antwort weiter. Ein offener Socket folgt einem Neuladen des Plugins und stößt das Abfragen wieder an (k121); ein
 Entladen hält nur die Abfragen des eigenen Profils an, auch wenn es nicht das Startprofil ist (k122, k146).
 
 **Push.** Der Backend-Teil schickt die ganze Übersicht über `ctx.socket('/events')` (eine
@@ -654,7 +665,9 @@ als HTML, keine Links oder Bilder daraus.
 (`transcript.py`, über ssh), Nachrichten des Nutzers und des Assistenten als Text, Werkzeugaufrufe
 nur mit Namen. Die Seite holt beim Öffnen die letzten 200 Einträge und danach nur, was hinzugekommen
 ist (ab einer Zeilenmarke), angestoßen durch die Übersicht (die Sitzung hat sich geändert) und, solange
-sie `working` ist, alle 5 s. Kein Mitlesen ohne geöffnete Sitzung.
+sie `working` ist, alle 5 s. Kein Mitlesen ohne geöffnete Sitzung. Eine Sitzung, die vor ihrer ersten Nachricht wartet,
+hat noch kein Transkript: Das ist kein Fehler, die Seite zeigt „No messages yet“ und worauf sie wartet (k153). Ein
+echter Lesefehler zeigt einen Satz, die Einzelheiten aufklappbar und „Retry“.
 
 **Darin arbeiten (k109).** Alle Aktionen sind `POST` (mit Gate kommt ein fremder Cookie-`GET` durch,
 §8f.2) und laufen über dieselben Funktionen wie die Werkzeuge:
@@ -663,8 +676,8 @@ sie `working` ist, alle 5 s. Kein Mitlesen ohne geöffnete Sitzung.
   `user_said` (§6.3a, k69). Kein Dialog: Tippen und Klicken sind die Handlung. Kommt die Antwort
   nicht innerhalb der Frist des Boten, wird der Bote geschlossen, und die Seite meldet, was sein
   Schließen ergibt: „beantwortet" mit der Antwort, „gesendet" nur, wenn die Nachricht nachweislich
-  hinausging, sonst „nicht gesendet" (der getippte Text bleibt dann im Eingabefeld; §6.3: nie
-  „gesendet" auf Verdacht). Anders als beim Werkzeug übernimmt der Watcher den Boten nicht, weil eine
+  hinausging, „kann angekommen sein", wenn der Bote vor dem Ende seines Zuges endete (k155), sonst „nicht
+  gesendet" (in beiden Fällen bleibt der getippte Text im Eingabefeld; §6.3: nie „gesendet" auf Verdacht). Anders als beim Werkzeug übernimmt der Watcher den Boten nicht, weil eine
   Seite keine Unterhaltung hat, die er wecken könnte. Eine späte Antwort steht im Transkript, das die
   Seite mitliest. Die Seite wartet auf `/send` länger als die Vorgabe des SDK (30 s), damit eine
   gesendete Nachricht nicht als Fehler erscheint und nochmals gesendet wird.
@@ -1081,8 +1094,8 @@ eine Sitzung stoppen, die Hermes nicht gestartet hat (k39; auch eine verfolgte, 
 Projekt-MCP-Server festlegen (k68, §6.1). Die Rückfrage zu `stop` und `remove` nennt Kennung,
 Namen und Ordner der Sitzung. Die zu `start` nennt Rechner, Ordner, Befehl (ein `claude_with_*`
 gibt die Arbeit an einen anderen Anbieter), Modus und das Modell, wenn eines gesetzt ist (k98).
-Frei: auflisten, schreiben, Ergebnis lesen, eine Sitzung verfolgen und loslassen (§6.8), eine von Hermes gestartete Sitzung stoppen, normal
-starten, wenn ein Auftrag es verlangt.
+Frei: auflisten, schreiben, Ergebnis lesen, eine Sitzung verfolgen und loslassen (§6.8), eine von Hermes gestartete Sitzung stoppen
+(die einer anderen Unterhaltung nur mit `session`, k154), normal starten, wenn ein Auftrag es verlangt.
 
 Wie bestätigt wird **[Entscheidung, k50]**: Im Live-Lauf setzte das Modell `confirm: true` im
 selben Zug, in dem der Nutzer fragte; eine Konvention reicht nicht. Das Ja ist Hermes' eigene

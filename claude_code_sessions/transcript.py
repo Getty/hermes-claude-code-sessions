@@ -43,6 +43,10 @@ class TranscriptError(Exception):
     """The transcript could not be read on the host (missing file, tail failed)."""
 
 
+class _NoTranscript(TranscriptError):
+    """The session has no transcript on the host, and every folder it could lie in was searched."""
+
+
 def project_dir_name(cwd: str) -> str:
     """The folder name Claude Code uses for a working directory: every character outside
     [A-Za-z0-9-] (`/`, `.`, `_`, space, non-ASCII ...) becomes `-`."""
@@ -134,6 +138,25 @@ LINE_CAP = 256 * 1024   # bytes of one transcript line; the host sends a longer 
 ANSWER_BUDGET = 2 * 1024 * 1024   # UTF-8 bytes of an answer's JSON (ensure_ascii off); the oldest messages go first
 _CUT_LINE = "hccs-line-cut "   # never the start of a JSON line
 
+# Put after _FIND: with no transcript anywhere the only output is `_NO_FILE`. `[ -f ]` and the glob of _FIND say
+# "no" of a folder they may not search too, so that is looked at first and ends the read with an error, as do a
+# project folder that is a link to no reachable folder and a link of the transcript's name, which _FIND does not
+# follow (k153).
+_NO_FILE = "hccs-no-transcript"
+_MISSING = r'''if [ ! -f "$1" ]; then
+  p=.claude/projects
+  for d in .claude "$p" "$p"/*; do
+    case $d in
+      "$p"/*) [ ! -L "$d/${1##*/}" ] && { { [ ! -d "$d" ] && [ ! -L "$d" ]; } || [ -x "$d" ]; } ;;
+      *) [ -x "$d" ] || { [ ! -e "$d" ] && [ ! -L "$d" ]; } ;;
+    esac || { echo "cannot look for it in $d" >&2; exit 3; }
+  done
+  [ ! -d "$p" ] || [ -r "$p" ] || { echo "cannot list $p" >&2; exit 3; }
+  echo ''' + _NO_FILE + r'''
+  exit 0
+fi
+'''
+
 # One call does it all, so the line count and the lines agree: `wc -l` counts the complete lines (a last
 # line without a newline may be half written and is left for the next read), the first output line is
 # "<count> <first line sent>", then exactly the lines from there on. $2 is the mark (-1: none): from a mark
@@ -142,7 +165,7 @@ _CUT_LINE = "hccs-line-cut "   # never the start of a JSON line
 # line $4 instead (a widened first read). awk, in
 # the C locale so that length counts bytes, sends a line longer than $5 bytes as "$6<its bytes>": one line
 # for one line, the numbering stays. Git-Bash on a Windows host ships wc, tail, head and awk (gawk).
-_READ_LINES = _FIND + r'''n=$(wc -l < "$1") || exit 3
+_READ_LINES = _FIND + _MISSING + r'''n=$(wc -l < "$1") || exit 3
 n=$((n))
 e=$n
 if [ "$4" -gt 0 ]; then
@@ -166,6 +189,9 @@ def _read_lines(remote: Remote, session: SessionInfo, path: str, after: int, win
         raise TranscriptError("cannot read transcript of session %s on %s: %s"
                               % (session.id, remote.host, done.err.strip() or "read failed"))
     head, _, body = done.out.partition("\n")
+    if head.strip() == _NO_FILE:
+        raise _NoTranscript("cannot read transcript of session %s on %s: there is no such file"
+                            % (session.id, remote.host))
     found = _HEAD.fullmatch(head.strip())
     if found is None:
         raise TranscriptError("cannot read transcript of session %s on %s: unexpected answer %r"
@@ -533,13 +559,25 @@ def read_entries(remote: Remote, session: SessionInfo, after: int | None = None,
     bounded too: more than MAX_WINDOW lines past it (seen in the line count, before they travel), more than
     LAST_MESSAGES messages or an answer over ANSWER_BUDGET make it a reset. Every answer stays within
     ANSWER_BUDGET, the oldest messages dropped. A transcript that cannot be read raises TranscriptError.
+
+    A session without a transcript (it waits before its first message, k153) is no error: no entries, mark 0
+    and the key `missing` (True), which no other answer has. With `after` > 0 the file was there and is gone:
+    TranscriptError.
     """
-    path = _transcript_path(session)
     if after is not None and (isinstance(after, bool) or not isinstance(after, int) or after < 0):
         raise ValueError("invalid mark: %r" % (after,))
     if isinstance(messages, bool) or not isinstance(messages, int) or not 1 <= messages <= LAST_MESSAGES:
         raise ValueError("invalid number of messages: %r" % (messages,))
-    read = _read_lines(remote, session, path, -1 if after is None else after, FIRST_WINDOW)
+    missing = {"entries": [], "mark": 0, "reset": False, "omitted": False, "more": False, "missing": True}
+    if session.session_id is None and not after:
+        return missing
+    path = _transcript_path(session)
+    try:
+        read = _read_lines(remote, session, path, -1 if after is None else after, FIRST_WINDOW)
+    except _NoTranscript:
+        if after:
+            raise
+        return missing
     count, start, lines = read
     if after is not None and after <= count and count - after <= MAX_WINDOW:
         entries = _entries(lines, start)

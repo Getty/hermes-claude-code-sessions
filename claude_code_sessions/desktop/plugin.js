@@ -654,6 +654,7 @@ const EMPTY_VIEW = {
   messages: FIRST_MESSAGES, // what the last full answer was asked for
   more: false, // the backend has older ones a larger number would bring
   omitted: false, // older ones are missing, whether or not they can be had
+  missing: false, // the session has no transcript yet (k153)
   error: null,
   loaded: false
 }
@@ -671,12 +672,49 @@ function viewWith(view, data, full, messages) {
     // A full answer holds fewer entries than the view keeps: once some were dropped, none would come back.
     more: from.more === true && !dropped,
     omitted: from.omitted === true || dropped,
+    missing: data.missing === true,
     error: null,
     loaded: true
   }
 }
 
 const isAtEnd = el => el.scrollHeight - el.clientHeight - el.scrollTop <= AT_END_PX
+
+/** What a blocked session waits for, in the same reading as the tile's; '' when it does not say. */
+function waitsFor(session) {
+  const { word } = stateOf(session)
+  return { 'Needs your approval': 'an approval', 'Has a question': 'an answer' }[word] ?? text(session.waitingFor)
+}
+
+/** The conversation of a session that has no transcript yet, and what a waiting one waits for (k153). An
+ *  interactive session has no state: its status says that it waits, in the words of a blocked one. */
+function NoMessages({ session }) {
+  const asks = !!session && !session.state && session.status === 'waiting' && !!text(session.waitingFor)
+  if (!asks && session?.state !== 'blocked') return jsx(EmptyState, { title: 'No messages yet' })
+  const what = waitsFor({ ...session, state: 'blocked' })
+  return jsx(EmptyState, {
+    title: 'No messages yet',
+    description: what ? `It waits for ${what}.` : 'It is blocked and does not say why.'
+  })
+}
+
+/** A read that failed: the sentence, what the backend said behind "Details", and Retry. */
+function ReadError({ error, onRetry }) {
+  return jsxs('div', {
+    className: 'flex min-w-0 flex-col items-start gap-2',
+    children: [
+      jsx('p', { role: 'alert', className: FAILURE, children: 'The conversation could not be read.' }),
+      jsxs('details', {
+        className: 'w-full min-w-0',
+        children: [
+          jsx('summary', { className: `w-fit cursor-pointer ${QUIET} ${FOCUS}`, children: 'Details' }),
+          jsx(LogView, { className: 'mt-2 w-full', style: { maxHeight: '12rem' }, children: error })
+        ]
+      }),
+      jsx(Button, { variant: 'outline', size: 'sm', onClick: onRetry, children: 'Retry' })
+    ]
+  })
+}
 
 /** The conversation of one session, read from its transcript and read on while it changes. It starts at
  *  its end and keeps a reader who is at the end there when more arrives; one who scrolled up stays put. */
@@ -737,9 +775,10 @@ function Conversation({ ctx, host, id, session }) {
         .then(data => {
           if (r.gone) return
           if (isTranscript(data)) {
-            if (n) takeOlder(data, n)
-            else take(data)
-          } else if (n) throw new Error('unexpected answer') // a malformed answer from the mark changes nothing
+            if (!n) take(data)
+            else if (data.missing === true) throw new Error('the transcript is gone')
+            else takeOlder(data, n)
+          } else if (n || r.mark === null) throw new Error('unexpected answer') // from the mark it changes nothing
         })
         .catch(err => {
           if (r.gone) return
@@ -825,6 +864,11 @@ function Conversation({ ctx, host, id, session }) {
     setOlder({ pending: true, error: null })
     reader.current.showOlder(next)
   }
+  const retry = () => {
+    if (!reader.current) return
+    setView(v => ({ ...v, error: null })) // so that a Retry that fails again shows
+    reader.current.change()
+  }
   return jsx('div', {
     ref: box,
     onScroll: look,
@@ -835,7 +879,6 @@ function Conversation({ ctx, host, id, session }) {
       style: COLUMN,
       children: [
         !loaded && !error ? jsx(Loader, { className: 'size-12 self-center', label: 'Reading the conversation' }) : null,
-        !loaded && error ? jsx(ErrorState, { title: 'The conversation could not be read', description: error }) : null,
         next
           ? jsx(Button, {
               variant: 'ghost',
@@ -852,7 +895,8 @@ function Conversation({ ctx, host, id, session }) {
         older.error
           ? jsx('p', { role: 'alert', className: `text-center ${FAILURE}`, children: `The older messages could not be read: ${older.error}` })
           : null,
-        loaded && !blocks.length && !view.omitted ? jsx(EmptyState, { title: 'Nothing said yet.' }) : null,
+        loaded && view.missing ? jsx(NoMessages, { session }) : null,
+        loaded && !view.missing && !blocks.length && !view.omitted ? jsx(EmptyState, { title: 'Nothing said yet.' }) : null,
         blocks.length
           ? jsx('ol', {
               className: 'flex min-w-0 flex-col gap-6',
@@ -861,7 +905,7 @@ function Conversation({ ctx, host, id, session }) {
               )
             })
           : null,
-        loaded && error ? jsx('p', { role: 'alert', className: FAILURE, children: `Reading along failed: ${error}` }) : null
+        error ? jsx(ReadError, { error, onRetry: retry }) : null
       ]
     })
   })
@@ -924,6 +968,11 @@ function SendBox({ ctx, host, id }) {
           const result = data !== null && typeof data === 'object' ? data : {}
           if (result.status === 'not_sent') {
             setShown({ error: text(result.error) || 'Not sent.' })
+            return
+          }
+          if (result.status === 'unknown') {
+            // The backend's note is written for the model (k155).
+            setShown({ error: 'The message may have arrived. Check the conversation before you send it again.' })
             return
           }
           setDraft(d => (d === words ? '' : d))
@@ -1443,10 +1492,7 @@ function AttachCommand({ ctx, host, id, session }) {
     )
   }
 
-  // The same reading as the tile's.
-  const { word } = stateOf(session)
-  const waitsFor =
-    { 'Needs your approval': 'an approval', 'Has a question': 'an answer' }[word] ?? text(session.waitingFor)
+  const what = waitsFor(session)
   const { command, error } = got
   return jsxs('section', {
     className: 'flex min-w-0 flex-col gap-3 px-4 py-4',
@@ -1458,8 +1504,8 @@ function AttachCommand({ ctx, host, id, session }) {
           jsx(BlockTitle, { children: 'Waiting at its own terminal' }),
           jsx('p', {
             className: `${TEXT} text-muted-foreground`,
-            children: waitsFor
-              ? `It waits for ${waitsFor}. Only its own terminal can give that; open it there:`
+            children: what
+              ? `It waits for ${what}. Only its own terminal can give that; open it there:`
               : 'It is blocked and does not say why. Its own terminal shows more. Open it there:'
           })
         ]

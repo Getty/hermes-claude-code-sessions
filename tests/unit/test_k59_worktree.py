@@ -255,6 +255,8 @@ def replies(read, on, session):
 
 
 READS = pytest.mark.parametrize("read", ["result", "page"])
+# The page's answer for a session without a transcript (k153); `result` raises instead.
+MISSING = {"entries": [], "mark": 0, "reset": False, "omitted": False, "more": False, "missing": True}
 
 
 @READS
@@ -337,16 +339,22 @@ def test_a_directory_or_symlink_alone_is_no_transcript(home, host, read, what):
         outside.write_text(assistant(text("hinter dem Link")) + "\n", encoding="utf-8")
         path.parent.mkdir(parents=True)
         path.symlink_to(outside)
-    with pytest.raises(transcript.TranscriptError):
-        replies(read, host, info(cwd=START))
+    if read == "page" and what == "directory":  # no file of that name: nothing there yet (k153)
+        assert transcript.read_entries(host, info(cwd=START)) == MISSING
+    else:
+        with pytest.raises(transcript.TranscriptError):
+            replies(read, host, info(cwd=START))
 
 
 @READS
-def test_without_a_transcript_the_error_names_the_derived_path(home, host, calls, read):
+def test_without_a_transcript_result_names_the_derived_path_and_the_page_says_missing(home, host, calls, read):
     """Guard: another session's transcript is not taken."""
     write_transcript(home, [QUESTION], sid="11111111-2222-4333-8444-555555555555", cwd_dir=OTHER_DIR)
-    with pytest.raises(transcript.TranscriptError, match="%s/%s.jsonl" % (START_DIR, SID)):
-        replies(read, host, info(cwd=START))
+    if read == "page":
+        assert transcript.read_entries(host, info(cwd=START)) == MISSING
+    else:
+        with pytest.raises(transcript.TranscriptError, match="%s/%s.jsonl" % (START_DIR, SID)):
+            replies(read, host, info(cwd=START))
     assert len(calls) == 1, calls
 
 
@@ -354,6 +362,9 @@ def test_without_a_transcript_the_error_names_the_derived_path(home, host, calls
 @pytest.mark.parametrize("sid", ["*", "../../x", SID[:-1] + "?", SID + " x", "$(id)", "", None])
 def test_an_invalid_session_uuid_never_reaches_the_host(home, calls, read, sid):
     """Guard: the UUID is what the host would search for."""
-    with pytest.raises(ValueError):
-        replies(read, make_remote(), info(cwd=START, session_id=sid))
+    if read == "page" and sid is None:  # listed without a UUID: nothing to read yet (k153)
+        assert transcript.read_entries(make_remote(), info(cwd=START, session_id=sid)) == MISSING
+    else:
+        with pytest.raises(ValueError):
+            replies(read, make_remote(), info(cwd=START, session_id=sid))
     assert calls == []

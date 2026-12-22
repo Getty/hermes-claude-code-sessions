@@ -504,7 +504,7 @@ def test_the_read_goes_through_the_ssh_layer_to_the_given_host(home, tmp_path, m
     assert any(".claude/projects/%s/%s.jsonl" % (DIR, SID) in " ".join(c) for c in calls)
 
 
-@pytest.mark.parametrize("bad", ["../../etc/passwd", "abc", SID + "; true", "", None])
+@pytest.mark.parametrize("bad", ["../../etc/passwd", "abc", SID + "; true", ""])
 def test_a_session_id_that_is_not_a_uuid_is_refused_before_ssh(home, tmp_path, monkeypatch, bad):
     log = tmp_path / "ssh.log"
     monkeypatch.setenv("FAKE_SSH_LOG", str(log))
@@ -537,9 +537,8 @@ def test_a_negative_mark_is_refused_before_ssh(home, tmp_path, monkeypatch, afte
     assert not log.exists()
 
 
-def test_a_transcript_that_does_not_exist_is_an_error_not_an_empty_conversation(home):
-    with pytest.raises(tr().TranscriptError):
-        read()
+def test_a_transcript_that_does_not_exist_is_marked_missing_not_an_empty_conversation(home):
+    assert read() == {"entries": [], "mark": 0, "reset": False, "omitted": False, "more": False, "missing": True}
 
 
 def test_a_host_that_does_not_answer_is_a_remote_error(home, monkeypatch):

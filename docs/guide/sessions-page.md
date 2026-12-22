@@ -61,13 +61,18 @@ changed. Only what was added crosses ssh, or the last messages again if very muc
 end unless you scrolled up, and keeps the newest 300 entries. **All sessions** closes the conversation, and
 the reading stops.
 
+A session that waits before its first message, for example for a folder to be trusted, has nothing to read
+yet: the page says **No messages yet** and what it waits for. If the conversation cannot be read, the page says
+so, with the error under **Details** and a **Retry** button. Messages already shown stay.
+
 ## Working in a session
 
 The page sends, stops and answers nothing without your click.
 
 - **Send** sends what you typed as your own words and shows the reply. A reply that takes longer than the
   wait shows up in the conversation later. If the message did not demonstrably go out, the page says so and
-  keeps your text for another try.
+  keeps your text for another try. If it is not clear whether the message arrived, the page says that too: check
+  the conversation before you send it again.
 - **Stop session** asks first, in a dialog that names the session's id, name and folder. Only your yes there
   stops it, whoever started it. Stopping also drops the session's open permission requests.
 - **Allow…** and **Deny** appear above the message box with the open permission requests of a session Hermes

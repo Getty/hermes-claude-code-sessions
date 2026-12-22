@@ -6,7 +6,7 @@
 - `GET /transcript?host&session[&after][&messages]`: a session's conversation from its transcript (card
   k108, `transcript.read_entries`), its last `messages` units (1 to 100, else 10; card k142); `session`
   is a short id, name or UUID the host lists, and the transcript's cwd and UUID come from that listing,
-  never from the query.
+  never from the query. A session without a transcript yet is a 200 with `missing` true (card k153).
 - `GET /attach?host&session`: the command that leads into a listed session, for the page to show and
   copy (card k110, `attach.attach_command`); session resolved as for `/transcript`, nothing is run.
 - `POST /send {host, session, text}`, `POST /stop {host, session, confirm}`, `GET /permissions`,
