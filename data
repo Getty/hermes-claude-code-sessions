@@ -1,0 +1,22 @@
+---
+class: standard
+completed: 2026-12-22T21:02:59Z
+created: 2026-12-22T11:19:27Z
+id: 146
+priority: low
+started: 2026-12-22T20:03:22Z
+status: done
+title: Leftovers from the block 2 review
+updated: 2026-12-22T21:03:06Z
+---
+
+(1) watcher.py _say keys on step and exception type, so a second, different error of the same type is not logged for up to an hour.
+(2) A doubt judged while its session is being stopped appears after the cleanup and answers not_pending.
+(3) stop makes one to three more ssh calls; a host hanging right then lets the 30 s limit of the page report an error for a stop that worked.
+(4) registry.remove_entry writes invalid YAML when it removes the last entry below a comment (nothing calls it today).
+
+2026-12-22 12:00 From k122: (5) switching the plugin off in a profile other than the start profile leaves that profile's open page polling; (6) the stop compares registry paths as spelled, so a symlinked home counts as another. Also: (7) in a CRLF hosts file a blank line between a value and the next key is lost on save; (8) socket ticks share asyncio's default thread pool.
+
+Implemented, tests written; at the reviewer.
+
+2026-12-22 21:03 Committed as cf30a56 after review; full suite 3141 pytest, 352 node passed. Not pushed. Not exercised on Windows.
