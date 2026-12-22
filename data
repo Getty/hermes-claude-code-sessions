@@ -1,0 +1,23 @@
+---
+claimed_at: 2026-12-22T23:46:31Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T23:46:25Z
+created: 2026-12-22T22:30:01Z
+id: 156
+priority: medium
+started: 2026-12-22T22:34:24Z
+status: done
+tags:
+- sessions
+title: An entry whose path is a link does not find its sessions
+updated: 2026-12-22T23:46:31Z
+---
+
+By reading (k152 and its review); measured on Linux with Claude Code 2.1.356: the listing reports the real folder as cwd, also for a session started through a link. sessions_for compares the entry path as text, so send, result and list by such an entry find nothing. start knows the real folder already (check_trust); storing it with the entry or the tracked record would do. Related: k70.
+
+2026-12-22 22:34 sweep3: step 1, failing tests (hccs-test-writer), then fix (hccs-worker), review, commit
+
+sweep3: tests and fix in the tree, affected tests green; review next
+
+2026-12-22 23:46 Committed as e24ea3c (design text in 0204ab7; local, not pushed). Not exercised on Windows.
