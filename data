@@ -1,0 +1,24 @@
+---
+claimed_at: 2026-12-22T23:46:20Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T23:46:14Z
+created: 2026-12-22T22:29:54Z
+id: 155
+priority: medium
+started: 2026-12-22T22:34:02Z
+status: done
+tags:
+- messenger
+- ssh
+title: send reports not_sent although the message arrived when the local ssh dies
+updated: 2026-12-22T23:46:20Z
+---
+
+Reproduced twice on Linux (k75 work): over a real ssh, the local ssh process is killed after the remote messenger started; the plugin answers not_sent, the message still lands. close() has the same effect when it has to terminate ssh after 5 s. Smallest step: when the output ends before the messenger finished its turn, say "unknown, may have arrived" instead of not_sent, and tell the skill not to resend blindly.
+
+2026-12-22 22:34 sweep3: step 1, failing tests (hccs-test-writer), then fix (hccs-worker), review, commit
+
+sweep3: tests and fix in the tree, affected tests green; review next
+
+2026-12-22 23:46 Committed as e24ea3c, page part and design text in 0204ab7 (local, not pushed). Not exercised on Windows.
