@@ -76,6 +76,16 @@ export const within = (root, node) => {
   return false
 }
 
+/** The texts of a rendered node in document order, joined as they are: nothing added between them. */
+export const flatText = node => (typeof node === 'string' ? node : node.children.map(flatText).join(''))
+
+/** The flattened text of the open dialog's description, whether the page gave it a string or elements. */
+export function descriptionText(page) {
+  const found = page.elements().filter(e => e.props['data-slot'] === 'dialog-description')
+  assert.equal(found.length, 1, `expected one open dialog with a description, found ${found.length}`)
+  return flatText(found[0])
+}
+
 /** What is on the screen: without `hidden` elements and without the body of a closed <details>. */
 export function visibleText(page, node) {
   const read = n => {

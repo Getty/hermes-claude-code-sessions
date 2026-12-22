@@ -19,6 +19,15 @@
 // returns the stand-in of a node that has a ref. It knows one query, `querySelector('ol > li')` (any other
 // throws): the first such item as `{ offsetTop, isConnected }`, `offsetTop` being PX_PER_TEXT for each text
 // before it in the ref's subtree. An item is the same one across renders as long as its keys are.
+// An element that appears with its sizes already decided (card k144, a dialog's text): `layout.measure` is
+// asked for every node with a `ref`, at every render and before the effects; what it returns (`scrollHeight`,
+// `clientHeight`) replaces the numbers above, null leaves them. A test that sets it sets it back.
+//
+// Focus (card k144): the page moves it with `ref.current.focus()` (or a ref callback's element) or with
+// `autoFocus` on an element that appears; there is no `document`. As in a browser, only a button, a field, a
+// link or an element with `tabIndex` takes it, not a disabled one, and it is lost when its element leaves the
+// tree. `page.focused()` is the element that holds it or null; a test plays the reader with `page.focus(node)`
+// and `page.blur()`. A click in a test moves no focus.
 //
 // `mount(element)` returns the handle the tests use; SDK components (see fake-sdk-base.mjs) render as
 // host nodes whose `type` is the component's name, so a test can see which one the page used.
@@ -213,6 +222,8 @@ function release(fiber) {
 
 export const PX_PER_TEXT = 100
 
+export const layout = { measure: null }
+
 function textsIn(node) {
   return typeof node === 'string' ? 1 : node.children.reduce((n, c) => n + textsIn(c), 0)
 }
@@ -258,6 +269,10 @@ function querySelector(dom, selector) {
   }
 }
 
+const FOCUSABLE = new Set(['button', 'Button', 'input', 'Input', 'textarea', 'Textarea'])
+const takesFocus = n => !n.props.disabled &&
+  (FOCUSABLE.has(n.type) || (n.type === 'a' && !!n.props.href) || n.props.tabIndex !== undefined)
+
 export function mount(element) {
   const doms = new Map()
   const root = { fibers: new Map(), visited: new Set(), effects: [], scheduled: false, unmounted: false, error: null, tree: [] }
@@ -278,6 +293,13 @@ export function mount(element) {
     })
   }
 
+  let focused = null // the path of the element that holds the focus
+  let present = new Map() // path -> node of the tree as it is
+  const give = n => {
+    const now = n && present.get(n.path)
+    if (now && takesFocus(now)) focused = now.path
+  }
+
   function render() {
     root.visited = new Set()
     root.effects = []
@@ -287,6 +309,20 @@ export function mount(element) {
         release(fiber)
         root.fibers.delete(id)
       }
+    }
+    const before = present
+    present = new Map()
+    const index = nodes => {
+      for (const n of nodes) {
+        if (typeof n === 'string') continue
+        present.set(n.path, n)
+        index(n.children)
+      }
+    }
+    index(root.tree)
+    if (focused !== null && !present.has(focused)) focused = null
+    for (const [path, n] of present) {
+      if (n.props.autoFocus && !before.has(path)) give(n)
     }
     const attach = nodes => {
       for (const n of nodes) {
@@ -299,10 +335,13 @@ export function mount(element) {
           if (!dom) {
             dom = { scrollTop: 0, scrollHeight: 0, clientHeight: 300 }
             Object.defineProperty(dom, 'node', { writable: true })
+            Object.defineProperty(dom, 'focus', { value: () => give(dom.node) })
+            Object.defineProperty(dom, 'blur', { value: () => { if (focused === dom.node.path) focused = null } })
             Object.defineProperty(dom, 'querySelector', { value: selector => querySelector(dom, selector) })
             doms.set(ref, dom)
           }
           dom.scrollHeight = PX_PER_TEXT * textsIn(n)
+          Object.assign(dom, layout.measure?.(n))
           n.dom = dom
           dom.node = n
           if (typeof ref === 'function') {
@@ -380,6 +419,14 @@ export function mount(element) {
         throw new Error('this node has no ref')
       }
       return found
+    },
+    focused: () => (check(), focused === null ? null : present.get(focused)),
+    focus: node => {
+      if (!takesFocus(node)) throw new Error(`<${node.type}> takes no focus`)
+      give(node)
+    },
+    blur: () => {
+      focused = null
     },
     text: node => (check(), node === undefined ? root.tree.map(textOf).join(' ') : textOf(node)),
     /** Throws what a re-render threw (state set from an effect or a socket callback). */

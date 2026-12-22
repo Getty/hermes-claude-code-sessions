@@ -20,7 +20,7 @@ import { test } from 'node:test'
 import { PX_PER_TEXT } from './fake-react.mjs'
 import { settle } from './harness.mjs'
 import {
-  NOW, buttons, button, click, clickableAround, deferred, findButtons, frame, headingTexts, headings, inputName,
+  NOW, buttons, button, descriptionText, click, clickableAround, deferred, findButtons, frame, headingTexts, headings, inputName,
   inputs, isButton, norm, openPage, openSession, overviewOf, press, query, session, visibleText, within
 } from './page.mjs'
 
@@ -91,7 +91,7 @@ test('the Stop dialog names the full folder, not the ~ form', async () => {
   const { page } = await open()
   await click(button(page, 'Stop session'))
   const dialog = page.elements().find(e => e.type === 'ConfirmDialog' && e.props.open)
-  assert.ok(String(dialog.props.description).includes('/home/ada/dev/shop-api'), String(dialog.props.description))
+  assert.ok(descriptionText(page).includes('/home/ada/dev/shop-api'), descriptionText(page))
 })
 
 test('"All sessions" goes back to the overview', async () => {
@@ -453,7 +453,7 @@ test('nothing of a Bash input is hidden: description, timeout and the rest are s
   }
   await click(button(page, 'Allow…'))
   const dialog = page.elements().find(e => e.type === 'ConfirmDialog' && e.props.open && /allow/i.test(String(e.props.title)))
-  for (const part of ['make release', '600000', 'dangerouslyDisableSandbox']) assert.ok(String(dialog.props.description).includes(part), `the dialog hides ${part}`)
+  for (const part of ['make release', '600000', 'dangerouslyDisableSandbox']) assert.ok(descriptionText(page).includes(part), `the dialog hides ${part}`)
 })
 
 test('another tool is "Allow <tool>?" with its input', async () => {
@@ -767,7 +767,7 @@ test('the internal reason of a plan approval is not shown, on the page or in its
   assert.ok(!visibleText(page).includes('not put to the judge'), visibleText(page))
   await click(button(page, 'Allow…'))
   assert.ok(!visibleText(page).includes('not put to the judge'))
-  assert.ok(!String(theDialog(page).props.description).includes('not put to the judge'))
+  assert.ok(!descriptionText(page).includes('not put to the judge'))
 })
 
 test('a question does not show an internal "not put to the judge" reason either', async () => {
@@ -787,7 +787,7 @@ test('a plan is allowed only after "Approve this plan?" asked, which shows the w
     assert.deepEqual(posts(), [], 'posted before the dialog was confirmed')
     assert.equal(theDialog(page).props.title, 'Approve this plan?')
     assert.equal(theDialog(page).props.confirmLabel, 'Allow')
-    assert.ok(String(theDialog(page).props.description).includes(plan), String(theDialog(page).props.description))
+    assert.ok(descriptionText(page).includes(plan), descriptionText(page))
     await theDialog(page).props.onConfirm()
     assert.deepEqual(posts().map(c => [c.path, c.opts.body]), [['/answer', { request_id: 'req-7', decision: 'allow', confirm: true }]])
     page.unmount()
@@ -879,17 +879,6 @@ test('the same words said again on another line, or twice on one line, are shown
 const CUT = 'This input is cut: the rest is not shown here. Allow approves all of it.'
 const KEPT = '{"command": "echo the beginning of a very long command'
 
-/** The text of the open dialog's description, a string or elements (without hooks). */
-function dialogDescription(page) {
-  const read = n => {
-    if (n === null || n === undefined || typeof n === 'boolean') return ''
-    if (Array.isArray(n)) return n.map(read).join('')
-    if (!n.$el) return String(n)
-    return read(typeof n.type === 'function' ? n.type(n.props) : n.props.children)
-  }
-  return read(theDialog(page).props.description)
-}
-
 for (const tool of ['Bash', 'Write']) {
   test(`a cut ${tool} input: the box and the Allow dialog say "${CUT}" and show what was kept`, async () => {
     const { page } = await asking(request({ tool_name: tool, tool_input: { truncated: KEPT } }))
@@ -897,7 +886,7 @@ for (const tool of ['Bash', 'Write']) {
     assert.equal(count(box, CUT), 1, `the box does not say that the input is cut: ${box}`)
     assert.ok(box.includes(KEPT), `the kept text is not shown: ${box}`)
     await click(button(page, 'Allow…'))
-    const description = dialogDescription(page)
+    const description = descriptionText(page)
     assert.ok(description.includes(CUT), `the dialog does not say that the input is cut: ${description}`)
     assert.ok(description.includes(KEPT), `the dialog does not show the kept text: ${description}`)
   })
@@ -912,7 +901,7 @@ for (const [name, tool_input] of [
     const { page } = await asking(request({ tool_input }))
     assert.ok(!visibleText(page).includes('input is cut'), visibleText(page))
     await click(button(page, 'Allow…'))
-    assert.ok(!dialogDescription(page).includes('input is cut'), dialogDescription(page))
+    assert.ok(!descriptionText(page).includes('input is cut'), descriptionText(page))
   })
 }
 
@@ -926,7 +915,7 @@ for (const cut of [true, false]) {
     const { page } = await asking(request({ tool_name: 'ExitPlanMode', tool_input }))
     const box = visibleText(page)
     await click(button(page, 'Allow…'))
-    const description = dialogDescription(page)
+    const description = descriptionText(page)
     for (const [where, said] of [['box', box], ['dialog', description]]) {
       assert.ok(said.includes('PLANMARK'), `the ${where} does not show the plan: ${said}`)
       assert.equal(count(said, CUT), cut ? 1 : 0, `the ${where}: ${said}`)

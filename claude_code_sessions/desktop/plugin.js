@@ -79,6 +79,9 @@ const OLDER_STEPS = [30, 50, 70, 90, 100]
 const KEEP_ENTRIES = 300
 // A reader this close to the end of the conversation is at its end, and is kept there when more arrives.
 const AT_END_PX = 8
+// When the list of requests changes, no request takes a Deny or an answer for this long: any of them may have moved
+// under the mouse, and the click was meant for another.
+const MOVED_MS = 500
 
 // --- looks: Hermes' theme variables where it ships no class ------------------------------------
 
@@ -307,13 +310,14 @@ const spoken = word => jsx('span', { className: 'sr-only', children: word })
 // --- the overview ------------------------------------------------------------------------------
 
 /** One session: the whole tile is the button that opens it. The fill sits on the list item, so that the
- *  button's hover lies over it. */
-function Tile({ session, since, onOpen }) {
+ *  button's hover lies over it. `landing`: the ref that takes the focus when the reader comes back, or undefined. */
+function Tile({ session, since, onOpen, landing }) {
   const state = stateOf(session)
   return jsx('li', {
     className: 'flex min-w-0',
     style: { ...(state.needs ? RAISED : { background: CARD }), borderRadius: RADIUS },
     children: jsxs(RowButton, {
+      ref: landing,
       className: `flex w-full min-w-0 cursor-pointer flex-col gap-3 px-4 py-4 text-left transition-colors hover:bg-(--ui-row-hover-background) ${FOCUS}`,
       style: { minHeight: '8.5rem', borderRadius: RADIUS },
       onClick: () => onOpen(session),
@@ -373,7 +377,7 @@ function Unreachable({ error, lastAnswer }) {
 }
 
 /** One host: its name, whether it answers, its number of sessions, and the tiles the filter leaves. */
-function HostSection({ row, tiles, generatedAt, since, onOpen }) {
+function HostSection({ row, tiles, generatedAt, since, onOpen, cameFrom, landing }) {
   const reachable = row.reachable !== false
   const total = sessionsOf(row).length
   return jsxs('section', {
@@ -407,7 +411,13 @@ function HostSection({ row, tiles, generatedAt, since, onOpen }) {
         ? jsx('ul', {
             className: 'grid gap-3',
             style: GRID,
-            children: tiles.map(s => jsx(Tile, { session: s, since, onOpen }, `${text(s.id)}:${text(s.sessionId)}`))
+            children: tiles.map(s =>
+              jsx(
+                Tile,
+                { session: s, since, onOpen, landing: cameFrom && cameFrom.id === text(s.id) ? landing : undefined },
+                `${text(s.id)}:${text(s.sessionId)}`
+              )
+            )
           })
         : null
     ]
@@ -442,7 +452,12 @@ const FILTERS = [
   { id: 'working', label: 'Working', keep: isWorking, none: 'No session is working right now.' }
 ]
 
-function Overview({ data, error, since, filter, onFilter, onOpen }) {
+/** `cameFrom`: the session the reader comes back from ({ host, id }), or null. Its tile takes the focus, once. */
+function Overview({ data, error, since, filter, onFilter, onOpen, cameFrom }) {
+  const landing = useRef(null)
+  useEffect(() => {
+    if (landing.current) landing.current.focus()
+  }, [])
   const hosts = data ? data.hosts : []
   const all = hosts.flatMap(sessionsOf)
   const active = FILTERS.find(f => f.id === filter)
@@ -489,7 +504,15 @@ function Overview({ data, error, since, filter, onFilter, onOpen }) {
             ...sections.map(({ row, tiles }) =>
               jsx(
                 HostSection,
-                { row, tiles, generatedAt: data.generatedAt, since, onOpen: s => onOpen(row.host, s) },
+                {
+                  row,
+                  tiles,
+                  generatedAt: data.generatedAt,
+                  since,
+                  onOpen: s => onOpen(row.host, s),
+                  cameFrom: cameFrom && cameFrom.host === row.host ? cameFrom : null,
+                  landing
+                },
                 `host:${row.host}`
               )
             )
@@ -806,7 +829,7 @@ function Conversation({ ctx, host, id, session }) {
     ref: box,
     onScroll: look,
     className: 'min-h-0 flex-1 overflow-y-auto',
-    style: { ...GUTTER, minHeight: '10rem' },
+    style: { ...GUTTER, minHeight: '7.5rem' },
     children: jsxs('div', {
       className: 'flex min-w-0 flex-col gap-6 py-6',
       style: COLUMN,
@@ -1066,28 +1089,41 @@ function AskFirst(props) {
   })
 }
 
-/** The Allow dialog's text: which session asks, and what the yes is for, as whole as the backend sent it. */
-function whatIsAsked({ tool_name: tool, tool_input: input }, who) {
+/** The Allow dialog's text: which session asks, and what the yes is for, as whole as the backend sent it. That
+ *  stands in an element of its own, since the dialog's own text drops the spaces at the start of a line; it scrolls
+ *  by itself, so that the hint and the buttons stay in view together. */
+function WhatIsAsked({ p, who }) {
+  const { tool_name: tool, tool_input: input } = p
   const { main, others } = inputParts(tool, input)
   const isPlan = tool === PLAN_TOOL
-  if (cutText(tool, input) !== null) {
-    return jsxs('span', {
-      className: 'flex min-w-0 flex-col gap-3',
-      children: [
-        jsx('span', { children: isPlan ? `${who} asks to go ahead with its plan:` : `${who} asks to run ${text(tool)} with:` }),
-        jsx(CutNotice, { tool }),
-        // It scrolls by itself, so that the notice and the buttons stay in view together.
-        jsx('span', {
-          tabIndex: 0,
-          className: `block overflow-y-auto ${isPlan ? TEXT : CODE} ${FOCUS}`,
-          style: { maxHeight: '40vh' },
-          children: `${main}${others ? `\n\n${others}` : ''}`
-        })
-      ]
-    })
-  }
-  if (!isPlan) return `${who} asks to run ${text(tool)} with:\n\n${inputText(input)}`
-  return `${who} asks to go ahead with its plan:\n\n${main}${others ? `\n\n${others}` : ''}`
+  const isCut = cutText(tool, input) !== null
+  const box = useRef(null)
+  const [scrolls, setScrolls] = useState(false) // whether not all of the text is in view
+  useLayoutEffect(() => {
+    const el = box.current
+    if (!el) return undefined
+    const look = () => setScrolls(el.scrollHeight > el.clientHeight + 1)
+    look()
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const watch = new ResizeObserver(look)
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [p])
+  return jsxs('span', {
+    className: 'flex min-w-0 flex-col gap-3',
+    children: [
+      jsx('span', { className: 'break-words', children: isPlan ? `${who} asks to go ahead with its plan:` : `${who} asks to run ${text(tool)} with:` }),
+      isCut ? jsx(CutNotice, { tool }) : null,
+      scrolls ? jsx('span', { children: 'This is long: scroll to read on.' }) : null,
+      jsx('span', {
+        ref: box,
+        tabIndex: 0, // so that the arrow keys scroll it
+        className: `block overflow-y-auto text-left ${isPlan ? TEXT : CODE} ${FOCUS}`, // a narrow dialog centres its text
+        style: { maxHeight: '40vh' },
+        children: isPlan || isCut ? `${main}${others ? `\n\n${others}` : ''}` : inputText(input)
+      })
+    ]
+  })
 }
 
 // The first request is in view with its buttons, whatever its length: a request is never higher than
@@ -1098,8 +1134,10 @@ const DETAILS_HEIGHT = 'max(28vh, 10rem)' // of the content; it gives way when t
 
 /** One open request with its own text field. A question of the session (AskUserQuestion) is not allowed
  *  but answered: the answer goes out as Deny with it as the message, as claude_inbox answer requires (k55);
- *  any other request has Allow (asks first) and Deny, which takes the field as its message when it has a word. */
-function RequestItem({ p, place, busy, onAllow, onDeny }) {
+ *  any other request has Allow (asks first) and Deny, which takes the field as its message when it has a word.
+ *  `held`: the list has just changed, so Deny and Answer do nothing yet. They only look disabled: a button that is
+ *  loses the keyboard focus. */
+function RequestItem({ p, place, busy, held, onAllow, onDeny }) {
   const [words, setWords] = useState('')
   const asks = p.tool_name === ASK_TOOL
   const reason = reasonOf(p)
@@ -1116,6 +1154,7 @@ function RequestItem({ p, place, busy, onAllow, onDeny }) {
     watch.observe(el)
     return () => watch.disconnect()
   }, [p])
+  const hold = held ? { 'aria-disabled': true, className: 'cursor-default opacity-50' } : {}
   const field = jsx(Textarea, {
     'aria-label': asks ? 'Your answer' : 'Why not (optional, goes with Deny)',
     className: 'min-h-9 flex-1',
@@ -1155,10 +1194,10 @@ function RequestItem({ p, place, busy, onAllow, onDeny }) {
       jsxs('div', {
         className: 'flex min-w-0 shrink-0 flex-wrap items-end gap-2',
         children: asks
-          ? [field, jsx(Button, { disabled: busy || blank, onClick: () => !blank && onDeny(words), children: 'Answer' }, 'answer')]
+          ? [field, jsx(Button, { ...hold, disabled: busy || blank, onClick: () => !blank && onDeny(words), children: 'Answer' }, 'answer')]
           : [
               jsx(Button, { disabled: busy, onClick: onAllow, children: 'Allow…' }, 'allow'),
-              jsx(Button, { variant: 'outline', disabled: busy, onClick: () => onDeny(words), children: 'Deny' }, 'deny'),
+              jsx(Button, { ...hold, variant: 'outline', disabled: busy, onClick: () => onDeny(words), children: 'Deny' }, 'deny'),
               field
             ]
       })
@@ -1185,6 +1224,28 @@ function Requests({ ctx, host, id, session }) {
   const reader = useRef(null)
   const sig = signature(session)
   const seen = useRef(sig)
+  const ids = useRef(null) // the requests shown, in order; null before the first answer
+  const movedAt = useRef(null) // when that list changed last, until the hold on Deny is over
+  const endHold = useRef(() => {}) // cancels the timer that ends it
+  const [, setHolds] = useState(0)
+  const isHeld = () => {
+    const passed = movedAt.current === null ? MOVED_MS : Date.now() - movedAt.current
+    return passed >= 0 && passed < MOVED_MS // below 0: the clock was set back
+  }
+  const show = next => {
+    const now = next.map(p => p.request_id)
+    const before = ids.current
+    ids.current = now
+    if (before !== null && (before.length !== now.length || before.some((v, i) => v !== now[i]))) {
+      movedAt.current = Date.now()
+      endHold.current()
+      endHold.current = ctx.setTimeout(() => {
+        movedAt.current = null
+        setHolds(n => n + 1)
+      }, MOVED_MS)
+    }
+    setList(next)
+  }
 
   useEffect(() => {
     const r = { gone: false, pending: false, again: false }
@@ -1202,7 +1263,7 @@ function Requests({ ctx, host, id, session }) {
             if (r.gone || data === null || typeof data !== 'object' || !Array.isArray(data.permissions)) return
             const mine = data.permissions.filter(p => isRequest(p) && p.host === host && p.session === id)
             setReadError(null)
-            setList(mine.filter((p, i) => mine.findIndex(o => o.request_id === p.request_id) === i))
+            show(mine.filter((p, i) => mine.findIndex(o => o.request_id === p.request_id) === i))
           },
           err => {
             if (!r.gone) setReadError(errorText(err))
@@ -1222,6 +1283,7 @@ function Requests({ ctx, host, id, session }) {
     return () => {
       r.gone = true
       reader.current = null
+      endHold.current()
     }
   }, [ctx, host, id])
 
@@ -1242,7 +1304,7 @@ function Requests({ ctx, host, id, session }) {
     })
   // `message` (as typed) goes along only when it has a word in it: the answer to a question, or why not.
   const deny = (p, message) => {
-    if (answering !== null) return
+    if (answering !== null || isHeld()) return
     setAnswering(p.request_id)
     setError(null)
     const body = { request_id: p.request_id, decision: 'deny' }
@@ -1274,6 +1336,7 @@ function Requests({ ctx, host, id, session }) {
                   p,
                   place: list.length > 1 ? `${i + 1} of ${list.length}` : null,
                   busy: answering !== null,
+                  held: isHeld(),
                   onAllow: () => {
                     setError(null)
                     setAllowing(p)
@@ -1291,7 +1354,7 @@ function Requests({ ctx, host, id, session }) {
             onClose: () => setAllowing(null),
             onConfirm: () => answer({ request_id: allowing.request_id, decision: 'allow', confirm: true }).catch(inPlainWords),
             title: titleOf(allowing),
-            description: whatIsAsked(allowing, `Session ${id} on ${host}`),
+            description: jsx(WhatIsAsked, { p: allowing, who: `Session ${id} on ${host}` }),
             confirmLabel: 'Allow',
             busyLabel: 'Allowing…'
           })
@@ -1443,6 +1506,8 @@ function Band({ className, children }) {
 
 /** One session: header and message box stay, the conversation between them scrolls. */
 function SessionPage({ ctx, open, session, since, onBack }) {
+  const back = useRef(null)
+  useEffect(() => back.current.focus(), []) // the row that held the focus is gone
   const shown = session || open
   const at = { ctx, host: open.host, id: open.id }
   const ago = session && typeof session.ageS === 'number' ? `${age(session.ageS + since)} ago` : ''
@@ -1453,7 +1518,7 @@ function SessionPage({ ctx, open, session, since, onBack }) {
     className: 'flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5 pt-1',
     children: [
       jsx(StateMark, { state: session ? stateOf(session) : { word: 'No longer listed', tone: 'muted' } }),
-      jsx('span', { className: QUIET, children: open.host }),
+      jsx('span', { className: `min-w-0 truncate ${QUIET}`, title: open.host, children: open.host }),
       folder ? jsx('span', { className: `min-w-0 truncate font-mono ${QUIET}`, children: shortFolder(folder) }) : null,
       session ? jsx('span', { className: QUIET, children: `${ownerOf(session)}${started}` }) : null,
       jsx('span', { className: `font-mono ${QUIET}`, children: open.id })
@@ -1474,7 +1539,7 @@ function SessionPage({ ctx, open, session, since, onBack }) {
       jsxs(Band, {
         className: 'pt-4',
         children: [
-          jsx(Button, { variant: 'link', size: 'inline', onClick: onBack, children: 'All sessions' }),
+          jsx(Button, { ref: back, variant: 'link', size: 'inline', onClick: onBack, children: 'All sessions' }),
           jsx('div', {
             className: 'pt-3',
             style: { borderBottom: HAIRLINE },
@@ -1509,6 +1574,7 @@ function SessionsPage({ ctx }) {
   const [, setTick] = useState(0)
   const [filter, setFilter] = useState('all')
   const [open, setOpen] = useState(null) // { host, id, name, folder } of the session shown, or null
+  const [cameFrom, setCameFrom] = useState(null) // `open` of the session shown before
 
   useEffect(() => {
     let gone = false
@@ -1553,7 +1619,16 @@ function SessionsPage({ ctx }) {
   if (open) {
     return jsx(
       SessionPage,
-      { ctx, open, session: findSession(data, open.host, open.id), since, onBack: () => setOpen(null) },
+      {
+        ctx,
+        open,
+        session: findSession(data, open.host, open.id),
+        since,
+        onBack: () => {
+          setCameFrom(open)
+          setOpen(null)
+        }
+      },
       `${open.host}\n${open.id}`
     )
   }
@@ -1562,6 +1637,7 @@ function SessionsPage({ ctx }) {
     error,
     since,
     filter,
+    cameFrom,
     onFilter: setFilter,
     onOpen: (host, s) => setOpen({ host, id: text(s.id), name: text(s.name), folder: text(s.folder) })
   })
