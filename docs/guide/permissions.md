@@ -1,6 +1,7 @@
 # Permission requests and followed sessions
 
-The plugin tells three kinds of sessions apart. The lists show the kind of each session (`tracking`):
+The plugin tells three kinds of sessions apart. The lists show the kind of each session (`tracking`); the
+[Sessions page](sessions-page.md) says "Started by Hermes", "Followed by Hermes" and "Started elsewhere":
 
 | | Started by | Reported to you | Permission requests |
 |---|---|---|---|

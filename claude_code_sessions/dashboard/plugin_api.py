@@ -3,9 +3,10 @@
 
 - `GET /overview`: the overview of the calling profile's hosts (`overview.Overview.snapshot`); it
   keeps the background poll going for `VIEWER_LEASE_S` (the page's polling fallback).
-- `GET /transcript?host&session[&after]`: a session's conversation from its transcript (card k108,
-  `transcript.read_entries`); `session` is a short id, name or UUID the host lists, and the transcript's
-  cwd and UUID come from that listing, never from the query.
+- `GET /transcript?host&session[&after][&messages]`: a session's conversation from its transcript (card
+  k108, `transcript.read_entries`), its last `messages` units (1 to 100, else 10; card k142); `session`
+  is a short id, name or UUID the host lists, and the transcript's cwd and UUID come from that listing,
+  never from the query.
 - `GET /attach?host&session`: the command that leads into a listed session, for the page to show and
   copy (card k110, `attach.attach_command`); session resolved as for `/transcript`, nothing is run.
 - `POST /send {host, session, text}`, `POST /stop {host, session, confirm}`, `GET /permissions`,
@@ -143,7 +144,7 @@ def _listed(host: str, session: str):
     return found, known, info
 
 
-def _read_transcript(host: str, session: str, after: int | None) -> dict:
+def _read_transcript(host: str, session: str, after: int | None, messages: int = 10) -> dict:
     """The answer of `GET /transcript` for a listed session (`_listed`); a transcript that cannot be read
     is a 502."""
     package = _package().__name__
@@ -151,16 +152,17 @@ def _read_transcript(host: str, session: str, after: int | None) -> dict:
     remote = importlib.import_module(package + ".remote")
     found, _known, info = _listed(host, session)
     try:
-        read = transcript.read_entries(found.deps.remote(host), info, after)
+        read = transcript.read_entries(found.deps.remote(host), info, after, messages)
     except (remote.RemoteError, transcript.TranscriptError, ValueError) as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from None
     return {"status": "ok", "host": host, "session": info.id, **read}
 
 
 @router.get("/transcript")
-async def get_transcript(host: str, session: str, after: int | None = Query(default=None, ge=0)):
+async def get_transcript(host: str, session: str, after: int | None = Query(default=None, ge=0),
+                         messages: int = Query(default=10, ge=1, le=100)):   # FIRST_MESSAGES, LAST_MESSAGES
     try:
-        return await asyncio.to_thread(_read_transcript, host, session, after)
+        return await asyncio.to_thread(_read_transcript, host, session, after, messages)
     except HTTPException:
         raise
     except Exception as exc:

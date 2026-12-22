@@ -128,7 +128,9 @@ def write(home, lines):
 
 
 def read(after=None):
-    return tr().read_entries(make_remote(), info(), after)
+    """With `messages=100`, the old last-100-messages window (k142; the units of a smaller `messages` are in
+    test_transcript_units.py)."""
+    return tr().read_entries(make_remote(), info(), after, messages=100)
 
 
 def entries(home, *lines):

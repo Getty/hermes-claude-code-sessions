@@ -13,14 +13,24 @@ The page has two halves, and both are opt-in, as Hermes intends:
 
 ## The overview
 
-Each host is one block of two columns:
+Each host has its own section: its name, whether it answers, the number of its sessions, and one tile per
+session. A tile shows what the session is doing, its age, name and folder (your home directory as `~`), and
+whether Hermes started it, follows it or neither. A click on a tile opens the session.
 
-- **Left** the host: a status dot, its name and the number of its sessions. From two sessions on, the name
-  stands upright beside them.
-- **Right** one row per session: its name, folder, entry, state, what it waits for, its age, and whether
-  Hermes started it (`own`), follows it (`followed`) or neither (`foreign`).
+| State | Meaning |
+|---|---|
+| Needs your approval | it waits at a permission prompt |
+| Has a question | it asked something and waits for the answer |
+| Waiting | it waits for something else, or does not say for what |
+| Failed | it ended with an error |
+| Working, Finished, Stopped | nothing to do for you |
 
-A host that does not answer is shown as unreachable with its error and the time since its last answer; the
+The first four need you: they come first in their section, on a lighter tile, and **Needs you** at the top
+shows only them. One exception: a session started elsewhere that is blocked and reports nothing more, mostly one
+whose process is long gone, says **Waiting** but does not count and stands with the rest. **Working** shows
+only the working ones, **All** everything.
+
+A host that does not answer says so with the time since its last answer; **Details** shows the error. The
 others are not held up.
 
 The hosts are asked only while the page is open: every 10 s while it is connected, and for a minute after
@@ -28,24 +38,26 @@ its last request. Nothing runs when nobody looks.
 
 ## Reading a session
 
-A click on a session opens its conversation, read from the session's transcript on its host. It starts at
-the end, with the last 100 messages; if there are older ones, the page says that it left them out. They
-cannot be loaded there.
+An open session shows its conversation, read from its transcript on its host. It starts at the end, with the
+last 10 messages. **Show older messages** brings 20 more at a time, up to the last 100, and leaves you where
+you were reading. What lies further back is only in Claude Code itself. Very long tool runs or texts can reach
+that limit earlier.
 
 It shows:
 
-- what the user and Claude wrote, messages from other sessions, slash commands and shell input
-- each tool call as one collapsed row with its name and a short summary; a click shows its input and its
-  result, and a failed call is marked `error`
+- on the right what you wrote, slash commands and shell input with their output, and messages from other
+  sessions; on the left what Claude wrote
+- tool calls in a row as one line, such as "6 steps", with the number of failed ones. A click lists the
+  calls, a click on a call shows its input and its result. Such a run counts as one message.
 - short notices, such as an interruption or a compacted conversation
 
 Claude's thinking, system reminders and other internal lines are hidden. Very long texts are cut, with a
 note on how much is missing. Everything is shown as plain text: no Markdown, links or images.
 
 The page reads on while the session works: every 5 s, and at once when the overview shows the session
-changed. Only what was added crosses ssh, or the last 100 messages again if much more has piled up. The view
-stays at the end unless you scrolled up. It keeps the newest 300 entries and says when it drops older ones.
-**Back to all sessions** closes the conversation, and the reading stops.
+changed. Only what was added crosses ssh, or the last messages again if very much has piled up. The view stays at the
+end unless you scrolled up, and keeps the newest 300 entries. **All sessions** closes the conversation, and
+the reading stops.
 
 ## Working in a session
 
@@ -56,16 +68,19 @@ Nothing is sent, stopped or answered without your click.
   keeps your text for another try.
 - **Stop session** asks first, in a dialog that names the session's id, name and folder. Only your yes there
   stops it, whoever started it.
-- **Allow…** and **Deny** appear with the open permission requests of a session Hermes started, each with
-  tool, input and reason. **Allow…** asks first in a dialog that shows the tool and its input. **Deny**
-  answers at once and takes along what you typed in the request's field as the reason.
+- **Allow…** and **Deny** appear above the message box with the open permission requests of a session Hermes
+  started, each with the reason and the command, or the tool and its input. **Allow…** asks first in a
+  dialog that shows the command or input again. An input over 4096 characters is kept only up to there: box and
+  dialog then say that it is cut and that Allow approves all of it. A plan is always shown whole. **Deny** answers at once and takes along what you typed beside it as the reason.
 - **Answer** appears instead when the session asks a question (`AskUserQuestion`): type your answer and
   click it. It goes out as a deny with your answer as the message, as Claude Code expects.
+
+If a request no longer waits when your answer arrives, the page says so and reads the list again.
 
 A session Hermes follows or did not start gets no buttons for its requests: they stay with whoever started
 it.
 
-When such a session waits (`blocked`), its conversation shows the command that opens it in a terminal,
+When such a session waits, the page shows, above the message box, the command that opens it in a terminal,
 `<ssh_command> -t <host> -- … claude attach <id>`, quoted for the shell of the machine Hermes runs on
 (PowerShell on Windows), with **Copy**. Paste it into the terminal that Ctrl+` opens and answer there. The
 page itself opens no terminal.

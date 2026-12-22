@@ -6,16 +6,19 @@ The transcript lives on the host the session runs on, at
 conversation, `wc`, `head` and `awk`) through the ssh layer (`remote.run`, argv list, no shell
 interpolation of our own). `claude logs` is terminal output with control characters and not used.
 
-The conversation (`read_entries`, card k131) is the message model of the survey of Claude Code 2.1.337
-to 2.1.353 transcripts: user and assistant text, slash commands, bash-mode lines, peer messages, tool
-calls with their results, notices; thinking, meta lines, system reminders, attachments and every other
-line type stay on the host side of HTTP. A first read returns the last LAST_MESSAGES messages, looking back
-over at most MAX_WINDOW lines; a read from the mark that finds more than that (more than MAX_WINDOW lines,
-told by the line count before they travel, or more than LAST_MESSAGES messages) is a reset with the last
-messages instead. Tool input and result text, command and bash text and notices are cut to TEXT_CAP, user,
-assistant and peer text to TALK_CAP (card k132), command names and peer senders to SUMMARY_CAP; a line over
-LINE_CAP bytes is cut on the host before ssh; and every answer stays within ANSWER_BUDGET bytes of JSON, its
-oldest messages dropped (a read from the mark that would exceed it is a reset).
+The conversation (`read_entries`, card k131) is the message model of the survey of Claude Code 2.1.337 to
+2.1.353 transcripts: user and assistant text, slash commands, bash-mode lines, peer messages, tool calls with
+their results, notices; thinking, meta lines, system reminders, attachments and every other line type stay on
+the host side of HTTP. A first read returns the last `messages` units (card k142; without it FIRST_MESSAGES):
+a text, a command, a bash line and a peer message are one each, an uninterrupted run of tool calls is one
+together; results and notices neither count nor interrupt a run. Above that stays the limit of the last
+LAST_MESSAGES single messages, looking back over at most MAX_WINDOW lines; a read from the mark that finds
+more than that (more than MAX_WINDOW lines, told by the line count before they travel, or more than
+LAST_MESSAGES messages) is a reset, which answers like a first read. Tool input and result text, command and
+bash text and notices are cut to TEXT_CAP, user, assistant and peer text to TALK_CAP (card k132), command
+names and peer senders to SUMMARY_CAP; a line over LINE_CAP bytes is cut on the host before ssh; and every
+answer stays within ANSWER_BUDGET bytes of JSON, its oldest messages dropped (a read from the mark that would
+exceed it is a reset).
 """
 from __future__ import annotations
 
@@ -101,9 +104,11 @@ def read_result(remote: Remote, session: SessionInfo, n: int = 3) -> list[str]:
 
 
 # The conversation of a session, growing (card k108, docs/architecture.md 6.9 "Mitlesen"), in the message
-# model of card k131: the last LAST_MESSAGES messages, the noise hidden and long texts cut, all of it here,
-# before HTTP, and an overlong line cut on the host, before ssh.
-LAST_MESSAGES = 100     # a first read (or one after a reset) returns this many messages at most
+# model of card k131: the last messages, the noise hidden and long texts cut, all of it here, before HTTP,
+# and an overlong line cut on the host, before ssh.
+FIRST_MESSAGES = 10     # units a first read returns when it is not told how many (k142)
+LAST_MESSAGES = 100     # the most single messages (each tool call one) a first read or a reset returns, and
+                        # the most units it can be asked for
 FIRST_WINDOW = 1000     # trailing lines of a first read; widened fourfold, only the earlier lines travel
 MAX_WINDOW = 16000      # trailing lines a first read widens to at most; then it answers with what it found
 TEXT_CAP = 4000         # characters of a tool's input and result, a command's args and output, bash, a notice
@@ -388,38 +393,53 @@ def _entries(lines: list[str], start: int) -> list[dict]:
 # --- the window -------------------------------------------------------------------------------
 
 
-def _last_messages(entries: list[dict], at_start: bool, final: bool = False):
-    """`(answer, omitted)` of a first read, or None when the lines read are too few to tell. `final` (the
+def _last_messages(entries: list[dict], at_start: bool, messages: int, final: bool = False):
+    """`(answer, omitted, more)` of a first read, or None when the lines read are too few to tell. `final` (the
     lines reach back MAX_WINDOW) takes what they hold instead of None, with `omitted` True.
 
+    The answer holds the last `messages` units, a run of tool calls at the cut whole, but never more than
+    LAST_MESSAGES single messages. `more` says that a larger `messages` would bring older ones: it is False
+    when the file start, LAST_MESSAGES or the window ended the answer.
+
     A result paired with a call among the lines read is no message: it goes with its call, and is dropped
-    when the call is left out. A result without its call among them is a message of its own only when the
-    lines reach back to the file start (its call was never written); otherwise its call lies further back,
-    outside the answer, and it is dropped. Telling whether older messages exist takes one more message than
-    LAST_MESSAGES, or the file start."""
+    when the call is left out. A result without its call among them is a single message (never a unit) only
+    when the lines reach back to the file start (its call was never written); otherwise its call lies further
+    back, outside the answer, and it is dropped. Telling whether older messages exist, and whether a run is
+    whole, takes one more message than the answer holds, or the file start."""
     calls = {e["id"] for e in entries if e["kind"] == "tool" and e["id"]}
 
     def counts(e):
         return e["kind"] != "result" or (at_start and e["toolUseId"] not in calls)
 
-    picked = 0
-    begin = len(entries)
-    omitted = False
+    singles = units = 0
+    unit_begin = single_begin = len(entries)   # where the oldest unit, the oldest single message starts
+    in_run = False
+    more = False
     for i in range(len(entries) - 1, -1, -1):
-        if counts(entries[i]):
-            if picked == LAST_MESSAGES:
-                omitted = True
+        e = entries[i]
+        if not counts(e):
+            continue
+        if singles == LAST_MESSAGES:
+            begin, omitted = single_begin, True
+            break
+        if e["kind"] not in ("notice", "result") and not (in_run and e["kind"] == "tool"):
+            if units == messages:
+                begin, omitted, more = unit_begin, True, True
                 break
-            picked += 1
-            begin = i
+            units += 1
+            in_run = e["kind"] == "tool"
+        singles += 1
+        single_begin = i
+        if e["kind"] not in ("notice", "result"):
+            unit_begin = i
     else:
-        if not at_start:
-            if not final:
-                return None
-            omitted = True
+        if not at_start and not final:
+            return None
+        begin, omitted = single_begin, not at_start
     answer = entries[begin:]
     shown_calls = {e["id"] for e in answer if e["kind"] == "tool" and e["id"]}
-    return [e for e in answer if e["kind"] != "result" or e["toolUseId"] in shown_calls or counts(e)], omitted
+    return ([e for e in answer if e["kind"] != "result" or e["toolUseId"] in shown_calls or counts(e)],
+            omitted, more)
 
 
 def _message_count(entries: list[dict]) -> int:
@@ -432,11 +452,11 @@ def _size(value) -> int:
     return len(json.dumps(value, ensure_ascii=False).encode("utf-8"))
 
 
-def _answer(entries: list[dict], mark: int, reset: bool, omitted: bool) -> dict:
+def _answer(entries: list[dict], mark: int, reset: bool, omitted: bool, more: bool) -> dict:
     """The answer of a first read or a reset, within ANSWER_BUDGET: over it the oldest messages are dropped, a
-    call with its results, and `omitted` is True."""
+    call with its results, `omitted` is True and `more` False."""
     sizes = [_size(e) + 2 for e in entries]   # ", " between two entries
-    total = _size({"entries": [], "mark": mark, "reset": reset, "omitted": False}) + sum(sizes)
+    total = _size({"entries": [], "mark": mark, "reset": reset, "omitted": False, "more": False}) + sum(sizes)
     keep = [True] * len(entries)
     results_of: dict[str, list[int]] = {}
     for i, e in enumerate(entries):
@@ -451,13 +471,14 @@ def _answer(entries: list[dict], mark: int, reset: bool, omitted: bool) -> dict:
                 if keep[j]:
                     keep[j] = False
                     total -= sizes[j]
-            omitted = True
+            omitted, more = True, False
         i += 1
-    return {"entries": [e for e, k in zip(entries, keep) if k], "mark": mark, "reset": reset, "omitted": omitted}
+    return {"entries": [e for e, k in zip(entries, keep) if k], "mark": mark, "reset": reset, "omitted": omitted,
+            "more": more}
 
 
-def _first_read(remote: Remote, session: SessionInfo, path: str, read):
-    """(mark, entries, omitted) of a first read from `read`, the (count, start, lines) of the last FIRST_WINDOW
+def _first_read(remote: Remote, session: SessionInfo, path: str, read, messages: int):
+    """(mark, entries, omitted, more) of a first read from `read`, the (count, start, lines) of the last FIRST_WINDOW
     lines: while they hold too few messages, the lines before them are added, three times as many as were
     read so far each time, until the file start or MAX_WINDOW lines (then what they hold is the answer)."""
     for _attempt in range(3):
@@ -465,9 +486,9 @@ def _first_read(remote: Remote, session: SessionInfo, path: str, read):
         mark = start - 1 + len(lines)
         window = FIRST_WINDOW
         while True:
-            found = _last_messages(_entries(lines, start), start <= 1, window >= MAX_WINDOW)
+            found = _last_messages(_entries(lines, start), start <= 1, messages, window >= MAX_WINDOW)
             if found is not None:
-                return mark, found[0], found[1]
+                return (mark, *found)
             more = min(window * 3, MAX_WINDOW - window)
             window += more
             now, first, earlier = _read_lines(remote, session, path, -1, more, until=start - 1)
@@ -479,16 +500,20 @@ def _first_read(remote: Remote, session: SessionInfo, path: str, read):
                           % (session.id, remote.host))
 
 
-def read_entries(remote: Remote, session: SessionInfo, after: int | None = None) -> dict:
-    """The session's conversation from its transcript on the host: `{"entries", "mark", "reset", "omitted"}`.
+def read_entries(remote: Remote, session: SessionInfo, after: int | None = None,
+                 messages: int = FIRST_MESSAGES) -> dict:
+    """The session's conversation from its transcript on the host:
+    `{"entries", "mark", "reset", "omitted", "more"}`.
 
     Entries have `line` (the 1-based line of the file) and `kind`: `user`/`assistant`/`notice` {text},
     `command` {name, args, output?}, `bash` {command, output?}, `peer` {from, text}, `tool` {id, name,
     summary, input} and `result` {toolUseId, text, isError}, in file order (tests/unit/
     test_transcript_messages.py). `mark` is the number of complete lines read through; `after=mark` returns
     only what came after it, and only those lines cross ssh, results whose call came earlier included.
-    Without `after`, or with one past the end of the file (`reset` True), the last LAST_MESSAGES messages
-    and the results of their calls; `omitted` says older messages were left out. A read from the mark is
+    Without `after`, or with one past the end of the file (`reset` True), the last `messages` units (1 to
+    LAST_MESSAGES; what a unit is: the module's text) and the results of their calls; `omitted` says older
+    messages were left out, `more` that a larger `messages` would bring some of them. `messages` changes
+    neither the mark nor what is appended. A read from the mark is
     bounded too: more than MAX_WINDOW lines past it (seen in the line count, before they travel), more than
     LAST_MESSAGES messages or an answer over ANSWER_BUDGET make it a reset. Every answer stays within
     ANSWER_BUDGET, the oldest messages dropped. A transcript that cannot be read raises TranscriptError.
@@ -496,19 +521,23 @@ def read_entries(remote: Remote, session: SessionInfo, after: int | None = None)
     path = _transcript_path(session)
     if after is not None and (isinstance(after, bool) or not isinstance(after, int) or after < 0):
         raise ValueError("invalid mark: %r" % (after,))
+    if isinstance(messages, bool) or not isinstance(messages, int) or not 1 <= messages <= LAST_MESSAGES:
+        raise ValueError("invalid number of messages: %r" % (messages,))
     read = _read_lines(remote, session, path, -1 if after is None else after, FIRST_WINDOW)
     count, start, lines = read
     if after is not None and after <= count and count - after <= MAX_WINDOW:
         entries = _entries(lines, start)
-        plain = {"entries": entries, "mark": start - 1 + len(lines), "reset": False, "omitted": False}
+        plain = {"entries": entries, "mark": start - 1 + len(lines), "reset": False, "omitted": False,
+                 "more": False}
         if _message_count(entries) <= LAST_MESSAGES and _size(plain) <= ANSWER_BUDGET:
             return plain
         # Too much to append: a reset. The last messages lie in these lines (more than LAST_MESSAGES of them,
         # or more than the budget holds), so they are not read again.
-        found, omitted = _last_messages(entries, start <= 1, final=True)
-        return _answer(found, plain["mark"], True, omitted)
-    mark, entries, omitted = _first_read(remote, session, path, read)   # the script sent the tail
-    return _answer(entries, mark, after is not None, omitted)
+        found, omitted, more = _last_messages(entries, start <= 1, messages, final=True)
+        return _answer(found, plain["mark"], True, omitted, more)
+    # From here on the script sent the tail.
+    mark, entries, omitted, more = _first_read(remote, session, path, read, messages)
+    return _answer(entries, mark, after is not None, omitted, more)
 
 
 def pick_target(entry: Entry, sessions: list[SessionInfo],

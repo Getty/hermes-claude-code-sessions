@@ -27,6 +27,8 @@ const REACT_URL = new URL('./fake-react.mjs', import.meta.url).href
 const JSX_URL = new URL('./fake-jsx-runtime.mjs', import.meta.url).href
 const SDK_BASE_URL = new URL('./fake-sdk-base.mjs', import.meta.url).href
 const MAX_BYTES = 512 * 1024
+const PARTS = Object.fromEntries(['SegmentedControl', 'EmptyState', 'ErrorState', 'Loader', 'Skeleton', 'DisclosureCaret',
+  'RowButton', 'PanelHeader', 'LogView', 'CopyButton', 'ConfirmDialog'].map(n => [n, true]))
 
 export function pinText(rel) {
   const url = new URL(rel, PIN)
@@ -158,16 +160,32 @@ function sdkImportedNames(source) {
   return names
 }
 
+/** The value names sdk/index.ts of the pin exports (comments and type-only exports left out). */
+export function sdkExports() {
+  const index = pinText('sdk/index.ts').replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
+  const names = new Set()
+  for (const m of index.matchAll(/^export\s*\{([^}]*)\}/gm)) {
+    for (const part of m[1].split(',')) {
+      const entry = part.trim()
+      if (entry && !entry.startsWith('type ')) names.add(entry.split(/\s+as\s+/).at(-1))
+    }
+  }
+  for (const m of index.matchAll(/^export\s+(?:const|function|class|let)\s+(\w+)/gm)) names.add(m[1])
+  return names
+}
+
 function fakeSdkSource(names) {
-  const index = pinText('sdk/index.ts')
-  const lines = [`import { component, host, helpers } from '${SDK_BASE_URL}'`, 'export { host }']
+  const exported = sdkExports()
+  const lines = [`import { component, host, helpers, parts } from '${SDK_BASE_URL}'`, 'export { host }']
   for (const name of names) {
-    if (!new RegExp(`\\b${name}\\b`).test(index)) {
+    if (!exported.has(name)) {
       throw new Error(`plugin.js imports ${name} from @hermes/plugin-sdk, which sdk/index.ts of the pin does not export`)
     }
     if (name === 'host') continue
     if (/^[A-Z][A-Z0-9_]+$/.test(name)) {
       lines.push(`export const ${name} = ${JSON.stringify(pinConstant(name))}`)
+    } else if (name in PARTS) {
+      lines.push(`export const ${name} = parts.${name}`)
     } else if (/^[A-Z]/.test(name)) {
       lines.push(`export const ${name} = component(${JSON.stringify(name)})`)
     } else if (name in { cn: 1, relativeTime: 1, coarseElapsed: 1, fmtDateTime: 1 }) {

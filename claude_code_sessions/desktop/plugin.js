@@ -1,55 +1,53 @@
-// Claude sessions: one page in Hermes Desktop and the Webapp with every Claude Code session on every
-// registered host (card k106, docs/architecture.md 6.9; SDK at the pin: docs/hermes-interfaces.md 8f.6).
+// Claude Code Sessions: one page in Hermes Desktop and the Webapp with every Claude Code session on every
+// registered host (cards k106, k141, k142; docs/architecture.md 6.9 and 6.11; SDK at the pin:
+// docs/hermes-interfaces.md 8f.6).
 //
 // Loaded uncompiled by Desktop's plugin loader: imports only '@hermes/plugin-sdk', 'react' and
-// 'react/jsx-runtime', no JSX syntax, no colours of its own (the UI kit's tones and theme classes).
+// 'react/jsx-runtime', no JSX syntax. Looks come from Hermes: SDK components, Tailwind classes that Hermes
+// itself ships (a class it does not use is not in its CSS and does nothing) and, for the rest, inline styles
+// on its theme variables. `--portal-*` exist only in the redesigned shell, so each has a fallback.
 //
-// Nothing runs until the page is open: `register` only adds the page and its sidebar entry. The
-// mounted page opens `ctx.socket('/events')` (the backend pushes the whole overview once, then on
-// every change, and repeats the latest one after 10 s without a frame) and asks `ctx.rest('/overview')`
-// at once and then on a 15 s tick whenever no frame came in the last 30 s, because a socket is a no-op
-// on an OAuth remote and can drop for good; a frame quiets it again. Unmounting lets go of the socket
-// and every timer; the backend stops asking the hosts when nobody looks.
+// Data. Nothing runs until the page is open: `register` only adds the page and its sidebar entry. The
+// mounted page opens `ctx.socket('/events')` (the backend pushes the whole overview once, then on every
+// change, and repeats the latest one after 10 s without a frame) and asks `ctx.rest('/overview')` at once
+// and then on a 15 s tick whenever no frame came in the last 30 s, because a socket is a no-op on an OAuth
+// remote and can drop for good. Unmounting lets go of the socket and every timer.
 //
-// The overview shows each host as one block of two columns (card k130): left the host (status dot, name,
-// session count or "unreachable"), right one row per agent, or the host's error, or "No sessions."; the
-// host cell runs down beside its rows, and from two agents up its name is written upright. Hosts keep the
-// order of the payload, rows the order of their host.
+// Overview (OverviewPage): per host a section with a grid of tiles, one button per session, sorted by what
+// needs the reader first; a filter All / Needs you / Working.
 //
-// A click on a session opens its conversation in the page (card k108): `ctx.rest('/transcript?…')` once,
-// then only what came after the mark of the last good answer, every 5 s while the session works and at
-// once when an overview frame shows it changed; one question at a time. Nothing is read without an open
-// conversation; back and unmounting end every read and timer of it.
+// One session (SessionPage): the conversation from `ctx.rest('/transcript?…')`, its last 10 messages first and
+// more on "Show older messages"; then only what came after the mark of the last good answer, every 5 s
+// while the session works and at once when a frame shows it changed; one question at a time. An uninterrupted
+// run of tool calls is one row. Below it the open permission requests of a session this Hermes started,
+// or, for a followed or foreign session that waits (k110), the command that opens it in a terminal; then the
+// message box.
 //
-// The conversation is the backend's message model (card k131): a first read brings the last 100 messages
-// (cut on the host and in the backend, never here) and, when older ones were left out, the page says so
-// above them. User and Claude text, a slash command as `/name args` with its output, a bash-mode line with
-// its output, a peer message "from <name>", notices; a tool call is a row with its name and one-line
-// summary, collapsed, and a click shows its input and its result (paired by id, also when the result came
-// in a later read; a failed one marks the row "error"); a result without its call is not shown. Reading
-// along keeps the newest KEEP_ENTRIES (300) entries in the view and then says older ones are left out. The
-// view scrolls by itself: it starts at the end and stays there when more arrives, unless the reader scrolled
-// up; a reset answer puts the reader back at the end.
+// Nothing is posted without a click. Stop and Allow go through the UI kit's ConfirmDialog and only its yes
+// posts, with `confirm: true`; a question of the session (AskUserQuestion) is answered, never allowed (k55);
+// followed and foreign sessions get no answer controls, their requests stay with their starter (k46).
 //
-// The conversation view is also where the human works in the session (card k109): a text box whose Send
-// posts `ctx.rest('/send')` (the backend sends it as the user's own words); Stop opens the UI kit's
-// ConfirmDialog naming the session's id, name and folder, and only its yes posts `/stop` with
-// `confirm: true`. For a session this Hermes started (`tracking: 'own'`) the view reads its open
-// permission requests (`/permissions`, on opening and when a frame shows the session changed) and
-// offers Allow (through a ConfirmDialog showing tool and input) and Deny; followed and foreign sessions
-// get no answer controls, their requests stay with their starter (k46). Nothing is posted without a click.
-//
-// A followed or foreign session that is blocked waits on someone at its own terminal (card k110): its view
-// asks `ctx.rest('/attach?…')` once for the command that leads into it (`ssh -t <alias> -- … claude attach
-// <id>`, quoted by the backend for the shell of its machine) and shows it as text with a Copy button
-// (`ctx.os.writeClipboard`, nothing copied without a click) and the hint that Ctrl+` opens the terminal.
-// The page opens no terminal itself. The command goes when the session stops being blocked; a new block
-// asks again.
-//
-// Everything a session or a host reports (name, folder, state, waitingFor, errors, the transcript, a
-// reply, a permission request) is content, not markup: it is rendered as React text children or plain
-// string props only, never as HTML, Markdown, a link or an image.
-import { Badge, Button, ConfirmDialog, ROUTES_AREA, SIDEBAR_NAV_AREA, StatusDot, Textarea } from '@hermes/plugin-sdk'
+// Everything a session or a host reports (name, folder, state, errors, the transcript, a reply, a permission
+// request) is content, not markup: React text children or plain string props only, never HTML, Markdown, a
+// link or an image.
+import {
+  Badge,
+  Button,
+  ConfirmDialog,
+  DisclosureCaret,
+  EmptyState,
+  ErrorState,
+  Loader,
+  LogView,
+  PanelHeader,
+  ROUTES_AREA,
+  RowButton,
+  SIDEBAR_NAV_AREA,
+  SegmentedControl,
+  Skeleton,
+  StatusDot,
+  Textarea
+} from '@hermes/plugin-sdk'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
@@ -66,12 +64,62 @@ const READ_MS = 5000 // an open conversation of a working session is read on thi
 // Desktop's own request timeout (30 s) would give up first.
 const SEND_TIMEOUT_MS = 360000
 const ASK_TOOL = 'AskUserQuestion' // a question of the session: answered, never allowed (k55)
+const PLAN_TOOL = 'ExitPlanMode' // a plan to approve
+
+// `waitingFor` of a blocked session as Claude Code words it, recorded live with Claude Code 2.1.355 (k142);
+// any other text is shown as "Waiting".
+const WAITS_FOR_APPROVAL = ['permission prompt'] // a permission prompt, and a plan to approve (ExitPlanMode)
+const WAITS_FOR_ANSWER = ['input needed'] // AskUserQuestion
+
+// The numbers of messages "Show older messages" asks for after the first read (the backend's
+// transcript.FIRST_MESSAGES; the last step is its LAST_MESSAGES).
+const FIRST_MESSAGES = 10
+const OLDER_STEPS = [30, 50, 70, 90, 100]
+// Reading along keeps at most this many entries in the view, the newest.
+const KEEP_ENTRIES = 300
+// A reader this close to the end of the conversation is at its end, and is kept there when more arrives.
+const AT_END_PX = 8
+
+// --- looks: Hermes' theme variables where it ships no class ------------------------------------
+
+const CARD = 'var(--ui-bg-card)' // a tile, a bubble
+// What needs the reader lies lighter than a card in either theme (Hermes sets `color-scheme` with its theme),
+// code on it is set off darker. Surface sets the two variables.
+const SURFACES = {
+  '--ccs-raised':
+    'light-dark(var(--portal-surface-elevated, var(--ui-bg-elevated)), var(--portal-surface-selected, var(--ui-bg-tertiary)))',
+  '--ccs-sunk': 'light-dark(var(--ui-bg-tertiary), var(--ui-chat-surface-background))'
+}
+const RAISED = { background: 'var(--ccs-raised)', boxShadow: 'inset 0 0 0 1px var(--ui-stroke-tertiary)' }
+const SUNK = 'var(--ccs-sunk)'
+const HAIRLINE = '1px solid var(--ui-stroke-tertiary)'
+const RADIUS = 'var(--portal-radius-card, 4px)'
+const SURFACE_RADIUS = 'var(--portal-radius-surface, 6px)' // a bubble, a request
+const FOCUS = 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring'
+const TEXT = 'whitespace-pre-wrap break-words text-sm leading-relaxed'
+const CODE = 'whitespace-pre-wrap break-words font-mono text-xs leading-relaxed'
+const QUIET = 'text-xs text-muted-foreground'
+const FAILURE = 'whitespace-pre-wrap break-words text-sm text-destructive'
+const PAGE_TOP = 'var(--portal-page-top, 1rem)'
+// The session view's column, centred in the page; the conversation scrolls over the page's whole width.
+const COLUMN = {
+  boxSizing: 'border-box',
+  width: '100%',
+  maxWidth: 'calc(50rem + 2 * var(--page-content-inset, 1rem))',
+  marginInline: 'auto',
+  paddingInline: 'var(--page-content-inset, 1rem)'
+}
+// Header, conversation and message box keep the same room for a scrollbar, so their columns line up.
+const GUTTER = { scrollbarGutter: 'stable both-edges' }
+
+// --- what the backend sends --------------------------------------------------------------------
 
 function isOverview(data) {
   return (
     data !== null &&
     typeof data === 'object' &&
     !Array.isArray(data) &&
+    typeof data.generatedAt === 'number' &&
     Array.isArray(data.hosts) &&
     data.hosts.every(h => h !== null && typeof h === 'object' && typeof h.host === 'string' && Array.isArray(h.sessions))
   )
@@ -81,8 +129,22 @@ function text(value) {
   return value === null || value === undefined ? '' : String(value)
 }
 
+/** What went wrong, in the backend's words: `ctx.rest` hands on an HTTP failure as `500: {"detail":"…"}`, on
+ *  Desktop inside the IPC bridge's `Error invoking remote method 'hermes:api': Error: …`. */
 function errorText(err) {
-  return text(err && typeof err === 'object' && 'message' in err ? err.message : err) || 'request failed'
+  const message = text(err && typeof err === 'object' && 'message' in err ? err.message : err)
+  try {
+    const { detail } = JSON.parse(message.replace(/^Error invoking remote method '[^']*': (?:\w*Error: )?/, '').replace(/^\d{3}: /, ''))
+    if (typeof detail === 'string' && detail) return detail
+  } catch {
+    // not that form: the message itself
+  }
+  return message || 'request failed'
+}
+
+/** For the UI kit's ConfirmDialog, which prints the message of what its `onConfirm` rejects with. */
+const inPlainWords = err => {
+  throw new Error(errorText(err))
 }
 
 /** Seconds as a number with the unit of their largest part: "45 s", "2 min", "1 h", "3 d". */
@@ -94,139 +156,49 @@ function age(seconds) {
   return `${Math.floor(s / 86400)} d`
 }
 
-const TRACKING = {
-  own: { label: 'own', variant: 'default' },
-  followed: { label: 'followed', variant: 'outline' },
-  foreign: { label: 'foreign', variant: 'muted' }
+/** A folder as the page shows it: the part up to the user's home as `~`. Dialogs name the full path. */
+function shortFolder(folder) {
+  const path = text(folder)
+  const home = path.match(/^(?:\/home\/[^/]+|\/Users\/[^/]+|\/root|[A-Za-z]:[\\/]Users[\\/][^\\/]+)(?=[\\/]|$)/)
+  return home ? `~${path.slice(home[0].length).replaceAll('\\', '/')}` : path
 }
 
-function tone(session) {
-  switch (session.state) {
-    case 'blocked':
-      return 'warn'
-    case 'failed':
-      return 'bad'
-    case 'working':
-      return 'good'
-    case 'done':
-    case 'stopped':
-      return 'muted'
-    default:
-      return session.status === 'busy' ? 'good' : 'muted'
+const OWNER = { own: 'Started by Hermes', followed: 'Followed by Hermes' }
+const ownerOf = session => OWNER[session.tracking] ?? 'Started elsewhere'
+
+function isWorking(session) {
+  // An interactive session has no state; busy is its working.
+  return !!session && (session.state === 'working' || (!session.state && session.status === 'busy'))
+}
+
+/** What a session is doing in plain words: `rank` sorts the tiles, `needs` counts it under "Needs you". */
+function stateOf(session) {
+  const { state, status, waitingFor } = session
+  if (state === 'blocked') {
+    if (WAITS_FOR_APPROVAL.includes(waitingFor)) return { word: 'Needs your approval', tone: 'warn', rank: 0, needs: true }
+    // Blocked and idle without a reason: it asked in plain text and ended its turn (k56).
+    if (WAITS_FOR_ANSWER.includes(waitingFor) || (!waitingFor && status === 'idle')) {
+      return { word: 'Has a question', tone: 'warn', rank: 1, needs: true }
+    }
+    // A foreign session that says nothing at all: mostly one whose process is long gone. Of the others the
+    // watcher reports it.
+    if (!waitingFor && !status && session.tracking !== 'own' && session.tracking !== 'followed') {
+      return { word: 'Waiting', tone: 'muted', rank: 5, needs: false }
+    }
+    return { word: 'Waiting', tone: 'warn', rank: 2, needs: true }
   }
+  if (state === 'failed') return { word: 'Failed', tone: 'bad', rank: 3, needs: true }
+  if (isWorking(session)) return { word: 'Working', tone: 'good', rank: 4, needs: false }
+  const word = { done: 'Finished', stopped: 'Stopped' }[state] ?? (text(state || status) || 'Unknown')
+  return { word, tone: 'muted', rank: 5, needs: false }
 }
 
-function SessionRow({ session, since, onOpen }) {
-  const tracking = TRACKING[session.tracking] ?? { label: text(session.tracking) || 'foreign', variant: 'muted' }
-  const state = [session.state, session.status].filter(Boolean).map(text).join(' · ')
-  return jsxs('li', {
-    className: 'flex min-w-0 cursor-pointer flex-col gap-1 py-2',
-    role: 'button',
-    tabIndex: 0,
-    title: 'Open the conversation',
-    onClick: () => onOpen(session),
-    onKeyDown: event => {
-      if (event.key === 'Enter' || event.key === ' ') {
-        event.preventDefault()
-        onOpen(session)
-      }
-    },
-    children: [
-      jsxs('div', {
-        className: 'flex min-w-0 flex-wrap items-center gap-2',
-        children: [
-          jsx(StatusDot, { tone: tone(session) }),
-          jsx('span', { className: 'min-w-0 break-all text-sm font-medium', children: text(session.name || session.id) }),
-          jsx('span', { className: 'font-mono text-xs text-muted-foreground', children: text(session.id) }),
-          jsx(Badge, { variant: tracking.variant, children: tracking.label }),
-          session.waitingFor ? jsx(Badge, { variant: 'warn', children: `waiting for ${text(session.waitingFor)}` }) : null
-        ]
-      }),
-      jsxs('div', {
-        className: 'flex min-w-0 flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground',
-        children: [
-          jsx('span', { className: 'min-w-0 break-all font-mono', children: text(session.folder) }),
-          session.entry ? jsx('span', { children: `entry ${text(session.entry)}` }) : null,
-          state ? jsx('span', { children: state }) : null,
-          typeof session.ageS === 'number' ? jsx('span', { children: age(session.ageS + since) }) : null
-        ]
-      })
-    ]
-  })
-}
-
-// One host as a block of two columns (card k130): left a host cell of fixed width (status dot, name, session
-// count or the unreachable badge), right one SessionRow per agent, or the host's error, or "No sessions.".
-// The block is a flex row whose children stretch, so the cell runs down beside all rows of its host. From two
-// agents up the name is written upright, reading bottom to top. Width and writing mode are inline style:
-// Desktop compiles its Tailwind from its own sources, an arbitrary class like `[writing-mode:…]` may be
-// missing there. The name is never cut: it wraps anywhere inside the width and carries itself as title.
-const HOST_CELL_WIDTH = '10rem'
-
-function HostGroup({ row, generatedAt, since, onOpen }) {
-  const sessions = row.sessions.filter(s => s !== null && typeof s === 'object')
-  const reachable = row.reachable !== false
-  const upright = sessions.length >= 2
-  const lastGood =
-    typeof row.lastGoodAt === 'number' && typeof generatedAt === 'number'
-      ? `last answer ${age((generatedAt - row.lastGoodAt) / 1000 + since)} ago`
-      : 'no answer yet'
-  const dot = jsx(StatusDot, { tone: reachable ? 'good' : 'bad', className: 'shrink-0' })
-  const name = jsx('h2', {
-    className: 'text-sm font-semibold leading-snug',
-    title: text(row.host),
-    style: upright
-      ? { overflowWrap: 'anywhere', writingMode: 'vertical-rl', transform: 'rotate(180deg)' }
-      : { overflowWrap: 'anywhere' },
-    children: text(row.host)
-  })
-  const count = reachable
-    ? jsx('span', {
-        className: 'text-xs text-muted-foreground',
-        children: sessions.length === 1 ? '1 session' : `${sessions.length} sessions`
-      })
-    : jsx(Badge, { variant: 'destructive', children: 'unreachable' })
-  return jsxs('section', {
-    className: 'flex min-w-0 border-b border-border/60 last:border-b-0',
-    children: [
-      jsxs('div', {
-        className: 'flex flex-col items-start gap-1.5 border-r border-border/60 bg-muted/30 px-3 py-2.5',
-        style: { width: HOST_CELL_WIDTH, flexShrink: 0 },
-        children: upright
-          ? [jsxs('div', { className: 'flex items-center gap-2', children: [dot, count] }), name]
-          : [jsxs('div', { className: 'flex min-w-0 items-center gap-2', children: [dot, name] }), count]
-      }),
-      jsxs('div', {
-        className: 'flex min-w-0 flex-1 flex-col px-3',
-        children: [
-          reachable
-            ? null
-            : jsxs('div', {
-                className: 'flex flex-col gap-0.5 py-2.5 text-xs',
-                children: [
-                  jsx('span', { className: 'whitespace-pre-wrap break-words text-destructive', children: text(row.error) }),
-                  jsx('span', { className: 'text-muted-foreground', children: lastGood })
-                ]
-              }),
-          reachable && sessions.length === 0
-            ? jsx('div', { className: 'py-2.5 text-xs text-muted-foreground', children: 'No sessions.' })
-            : null,
-          sessions.length
-            ? jsx('ul', {
-                className: 'flex flex-col divide-y divide-border/50',
-                children: sessions.map((s, i) => jsx(SessionRow, { session: s, since, onOpen }, `${text(s.id)}:${i}`))
-              })
-            : null
-        ]
-      })
-    ]
-  })
-}
+const sessionsOf = row => row.sessions.filter(s => s !== null && typeof s === 'object')
 
 /** The session `id` of host `host` in an overview, or null. */
 function findSession(data, host, id) {
   const row = data ? data.hosts.find(h => h.host === host) : null
-  return (row && row.sessions.find(s => s !== null && typeof s === 'object' && s.id === id)) || null
+  return (row && sessionsOf(row).find(s => s.id === id)) || null
 }
 
 /** What a frame shows of a session, without its age (which moves on in every frame). */
@@ -234,11 +206,6 @@ function signature(session) {
   if (!session) return ''
   const { ageS: _age, ...shown } = session
   return JSON.stringify(shown)
-}
-
-function isWorking(session) {
-  // An interactive session has no state; busy is its working.
-  return !!session && (session.state === 'working' || (!session.state && session.status === 'busy'))
 }
 
 const isText = v => typeof v === 'string'
@@ -279,64 +246,305 @@ function isTranscript(data) {
   )
 }
 
-// The backend's transcript.LAST_MESSAGES: a first read (or a reset one) brings this many messages at most.
-const LAST_MESSAGES = 100
-// Reading along keeps at most this many entries in the view, the newest; older ones go, and the note says so.
-const KEEP_ENTRIES = 300
-// A reader this close to the end of the conversation is at its end, and is kept there when more arrives.
-const AT_END_PX = 8
-const LABEL = 'text-xs font-semibold text-muted-foreground'
-const BODY = 'whitespace-pre-wrap break-words text-sm'
-const CODE = 'whitespace-pre-wrap break-words font-mono text-xs'
+const isAside = e => e.kind === 'notice' || e.kind === 'result' // neither counts nor ends a run of tool calls
 
-/** A labelled block of the conversation: who said it, then what. */
-function said(label, body, className = BODY, extra = null) {
-  return jsxs('li', {
-    className: 'flex min-w-0 flex-col gap-0.5',
-    children: [jsx('span', { className: LABEL, children: label }), jsx('div', { className, children: body }), extra]
+/** Entries of one answer with what React needs to find them again. `key`: line, kind and tool id, with a
+ *  counter for those that share them, never the place in the list. `run`, on a tool call: the key of the first
+ *  call of its run. Both stay when the view drops its oldest entries (k133). The argument `run` is the run the
+ *  entries go on with. */
+function keyed(entries, run = null) {
+  const seen = new Map()
+  return entries.map(e => {
+    const base = [e.line, e.kind, e.id ?? ''].join(':')
+    const nth = seen.get(base) ?? 0
+    seen.set(base, nth + 1)
+    const key = `${base}:${nth}`
+    if (!isAside(e)) run = e.kind === 'tool' ? run || key : null
+    return e.kind === 'tool' ? { ...e, key, run } : { ...e, key }
   })
 }
 
-/** A tool call: a row with its name and summary, collapsed; a click shows its input and its result. */
-function ToolCall({ entry, result }) {
+/** The run of tool calls that is still open at the end of `entries`, or null. */
+const lastRun = entries => entries.findLast(e => !isAside(e))?.run ?? null
+
+/** The entries as the view shows them: `{ key, entry }`, or `{ key, calls }` for a run of tool calls. A notice
+ *  within a run comes after it; results are shown under their calls. */
+function blocksOf(entries) {
+  const blocks = []
+  let run = null
+  for (const entry of entries) {
+    if (entry.kind === 'tool') {
+      if (!run) blocks.push((run = { key: `run:${entry.run}`, calls: [] }))
+      run.calls.push(entry)
+    } else if (entry.kind !== 'result') {
+      if (!isAside(entry)) run = null
+      blocks.push({ key: entry.key, entry })
+    }
+  }
+  return blocks
+}
+
+// --- shared parts ------------------------------------------------------------------------------
+
+/** The state in one mark: a chip when the session waits for the reader, else a dot and the word. */
+function StateMark({ state }) {
+  const dot = jsx(StatusDot, { tone: state.tone, className: 'shrink-0' })
+  if (state.tone === 'warn') return jsxs(Badge, { variant: 'warn', children: [dot, state.word] })
+  const ink = { bad: 'text-destructive', good: 'text-foreground' }[state.tone] ?? 'text-muted-foreground'
+  return jsxs('span', {
+    className: `inline-flex min-w-0 items-center gap-1.5 text-xs font-medium ${ink}`,
+    children: [dot, jsx('span', { className: 'min-w-0 truncate', children: state.word })]
+  })
+}
+
+/** The page's frame in the redesign: the marks Hermes' own pages carry (DESIGN.md, page stage). */
+function Surface({ className, children }) {
+  return jsxs('div', { 'data-page-surface': '', className: `h-full min-h-0 ${className}`, style: SURFACES, children })
+}
+
+const spoken = word => jsx('span', { className: 'sr-only', children: word })
+
+// --- the overview ------------------------------------------------------------------------------
+
+/** One session: the whole tile is the button that opens it. The fill sits on the list item, so that the
+ *  button's hover lies over it. */
+function Tile({ session, since, onOpen }) {
+  const state = stateOf(session)
+  return jsx('li', {
+    className: 'flex min-w-0',
+    style: { ...(state.needs ? RAISED : { background: CARD }), borderRadius: RADIUS },
+    children: jsxs(RowButton, {
+      className: `flex w-full min-w-0 cursor-pointer flex-col gap-3 px-4 py-4 text-left transition-colors hover:bg-(--ui-row-hover-background) ${FOCUS}`,
+      style: { minHeight: '8.5rem', borderRadius: RADIUS },
+      onClick: () => onOpen(session),
+      children: [
+        jsxs('span', {
+          className: 'flex min-h-6 items-center justify-between gap-3',
+          children: [
+            jsx(StateMark, { state }),
+            typeof session.ageS === 'number'
+              ? jsx('span', { className: `shrink-0 ${QUIET}`, children: age(session.ageS + since) })
+              : null
+          ]
+        }),
+        jsxs('span', {
+          className: 'flex min-w-0 flex-col gap-1',
+          children: [
+            jsx('span', {
+              className: 'text-base font-semibold leading-snug',
+              style: { ...clamp(3), overflowWrap: 'anywhere' },
+              children: text(session.name || session.id)
+            }),
+            jsx('span', { className: `truncate font-mono ${QUIET}`, children: shortFolder(session.folder) })
+          ]
+        }),
+        jsx('span', { className: `mt-auto ${QUIET}`, children: ownerOf(session) })
+      ]
+    })
+  })
+}
+
+/** At most `lines` lines, then an ellipsis. */
+const clamp = lines => ({ display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: lines, overflow: 'hidden' })
+
+const GRID = { gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 290px), 1fr))' }
+
+/** A host that does not answer: the sentence, and what ssh said behind "Details". */
+function Unreachable({ error, lastAnswer }) {
   const [open, setOpen] = useState(false)
-  const failed = !!result && result.isError === true
-  const toggle = () => setOpen(o => !o)
-  const caption = 'text-[0.6875rem] font-semibold uppercase tracking-wide text-muted-foreground'
-  return jsxs('li', {
-    className: 'flex min-w-0 flex-col gap-1',
+  return jsxs('div', {
+    className: 'flex min-w-0 flex-col items-start gap-2 px-4 py-4 text-sm text-muted-foreground',
+    style: { background: CARD, borderRadius: RADIUS },
+    children: [
+      jsx('p', {
+        children: `This host does not answer. ${lastAnswer ? `Last answer ${lastAnswer} ago.` : 'It has not answered yet.'}`
+      }),
+      error
+        ? jsxs(RowButton, {
+            className: `flex min-h-6 cursor-pointer items-center gap-1.5 text-xs font-medium hover:text-foreground ${FOCUS}`,
+            'aria-expanded': open,
+            onClick: () => setOpen(o => !o),
+            children: [jsx(DisclosureCaret, { open }), 'Details']
+          })
+        : null,
+      open ? jsx(LogView, { className: 'w-full', style: { maxHeight: '12rem' }, children: text(error) }) : null
+    ]
+  })
+}
+
+/** One host: its name, whether it answers, its number of sessions, and the tiles the filter leaves. */
+function HostSection({ row, tiles, generatedAt, since, onOpen }) {
+  const reachable = row.reachable !== false
+  const total = sessionsOf(row).length
+  return jsxs('section', {
+    className: 'flex min-w-0 flex-col gap-3',
     children: [
       jsxs('div', {
-        className: 'flex min-w-0 cursor-pointer select-none items-baseline gap-2 text-xs text-muted-foreground hover:text-foreground',
-        role: 'button',
-        tabIndex: 0,
-        'aria-expanded': open,
-        title: open ? 'Hide input and result' : 'Show input and result',
-        onClick: toggle,
-        onKeyDown: event => {
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault()
-            toggle()
-          }
-        },
+        className: 'flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1',
         children: [
-          jsx('span', { className: 'shrink-0', children: open ? '\u25be' : '\u25b8' }),
-          jsx('span', { className: 'shrink-0 font-mono font-medium', children: text(entry.name) }),
-          entry.summary ? jsx('span', { className: 'min-w-0 truncate', title: text(entry.summary), children: text(entry.summary) }) : null,
-          failed ? jsx(Badge, { variant: 'destructive', className: 'shrink-0', children: 'error' }) : null
+          jsx('h2', {
+            className: 'min-w-0 text-xl font-normal',
+            style: { fontFamily: 'var(--portal-font-display, inherit)', overflowWrap: 'anywhere' },
+            children: text(row.host)
+          }),
+          jsxs('span', {
+            className: `inline-flex items-center gap-1.5 ${QUIET}`,
+            children: [jsx(StatusDot, { tone: reachable ? 'good' : 'bad' }), reachable ? 'Connected' : 'Unreachable']
+          }),
+          reachable && total
+            ? jsx('span', { className: `ml-auto ${QUIET}`, children: total === 1 ? '1 session' : `${total} sessions` })
+            : null
+        ]
+      }),
+      reachable
+        ? null
+        : jsx(Unreachable, {
+            error: row.error,
+            lastAnswer: typeof row.lastGoodAt === 'number' ? age((generatedAt - row.lastGoodAt) / 1000 + since) : null
+          }),
+      reachable && !total ? jsx('p', { className: 'text-sm text-muted-foreground', children: 'No sessions.' }) : null,
+      tiles.length
+        ? jsx('ul', {
+            className: 'grid gap-3',
+            style: GRID,
+            children: tiles.map(s => jsx(Tile, { session: s, since, onOpen }, `${text(s.id)}:${text(s.sessionId)}`))
+          })
+        : null
+    ]
+  })
+}
+
+/** The page's shape while the first answer is out. */
+function LoadingHosts() {
+  return jsxs('div', {
+    role: 'status',
+    'aria-label': 'Asking the hosts',
+    className: 'flex flex-col gap-3',
+    children: [
+      jsx(Skeleton, { className: 'h-5 w-40' }),
+      jsx('div', {
+        className: 'grid gap-3',
+        style: GRID,
+        children: [0, 1, 2].map(n => jsx(Skeleton, { style: { height: '8.5rem', borderRadius: RADIUS } }, n))
+      })
+    ]
+  })
+}
+
+/** An empty state on the page's column: on a page stage the redesign lets its card stand out by this inset. */
+function Nothing(props) {
+  return jsx('div', { style: { paddingInline: 'var(--portal-settings-inset, 0px)' }, children: jsx(EmptyState, props) })
+}
+
+const FILTERS = [
+  { id: 'all', label: 'All', keep: () => true },
+  { id: 'needs', label: 'Needs you', keep: s => stateOf(s).needs, none: 'Nothing needs you right now.' },
+  { id: 'working', label: 'Working', keep: isWorking, none: 'No session is working right now.' }
+]
+
+function Overview({ data, error, since, filter, onFilter, onOpen }) {
+  const hosts = data ? data.hosts : []
+  const all = hosts.flatMap(sessionsOf)
+  const active = FILTERS.find(f => f.id === filter)
+  const sections = hosts
+    .map(row => ({
+      row,
+      tiles: sessionsOf(row)
+        .filter(active.keep)
+        .sort((a, b) => stateOf(a).rank - stateOf(b).rank)
+    }))
+    .filter(({ tiles }) => filter === 'all' || tiles.length)
+  return jsxs(Surface, {
+    className: '',
+    children: jsxs('div', {
+      className: 'page-stage h-full min-h-0 overflow-y-auto px-4',
+      'data-scrolls': '',
+      style: { paddingBlock: `${PAGE_TOP} 3rem` },
+      children: [
+        jsx(PanelHeader, {
+          title: 'Claude Code Sessions',
+          actions: hosts.length
+            ? jsx(SegmentedControl, {
+                sizing: 'content',
+                value: filter,
+                onChange: onFilter,
+                options: FILTERS.map(f => ({ id: f.id, label: `${f.label} ${all.filter(f.keep).length}` }))
+              })
+            : null
+        }),
+        jsxs('div', {
+          className: 'flex min-w-0 flex-col',
+          style: { gap: '2.5rem' },
+          children: [
+            data && error ? jsx('p', { className: FAILURE, children: `Not up to date: ${error}` }) : null,
+            !data && error ? jsx(ErrorState, { title: 'The hosts could not be asked', description: error }) : null,
+            !data && !error ? jsx(LoadingHosts, {}) : null,
+            data && !hosts.length
+              ? jsx(Nothing, {
+                  title: 'No hosts yet.',
+                  description: 'Ask Hermes to take up a host, by the name you use for it with ssh.'
+                })
+              : null,
+            hosts.length && !sections.length ? jsx(Nothing, { title: active.none }) : null,
+            ...sections.map(({ row, tiles }) =>
+              jsx(
+                HostSection,
+                { row, tiles, generatedAt: data.generatedAt, since, onOpen: s => onOpen(row.host, s) },
+                `host:${row.host}`
+              )
+            )
+          ]
+        })
+      ]
+    })
+  })
+}
+
+// --- the conversation --------------------------------------------------------------------------
+
+/** Whether a row is open, and its click. `onToggled` runs once the row has its new height. */
+function useRow(onToggled) {
+  const [open, setOpen] = useState(false)
+  const drawn = useRef(open)
+  useLayoutEffect(() => {
+    if (drawn.current === open) return
+    drawn.current = open
+    onToggled()
+  }, [open])
+  return [open, () => setOpen(o => !o)]
+}
+
+/** A tool call: its name and summary; a click shows its input and its result. */
+function ToolCall({ call, result, onToggled }) {
+  const [open, toggle] = useRow(onToggled)
+  const failed = !!result && result.isError === true
+  const caption = `font-medium ${QUIET}`
+  return jsxs('li', {
+    className: 'flex min-w-0 flex-col',
+    children: [
+      jsxs(RowButton, {
+        className: `flex min-h-8 w-full min-w-0 cursor-pointer items-center gap-3 text-left text-xs text-muted-foreground hover:text-foreground ${FOCUS}`,
+        'aria-expanded': open,
+        onClick: toggle,
+        children: [
+          jsx(DisclosureCaret, { open }),
+          jsx('span', {
+            className: 'shrink-0 font-medium text-foreground',
+            style: { minWidth: '3rem' },
+            children: text(call.name)
+          }),
+          jsx('span', { className: 'min-w-0 flex-1 truncate font-mono', children: text(call.summary) }),
+          failed ? jsx('span', { className: 'shrink-0 text-destructive', children: 'error' }) : null
         ]
       }),
       open
         ? jsxs('div', {
-            className: 'flex min-w-0 flex-col gap-1 border-l-2 border-border pl-3',
+            className: 'flex min-w-0 flex-col gap-1 pb-3 pl-6',
             children: [
               jsx('span', { className: caption, children: 'Input' }),
-              jsx('div', { className: CODE, children: text(entry.input) || '(none)' }),
-              jsx('span', { className: caption, children: 'Result' }),
-              jsx('div', {
-                className: failed ? `${CODE} text-destructive` : CODE,
-                children: result ? result.text || '(empty)' : 'No result yet.'
-              })
+              jsx('div', { className: CODE, children: text(call.input) || '(none)' }),
+              jsx('span', { className: `pt-2 ${caption}`, children: 'Result' }),
+              jsx('div', { className: CODE, children: result ? result.text || '(empty)' : 'No result yet.' })
             ]
           })
         : null
@@ -344,90 +552,182 @@ function ToolCall({ entry, result }) {
   })
 }
 
-const SPEAKER = { user: 'User', assistant: 'Claude' }
+/** A run of tool calls as one row, "6 steps"; a click lists the calls. */
+function Steps({ calls, results, onToggled }) {
+  const [open, toggle] = useRow(onToggled)
+  const resultOf = call => (call.id ? results.get(call.id) : undefined)
+  const failed = calls.filter(c => resultOf(c)?.isError === true).length
+  return jsxs('li', {
+    className: 'flex min-w-0 flex-col',
+    children: [
+      jsxs(RowButton, {
+        className: `flex min-h-10 w-full cursor-pointer items-center gap-2.5 px-3.5 text-left text-xs text-muted-foreground transition-colors hover:bg-(--ui-row-hover-background) hover:text-foreground ${FOCUS}`,
+        style: { border: '1px dashed var(--ui-stroke-secondary)', borderRadius: RADIUS },
+        'aria-expanded': open,
+        onClick: toggle,
+        children: [
+          jsx(DisclosureCaret, { open }),
+          jsx('span', { children: calls.length === 1 ? '1 step' : `${calls.length} steps` }),
+          failed ? jsx('span', { className: 'ml-auto text-destructive', children: `${failed} failed` }) : null
+        ]
+      }),
+      open
+        ? jsx('ol', {
+            className: 'flex min-w-0 flex-col px-3.5 pt-1.5',
+            children: calls.map(c => jsx(ToolCall, { call: c, result: resultOf(c), onToggled }, c.key))
+          })
+        : null
+    ]
+  })
+}
 
-/** One entry, its text as text children only. A result is shown under its call, never on its own. */
-function Entry({ entry, results }) {
+/** What reached the session from outside, on the right: the user's words, a command, a peer's message. */
+function Incoming({ speaker, caption, body, code, output }) {
+  return jsxs('li', {
+    className: 'flex min-w-0 flex-col gap-1 self-end px-3.5 py-2.5',
+    style: {
+      maxWidth: 'min(36rem, 88%)',
+      borderRadius: SURFACE_RADIUS,
+      ...(code ? { border: HAIRLINE } : { background: CARD })
+    },
+    children: [
+      speaker ? spoken(speaker) : null,
+      caption ? jsx('span', { className: `break-words ${QUIET}`, children: caption }) : null,
+      jsx('div', { className: code ? CODE : TEXT, children: body }),
+      output ? jsx('div', { className: `${CODE} text-muted-foreground`, children: output }) : null
+    ]
+  })
+}
+
+/** One entry that is no tool call. */
+function Said({ entry }) {
   switch (entry.kind) {
-    case 'tool':
-      return jsx(ToolCall, { entry, result: entry.id ? results.get(entry.id) : undefined })
-    case 'command':
-      return said(
-        'Command',
-        entry.args ? `${entry.name} ${entry.args}` : entry.name,
-        CODE,
-        entry.output ? jsx('div', { className: `${CODE} text-muted-foreground`, children: entry.output }) : null
-      )
-    case 'bash':
-      return said(
-        'Shell',
-        `$ ${entry.command}`,
-        CODE,
-        entry.output ? jsx('div', { className: `${CODE} text-muted-foreground`, children: entry.output }) : null
-      )
-    case 'peer':
-      return said(`from ${entry.from}`, entry.text)
-    case 'notice':
-      return jsx('li', {
-        className: 'whitespace-pre-wrap break-words text-center text-xs italic text-muted-foreground',
-        children: entry.text
-      })
     case 'user':
-    case 'assistant':
-      return said(SPEAKER[entry.kind], entry.text)
+      return jsx(Incoming, { speaker: 'You', body: entry.text })
+    case 'command':
+      return jsx(Incoming, {
+        speaker: 'Command',
+        code: true,
+        body: entry.args ? `${entry.name} ${entry.args}` : entry.name,
+        output: entry.output
+      })
+    case 'bash':
+      return jsx(Incoming, { speaker: 'Shell', code: true, body: `$ ${entry.command}`, output: entry.output })
+    case 'peer':
+      return jsx(Incoming, { caption: `from ${entry.from}`, body: entry.text })
+    case 'notice':
+      return jsx('li', { className: `whitespace-pre-wrap break-words text-center ${QUIET}`, children: entry.text })
     default:
-      return null
+      return jsxs('li', {
+        className: 'min-w-0',
+        style: { maxWidth: '68ch' },
+        children: [spoken('Claude'), jsx('div', { className: TEXT, children: entry.text })]
+      })
   }
 }
+
+const EMPTY_VIEW = {
+  entries: [],
+  messages: FIRST_MESSAGES, // what the last full answer was asked for
+  more: false, // the backend has older ones a larger number would bring
+  omitted: false, // older ones are missing, whether or not they can be had
+  error: null,
+  loaded: false
+}
+
+/** The view after a full answer (a first read, a reset, an older read), or with an answer from the mark added. */
+function viewWith(view, data, full, messages) {
+  const known = new Set(full ? [] : view.entries.map(e => e.key))
+  const added = keyed(data.entries, full ? null : lastRun(view.entries)).filter(e => !known.has(e.key))
+  const all = full ? added : [...view.entries, ...added]
+  const dropped = all.length > KEEP_ENTRIES
+  const from = full ? data : view
+  return {
+    entries: dropped ? all.slice(-KEEP_ENTRIES) : all,
+    messages,
+    // A full answer holds fewer entries than the view keeps: once some were dropped, none would come back.
+    more: from.more === true && !dropped,
+    omitted: from.omitted === true || dropped,
+    error: null,
+    loaded: true
+  }
+}
+
+const isAtEnd = el => el.scrollHeight - el.clientHeight - el.scrollTop <= AT_END_PX
 
 /** The conversation of one session, read from its transcript and read on while it changes. It starts at
  *  its end and keeps a reader who is at the end there when more arrives; one who scrolled up stays put. */
 function Conversation({ ctx, host, id, session }) {
-  const [view, setView] = useState({ entries: [], omitted: false, dropped: false, error: null, loaded: false })
+  const [view, setView] = useState(EMPTY_VIEW)
+  const [older, setOlder] = useState({ pending: false, error: null })
   const reader = useRef(null)
   const box = useRef(null) // the scrolling element
-  const atEnd = useRef(true) // whether the reader was at the end at the last scroll
+  const atEnd = useRef(true) // whether the reader is at the end
+  const place = useRef(null) // where a reader is to stay when older messages come in above
+  const shown = useRef(view)
+  shown.current = view
   const sig = signature(session)
   const seen = useRef(sig)
   const working = isWorking(session)
 
   useEffect(() => {
-    const r = { gone: false, mark: null, pending: false, again: false }
+    const r = { gone: false, mark: null, messages: FIRST_MESSAGES, pending: false, again: false, older: 0 }
+
+    /** An older read: the last `n` messages in place of the view, whose reader stays where they are. */
+    const takeOlder = (data, n) => {
+      const old = shown.current.entries
+      setOlder({ pending: false, error: null })
+      if (data.mark >= r.mark && old.length && !(data.entries[0]?.line <= old[0].line)) {
+        // Reading along has gathered more than the backend's limit gives: keep what is there.
+        setView(v => ({ ...v, more: false, omitted: true }))
+        return
+      }
+      const el = box.current
+      if (el) {
+        // A reader who scrolled up stays by the oldest block shown: the answer may bring new messages below too.
+        const block = isAtEnd(el) ? null : el.querySelector?.('ol > li')
+        place.current = { toEnd: el.scrollHeight - el.scrollTop, top: el.scrollTop, block, blockTop: block?.offsetTop }
+      }
+      r.mark = data.mark
+      r.messages = n
+      setView(v => viewWith(v, data, true, n))
+    }
+
+    const take = data => {
+      const full = r.mark === null || data.reset === true
+      r.mark = data.mark
+      if (full) atEnd.current = true
+      else if (box.current) atEnd.current = isAtEnd(box.current) // an opened row may have moved the end away
+      const n = r.messages
+      setView(v => viewWith(v, data, full, n))
+    }
+
+    // One question at a time: read-along and older reads never overlap, so nothing is lost or shown twice.
     const ask = () => {
       if (r.gone || r.pending) return
       r.pending = true
-      const from = r.mark
-      const after = from === null ? '' : `&after=${from}`
+      const n = r.older
+      r.older = 0
+      const after = n || r.mark === null ? '' : `&after=${r.mark}`
       ctx
-        .rest(`/transcript?host=${encodeURIComponent(host)}&session=${encodeURIComponent(id)}${after}`)
-        .then(
-          data => {
-            if (r.gone || !isTranscript(data)) return // a malformed answer changes nothing
-            r.mark = data.mark
-            const fresh = from === null || data.reset === true
-            if (fresh) atEnd.current = true
-            setView(v => {
-              const all = fresh ? data.entries : [...v.entries, ...data.entries]
-              const over = all.length > KEEP_ENTRIES
-              return {
-                entries: over ? all.slice(-KEEP_ENTRIES) : all,
-                omitted: fresh ? data.omitted === true : v.omitted,
-                dropped: over || (!fresh && v.dropped),
-                error: null,
-                loaded: true
-              }
-            })
-          },
-          err => {
-            if (!r.gone) setView(v => ({ ...v, error: errorText(err) }))
-          }
-        )
+        .rest(`/transcript?host=${encodeURIComponent(host)}&session=${encodeURIComponent(id)}${after}&messages=${n || r.messages}`)
+        .then(data => {
+          if (r.gone) return
+          if (isTranscript(data)) {
+            if (n) takeOlder(data, n)
+            else take(data)
+          } else if (n) throw new Error('unexpected answer') // a malformed answer from the mark changes nothing
+        })
+        .catch(err => {
+          if (r.gone) return
+          if (n) setOlder({ pending: false, error: errorText(err) })
+          else setView(v => ({ ...v, error: errorText(err) }))
+        })
         .finally(() => {
           r.pending = false
-          if (r.again && !r.gone) {
-            r.again = false
-            ask()
-          }
+          if (r.gone || !(r.older || r.again)) return
+          if (!r.older) r.again = false
+          ask()
         })
     }
     r.tick = ask
@@ -435,6 +735,10 @@ function Conversation({ ctx, host, id, session }) {
     r.change = () => {
       if (r.pending) r.again = true
       else ask()
+    }
+    r.showOlder = n => {
+      r.older = n
+      ask()
     }
     reader.current = r
     ask()
@@ -457,57 +761,90 @@ function Conversation({ ctx, host, id, session }) {
     }, READ_MS)
   }, [ctx, host, id, working])
 
-  const { entries, dropped, error, loaded } = view
-  const omitted = view.omitted || dropped
+  const { entries, error, loaded } = view
 
-  // After an answer is shown: to the end, when the reader was there (a scroll event keeps `atEnd`).
+  // After an answer is shown: older messages leave the reader where they were; else to the end, when the
+  // reader was there.
   useLayoutEffect(() => {
     const el = box.current
-    if (el && atEnd.current) el.scrollTop = el.scrollHeight
+    if (!el) return
+    const at = place.current
+    place.current = null
+    if (at?.block?.isConnected) el.scrollTop = at.top + at.block.offsetTop - at.blockTop
+    else if (at) el.scrollTop = el.scrollHeight - at.toEnd
+    else if (atEnd.current) el.scrollTop = el.scrollHeight
   }, [entries])
 
-  const onScroll = event => {
-    const el = box.current || event.currentTarget
-    if (el) atEnd.current = el.scrollHeight - el.clientHeight - el.scrollTop <= AT_END_PX
+  // A permission request that appears below makes the conversation shorter: a reader at the end stays there.
+  useEffect(() => {
+    const el = box.current
+    if (!el || typeof ResizeObserver === 'undefined') return undefined
+    const watch = new ResizeObserver(() => {
+      if (atEnd.current) el.scrollTop = el.scrollHeight
+    })
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [])
+
+  // The reader scrolled, or opened or closed a row, which moves the end without a scroll.
+  const look = () => {
+    if (box.current) atEnd.current = isAtEnd(box.current)
   }
 
-  // A result goes under its call (paired by id, also across reads); one whose call is not shown is not shown.
   const results = new Map()
   for (const e of entries) if (e.kind === 'result') results.set(e.toolUseId, e)
-  const shownCount = entries.filter(e => e.kind !== 'result').length
-  return jsxs('div', {
-    className: 'flex min-h-0 min-w-0 flex-1 flex-col gap-3',
-    children: [
-      error ? jsx('div', { className: 'whitespace-pre-wrap break-words text-sm text-destructive', children: error }) : null,
-      !loaded && !error ? jsx('div', { className: 'text-sm text-muted-foreground', children: 'Reading the transcript…' }) : null,
-      loaded && shownCount === 0 && !omitted
-        ? jsx('div', { className: 'text-sm text-muted-foreground', children: 'Nothing said yet.' })
-        : null,
-      shownCount || omitted
-        ? jsxs('div', {
-            ref: box,
-            onScroll,
-            className: 'min-h-0 flex-1 overflow-y-auto',
-            style: { minHeight: '12rem' },
-            children: [
-              omitted
-                ? jsx('div', {
-                    className: 'pb-3 text-center text-xs text-muted-foreground',
-                    children: dropped
-                      ? `Older messages are left out: the view keeps the newest ${KEEP_ENTRIES} entries.`
-                      : `Older messages are left out: the view starts with the last ${LAST_MESSAGES}.`
-                  })
-                : null,
-              jsx('ol', {
-                className: 'flex flex-col gap-3',
-                children: entries.map((e, i) => (e.kind === 'result' ? null : jsx(Entry, { entry: e, results }, `${e.line}:${i}`)))
-              })
-            ]
-          })
-        : null
-    ]
+  const blocks = blocksOf(entries)
+  // Reading along may have gathered more than the last full answer: the next step has to bring older ones.
+  const units = blocks.filter(b => b.calls || !isAside(b.entry)).length
+  const next = view.more ? OLDER_STEPS.find(n => n > Math.max(view.messages, units)) : undefined
+  const showOlder = () => {
+    if (older.pending || !reader.current) return
+    setOlder({ pending: true, error: null })
+    reader.current.showOlder(next)
+  }
+  return jsx('div', {
+    ref: box,
+    onScroll: look,
+    className: 'min-h-0 flex-1 overflow-y-auto',
+    style: { ...GUTTER, minHeight: '10rem' },
+    children: jsxs('div', {
+      className: 'flex min-w-0 flex-col gap-6 py-6',
+      style: COLUMN,
+      children: [
+        !loaded && !error ? jsx(Loader, { className: 'size-12 self-center', label: 'Reading the conversation' }) : null,
+        !loaded && error ? jsx(ErrorState, { title: 'The conversation could not be read', description: error }) : null,
+        next
+          ? jsx(Button, {
+              variant: 'ghost',
+              size: 'sm',
+              className: 'self-center',
+              disabled: older.pending,
+              onClick: showOlder,
+              children: 'Show older messages'
+            })
+          : null,
+        !next && (view.more || view.omitted)
+          ? jsx('p', { className: `text-center ${QUIET}`, children: 'Older messages are only in Claude Code itself.' })
+          : null,
+        older.error
+          ? jsx('p', { role: 'alert', className: `text-center ${FAILURE}`, children: `The older messages could not be read: ${older.error}` })
+          : null,
+        loaded && !blocks.length && !view.omitted ? jsx(EmptyState, { title: 'Nothing said yet.' }) : null,
+        blocks.length
+          ? jsx('ol', {
+              className: 'flex min-w-0 flex-col gap-6',
+              children: blocks.map(b =>
+                b.calls ? jsx(Steps, { calls: b.calls, results, onToggled: look }, b.key) : jsx(Said, { entry: b.entry }, b.key)
+              )
+            })
+          : null,
+        loaded && error ? jsx('p', { role: 'alert', className: FAILURE, children: `Reading along failed: ${error}` }) : null
+      ]
+    })
   })
 }
+
+// --- working in the session --------------------------------------------------------------------
 
 /** A tool input as lines `field: value`, string values as they are. */
 function inputText(value) {
@@ -529,6 +866,9 @@ function isRequest(p) {
     typeof p.session === 'string'
   )
 }
+
+/** A one-line field that grows with its text. */
+const GROWS = { fieldSizing: 'content', maxHeight: '10rem', resize: 'none' }
 
 /** The text box of the conversation view: what is typed goes to the session as the user's own words. */
 function SendBox({ ctx, host, id }) {
@@ -583,29 +923,52 @@ function SendBox({ ctx, host, id }) {
   return jsxs('div', {
     className: 'flex min-w-0 flex-col gap-2',
     children: [
-      jsx(Textarea, {
-        value: draft,
-        onChange: event => setDraft(event.target.value),
-        placeholder: 'Message to this session (sent as your own words)',
-        rows: 3
-      }),
-      jsx('div', {
-        children: jsx(Button, { size: 'sm', onClick: send, disabled: busy || empty, children: busy ? 'Sending…' : 'Send' })
-      }),
-      shown && shown.error
-        ? jsx('div', { className: 'whitespace-pre-wrap break-words text-sm text-destructive', children: shown.error })
+      shown && shown.error ? jsx('p', { role: 'alert', className: FAILURE, children: shown.error }) : null,
+      shown && shown.note
+        ? jsx('p', { role: 'status', className: `whitespace-pre-wrap break-words ${QUIET}`, children: shown.note })
         : null,
-      shown && shown.note ? jsx('div', { className: 'whitespace-pre-wrap break-words text-sm text-muted-foreground', children: shown.note }) : null,
       shown && typeof shown.reply === 'string'
         ? jsxs('div', {
-            className: 'flex min-w-0 flex-col gap-0.5',
+            role: 'status',
+            className: 'flex min-w-0 flex-col gap-1 overflow-y-auto',
+            style: { maxHeight: '10rem' },
             children: [
-              jsx('span', { className: 'text-xs font-semibold text-muted-foreground', children: 'Reply' }),
-              jsx('div', { className: 'whitespace-pre-wrap break-words text-sm', children: shown.reply })
+              jsx('span', { className: `font-medium ${QUIET}`, children: 'Reply' }),
+              jsx('div', { className: TEXT, children: shown.reply })
             ]
           })
-        : null
+        : null,
+      jsxs('div', {
+        className: 'flex min-w-0 items-end gap-2',
+        children: [
+          jsx(Textarea, {
+            'aria-label': 'Message to this session',
+            className: 'min-h-9 flex-1',
+            style: GROWS,
+            value: draft,
+            onChange: event => setDraft(event.target.value),
+            placeholder: 'Write to this session',
+            rows: 1
+          }),
+          jsx(Button, { variant: 'outline', onClick: send, disabled: busy || empty, children: busy ? 'Sending…' : 'Send' })
+        ]
+      })
     ]
+  })
+}
+
+/** The kept text of an input the backend stored cut (judge._bounded_input: over 4096 characters it is
+ *  `{"truncated": "<the first 4096 of its JSON>"}`), or null. A plan always comes whole (watcher.py). */
+function cutText(tool, input) {
+  if (tool === PLAN_TOOL || input === null || typeof input !== 'object') return null
+  return Object.keys(input).length === 1 && typeof input.truncated === 'string' ? input.truncated : null
+}
+
+/** Says, before a cut input, that it is cut and, where it can be allowed, what the yes covers. */
+function CutNotice({ tool }) {
+  return jsx('span', {
+    className: 'block text-sm font-semibold text-ds-warning',
+    children: `This input is cut: the rest is not shown here.${tool === ASK_TOOL ? '' : ' Allow approves all of it.'}`
   })
 }
 
@@ -622,45 +985,186 @@ function questionText(value) {
     .join('\n\n')
 }
 
+/** The field of a request's input that is shown as it is, by tool. */
+const MAIN_FIELD = new Map([
+  ['Bash', 'command'],
+  [PLAN_TOOL, 'plan']
+])
+
+/** A request's input as text: `main`, the field shown as it is (or, without one, all fields), and `others`,
+ *  the fields besides it. All that the backend sent is there; what it cut off (`cutText`), CutNotice says. */
+function inputParts(tool, input) {
+  const cut = cutText(tool, input)
+  if (cut !== null) return { main: cut, others: '' }
+  const field = MAIN_FIELD.get(tool)
+  if (!field || input === null || typeof input !== 'object' || typeof input[field] !== 'string') {
+    return { main: inputText(input), others: '' }
+  }
+  const { [field]: main, ...rest } = input
+  return { main, others: inputText(rest) }
+}
+
+/** What a request wants to do: a Bash command as it is typed, a plan as text, any other tool's input field by
+ *  field. */
+function RequestedInput({ tool, input }) {
+  const { main, others } = inputParts(tool, input)
+  const isPlan = tool === PLAN_TOOL
+  return jsxs('div', {
+    className: 'flex min-w-0 flex-col gap-2',
+    children: [
+      cutText(tool, input) === null ? null : jsx(CutNotice, { tool }),
+      jsx(isPlan ? 'div' : 'code', {
+        className: `block px-3.5 py-3 ${isPlan ? TEXT : CODE}`,
+        style: { background: SUNK, borderRadius: RADIUS },
+        children: main
+      }),
+      others ? jsx('div', { className: `${CODE} text-muted-foreground`, children: others }) : null
+    ]
+  })
+}
+
+const RAISED_BLOCK = { ...RAISED, borderRadius: SURFACE_RADIUS }
+
+function BlockTitle({ children }) {
+  return jsx('h2', { className: 'text-base font-semibold leading-snug', style: { overflowWrap: 'anywhere' }, children })
+}
+
+const TITLES = new Map([
+  [ASK_TOOL, 'Claude asks'],
+  [PLAN_TOOL, 'Approve this plan?'],
+  ['Bash', 'Allow this command?']
+])
+const titleOf = p => TITLES.get(p.tool_name) ?? `Allow ${text(p.tool_name)}?`
+
+/** Why a request is open. A question and a plan are always the user's: that the judge (judge.py, watcher.py)
+ *  was not asked about one tells the reader nothing. */
+function reasonOf(p) {
+  const reason = text(p.reason)
+  const always = p.tool_name === ASK_TOOL || p.tool_name === PLAN_TOOL
+  return always && reason.startsWith('not put to the judge') ? '' : reason
+}
+
+/** For what takes the focus inside a ConfirmDialog, which confirms on Enter and Space from anywhere in it
+ *  (Hermes v1.0.7, confirm-dialog.tsx). The default stays, so Space scrolls; other keys reach the dialog. */
+function keepFromConfirming(event) {
+  if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
+}
+
+/** The Allow dialog's text: which session asks, and what the yes is for, as whole as the backend sent it. */
+function whatIsAsked({ tool_name: tool, tool_input: input }, who) {
+  const cut = cutText(tool, input)
+  if (cut !== null) {
+    return jsxs('span', {
+      className: 'flex min-w-0 flex-col gap-3',
+      children: [
+        jsx('span', { children: `${who} asks to run ${text(tool)} with:` }),
+        jsx(CutNotice, { tool }),
+        // It scrolls by itself, so that the notice and the buttons stay in view together.
+        jsx('span', {
+          tabIndex: 0,
+          onKeyDown: keepFromConfirming,
+          className: `block overflow-y-auto ${CODE} ${FOCUS}`,
+          style: { maxHeight: '40vh' },
+          children: cut
+        })
+      ]
+    })
+  }
+  if (tool !== PLAN_TOOL) return `${who} asks to run ${text(tool)} with:\n\n${inputText(input)}`
+  const { main, others } = inputParts(tool, input)
+  return `${who} asks to go ahead with its plan:\n\n${main}${others ? `\n\n${others}` : ''}`
+}
+
+// The first request is in view with its buttons, whatever its length: a request is never higher than
+// REQUEST_HEIGHT, its content scrolls inside it, and the list shows a little of the next one.
+const REQUEST_HEIGHT = 'max(40vh, 18rem)'
+const REQUESTS_HEIGHT = 'max(44vh, 20rem)'
+const DETAILS_HEIGHT = 'max(28vh, 10rem)' // of the content; it gives way when the buttons need the room
+
 /** One open request with its own text field. A question of the session (AskUserQuestion) is not allowed
  *  but answered: the answer goes out as Deny with it as the message, as claude_inbox answer requires (k55);
  *  any other request has Allow (asks first) and Deny, which takes the field as its message when it has a word. */
-function RequestItem({ p, busy, onAllow, onDeny }) {
+function RequestItem({ p, place, busy, onAllow, onDeny }) {
   const [words, setWords] = useState('')
   const asks = p.tool_name === ASK_TOOL
+  const reason = reasonOf(p)
   const blank = !words.trim()
+  const details = useRef(null)
+  const [scrolls, setScrolls] = useState(false) // whether not all of the details is in view
+  useLayoutEffect(() => {
+    const el = details.current
+    if (!el) return undefined
+    const look = () => setScrolls(el.scrollHeight > el.clientHeight + 1)
+    look()
+    if (typeof ResizeObserver === 'undefined') return undefined
+    const watch = new ResizeObserver(look)
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [p])
+  const field = jsx(Textarea, {
+    'aria-label': asks ? 'Your answer' : 'Why not (optional, goes with Deny)',
+    className: 'min-h-9 flex-1',
+    style: { ...GROWS, minWidth: '12rem', maxHeight: '6rem' },
+    value: words,
+    onChange: event => setWords(event.target.value),
+    placeholder: asks ? 'Your answer' : 'Why not (optional)',
+    rows: 1
+  })
   return jsxs('li', {
-    className: 'flex min-w-0 flex-col gap-1 border-l-2 border-border pl-2',
+    className: 'flex min-w-0 shrink-0 flex-col gap-3 px-4 py-4',
+    style: { ...RAISED_BLOCK, maxHeight: REQUEST_HEIGHT },
     children: [
-      jsx('span', { className: 'min-w-0 break-all font-mono text-sm font-medium', children: text(p.tool_name) }),
-      jsx('div', {
-        className: asks ? 'whitespace-pre-wrap break-words text-sm' : 'whitespace-pre-wrap break-words font-mono text-xs',
-        children: asks ? questionText(p.tool_input) : inputText(p.tool_input)
-      }),
-      p.reason ? jsx('div', { className: 'whitespace-pre-wrap break-words text-xs text-muted-foreground', children: text(p.reason) }) : null,
-      jsx(Textarea, {
-        value: words,
-        onChange: event => setWords(event.target.value),
-        placeholder: asks ? 'Your answer to the session' : 'Optional: why not (goes with Deny)',
-        rows: 2
+      jsxs('div', {
+        className: 'flex min-w-0 shrink-0 items-baseline justify-between gap-3',
+        children: [
+          jsx(BlockTitle, { children: titleOf(p) }),
+          place ? jsx('span', { className: `shrink-0 ${QUIET}`, children: place }) : null
+        ]
       }),
       jsxs('div', {
-        className: 'flex gap-2',
+        ref: details,
+        role: 'group',
+        'aria-label': `${titleOf(p)} Details`,
+        tabIndex: 0, // so that the arrow keys scroll it
+        className: `flex min-w-0 flex-col gap-2 overflow-y-auto ${FOCUS}`,
+        style: { minHeight: '3rem', maxHeight: DETAILS_HEIGHT },
+        children: [
+          reason ? jsx('p', { className: `${TEXT} text-muted-foreground`, children: reason }) : null,
+          asks && cutText(p.tool_name, p.tool_input) === null
+            ? jsx('div', { className: TEXT, children: questionText(p.tool_input) })
+            : jsx(RequestedInput, { tool: p.tool_name, input: p.tool_input })
+        ]
+      }),
+      // Scrollbars may be hidden, and the cut may fall between two lines.
+      scrolls ? jsx('p', { className: `shrink-0 ${QUIET}`, children: `There is more: scroll to read ${cutText(p.tool_name, p.tool_input) === null ? 'all of it' : 'on'}.` }) : null,
+      jsxs('div', {
+        className: 'flex min-w-0 shrink-0 flex-wrap items-end gap-2',
         children: asks
-          ? [jsx(Button, { size: 'sm', disabled: busy || blank, onClick: () => !blank && onDeny(words), children: 'Answer' })]
+          ? [field, jsx(Button, { disabled: busy || blank, onClick: () => !blank && onDeny(words), children: 'Answer' }, 'answer')]
           : [
-              jsx(Button, { size: 'sm', disabled: busy, onClick: onAllow, children: 'Allow…' }),
-              jsx(Button, { size: 'sm', variant: 'outline', disabled: busy, onClick: () => onDeny(words), children: 'Deny' })
+              jsx(Button, { disabled: busy, onClick: onAllow, children: 'Allow…' }, 'allow'),
+              jsx(Button, { variant: 'outline', disabled: busy, onClick: () => onDeny(words), children: 'Deny' }, 'deny'),
+              field
             ]
       })
     ]
   })
 }
 
+/** `POST /answer` says in a 200 too that nothing was answered (`not_pending`): anything but "ok" is an error.
+ *  The note of a `not_pending` is written for the model, so the page says it in its own words. */
+function answered(data) {
+  const result = data !== null && typeof data === 'object' ? data : {}
+  if (result.status === 'ok') return
+  const said = result.status === 'not_pending' ? '' : text(result.error || result.note)
+  throw new Error(said || 'This request is no longer waiting.')
+}
+
 /** The open permission requests of an own session, with Allow (asks first) and Deny. */
 function Requests({ ctx, host, id, session }) {
   const [list, setList] = useState([])
-  const [error, setError] = useState(null)
+  const [readError, setReadError] = useState(null) // of the last read: gone with the next good one
+  const [error, setError] = useState(null) // of the last answer: stays until the next action
   const [allowing, setAllowing] = useState(null) // the request the Allow dialog is for
   const [answering, setAnswering] = useState(null) // request_id of a Deny in flight
   const reader = useRef(null)
@@ -681,10 +1185,12 @@ function Requests({ ctx, host, id, session }) {
         .then(
           data => {
             if (r.gone || data === null || typeof data !== 'object' || !Array.isArray(data.permissions)) return
-            setList(data.permissions.filter(p => isRequest(p) && p.host === host && p.session === id))
+            const mine = data.permissions.filter(p => isRequest(p) && p.host === host && p.session === id)
+            setReadError(null)
+            setList(mine.filter((p, i) => mine.findIndex(o => o.request_id === p.request_id) === i))
           },
           err => {
-            if (!r.gone) setError(errorText(err))
+            if (!r.gone) setReadError(errorText(err))
           }
         )
         .finally(() => {
@@ -713,6 +1219,12 @@ function Requests({ ctx, host, id, session }) {
   const again = () => {
     if (reader.current) reader.current.ask()
   }
+  /** Sends an answer. The list is read again after every result, also one that says it no longer waits. */
+  const answer = body =>
+    ctx.rest('/answer', { method: 'POST', body }).then(data => {
+      again()
+      answered(data)
+    })
   // `message` (as typed) goes along only when it has a word in it: the answer to a question, or why not.
   const deny = (p, message) => {
     if (answering !== null) return
@@ -720,9 +1232,8 @@ function Requests({ ctx, host, id, session }) {
     setError(null)
     const body = { request_id: p.request_id, decision: 'deny' }
     if (typeof message === 'string' && message.trim()) body.message = message
-    ctx
-      .rest('/answer', { method: 'POST', body })
-      .then(again, err => {
+    answer(body)
+      .catch(err => {
         if (reader.current) setError(errorText(err))
       })
       .finally(() => {
@@ -730,20 +1241,31 @@ function Requests({ ctx, host, id, session }) {
       })
   }
 
-  if (!list.length && !error && !allowing) return null
+  if (!list.length && !readError && !error && !allowing) return null
   return jsxs('section', {
-    className: 'flex min-w-0 flex-col gap-2',
+    'aria-label': 'Permission requests',
+    className: 'flex min-w-0 flex-col gap-3',
     children: [
-      list.length ? jsx('h2', { className: 'text-sm font-semibold', children: 'Waiting for your permission' }) : null,
-      error ? jsx('div', { className: 'whitespace-pre-wrap break-words text-sm text-destructive', children: error }) : null,
+      error ? jsx('p', { role: 'alert', className: FAILURE, children: error }) : null,
+      readError ? jsx('p', { role: 'alert', className: FAILURE, children: readError }) : null,
       list.length
         ? jsx('ul', {
-            className: 'flex flex-col gap-2',
+            className: 'flex min-w-0 flex-col gap-3 overflow-y-auto',
+            style: { maxHeight: REQUESTS_HEIGHT },
             children: list.map((p, i) =>
               jsx(
                 RequestItem,
-                { p, busy: answering !== null, onAllow: () => setAllowing(p), onDeny: message => deny(p, message) },
-                `${p.request_id}:${i}`
+                {
+                  p,
+                  place: list.length > 1 ? `${i + 1} of ${list.length}` : null,
+                  busy: answering !== null,
+                  onAllow: () => {
+                    setError(null)
+                    setAllowing(p)
+                  },
+                  onDeny: message => deny(p, message)
+                },
+                p.request_id
               )
             )
           })
@@ -752,12 +1274,9 @@ function Requests({ ctx, host, id, session }) {
         ? jsx(ConfirmDialog, {
             open: true,
             onClose: () => setAllowing(null),
-            onConfirm: () =>
-              ctx
-                .rest('/answer', { method: 'POST', body: { request_id: allowing.request_id, decision: 'allow', confirm: true } })
-                .then(again),
-            title: `Allow ${text(allowing.tool_name)}?`,
-            description: `Session ${id} on ${host} asks to run ${text(allowing.tool_name)} with:\n${inputText(allowing.tool_input)}`,
+            onConfirm: () => answer({ request_id: allowing.request_id, decision: 'allow', confirm: true }).catch(inPlainWords),
+            title: titleOf(allowing),
+            description: whatIsAsked(allowing, `Session ${id} on ${host}`),
             confirmLabel: 'Allow',
             busyLabel: 'Allowing…'
           })
@@ -769,13 +1288,13 @@ function Requests({ ctx, host, id, session }) {
 /** Stop, behind the UI kit's confirmation dialog: only its yes posts. */
 function StopControl({ ctx, host, id, name, folder }) {
   const [asking, setAsking] = useState(false)
-  return jsxs('div', {
+  return jsxs('span', {
     children: [
-      jsx(Button, { variant: 'destructiveOutline', size: 'xs', onClick: () => setAsking(true), children: 'Stop session' }),
+      jsx(Button, { variant: 'destructiveOutline', onClick: () => setAsking(true), children: 'Stop session' }),
       jsx(ConfirmDialog, {
         open: asking,
         onClose: () => setAsking(false),
-        onConfirm: () => ctx.rest('/stop', { method: 'POST', body: { host, session: id, confirm: true } }),
+        onConfirm: () => ctx.rest('/stop', { method: 'POST', body: { host, session: id, confirm: true } }).catch(inPlainWords),
         title: 'Stop this Claude session?',
         description:
           `Session ${id}${name ? ` (${name})` : ''} on ${host}\nFolder: ${folder || 'unknown'}\n\n` +
@@ -794,7 +1313,7 @@ function waitsElsewhere(session) {
 }
 
 /** The command that leads into a waiting followed or foreign session, with Copy and the terminal hint. */
-function AttachCommand({ ctx, host, id, waitingFor }) {
+function AttachCommand({ ctx, host, id, session }) {
   const [got, setGot] = useState({ command: null, error: null })
   const [copied, setCopied] = useState(null) // null: no click yet; true: copied; false: copy it by hand
   const alive = useRef(true)
@@ -846,88 +1365,135 @@ function AttachCommand({ ctx, host, id, waitingFor }) {
     )
   }
 
+  // The same reading as the tile's.
+  const { word } = stateOf(session)
+  const waitsFor =
+    { 'Needs your approval': 'an approval', 'Has a question': 'an answer' }[word] ?? text(session.waitingFor)
   const { command, error } = got
   return jsxs('section', {
-    className: 'flex min-w-0 flex-col gap-2',
+    className: 'flex min-w-0 flex-col gap-3 px-4 py-4',
+    style: RAISED_BLOCK,
     children: [
-      jsx('h2', { className: 'text-sm font-semibold', children: 'Waiting at its own terminal' }),
-      jsx('div', {
-        className: 'whitespace-pre-wrap break-words text-xs text-muted-foreground',
-        children: `It waits for ${text(waitingFor) || 'an answer'}, which only its own terminal can give. Open it there:`
+      jsxs('div', {
+        className: 'flex min-w-0 flex-col gap-1',
+        children: [
+          jsx(BlockTitle, { children: 'Waiting at its own terminal' }),
+          jsx('p', {
+            className: `${TEXT} text-muted-foreground`,
+            children: waitsFor
+              ? `It waits for ${waitsFor}. Only its own terminal can give that; open it there:`
+              : 'It is blocked and does not say why. Its own terminal shows more. Open it there:'
+          })
+        ]
       }),
-      error ? jsx('div', { className: 'whitespace-pre-wrap break-words text-sm text-destructive', children: error }) : null,
-      !command && !error ? jsx('div', { className: 'text-sm text-muted-foreground', children: 'Building the command…' }) : null,
-      command ? jsx('div', { className: 'min-w-0 select-all break-all font-mono text-xs', children: command }) : null,
+      error ? jsx('p', { role: 'alert', className: FAILURE, children: error }) : null,
+      !command && !error ? jsx(Loader, { className: 'size-10', label: 'Building the command' }) : null,
       command
-        ? jsxs('div', {
-            className: 'flex flex-wrap items-center gap-2',
-            children: [
-              jsx(Button, { size: 'xs', variant: 'outline', onClick: copy, children: 'Copy' }),
-              copied === true ? jsx('span', { className: 'text-xs text-muted-foreground', children: 'Copied' }) : null,
-              copied === false
-                ? jsx('span', {
-                    className: 'text-xs text-destructive',
-                    children: 'The clipboard is not available here: select the command and take it by hand.'
-                  })
-                : null
-            ]
+        ? jsx('code', {
+            className: 'block select-all break-all px-3.5 py-3 font-mono text-xs leading-relaxed',
+            style: { background: SUNK, borderRadius: RADIUS },
+            children: command
           })
         : null,
       command
-        ? jsx('div', {
-            className: 'text-xs text-muted-foreground',
-            children: 'Ctrl+` opens the terminal; paste it there.'
+        ? jsxs('div', {
+            className: 'flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2',
+            children: [
+              jsx(Button, { variant: 'outline', onClick: copy, children: 'Copy' }),
+              jsx('span', { className: QUIET, children: 'Ctrl+` opens the terminal; paste it there.' }),
+              copied === null
+                ? null
+                : jsx('span', {
+                    role: 'status',
+                    className: copied ? QUIET : 'text-xs text-destructive',
+                    children: copied ? 'Copied' : 'The clipboard is not available here: select the command and take it by hand.'
+                  })
+            ]
           })
         : null
     ]
   })
 }
 
-function ConversationPage({ ctx, open, session, onBack }) {
+// --- the pages ---------------------------------------------------------------------------------
+
+/** A part of the session view that stays in place, on the conversation's column. */
+function Band({ className, children }) {
+  return jsx('div', {
+    className: 'shrink-0 overflow-hidden',
+    style: GUTTER,
+    children: jsxs('div', { className, style: COLUMN, children })
+  })
+}
+
+/** One session: header and message box stay, the conversation between them scrolls. */
+function SessionPage({ ctx, open, session, since, onBack }) {
   const shown = session || open
-  const state = session ? [session.state, session.status].filter(Boolean).map(text).join(' · ') : 'no longer listed'
-  const key = `${open.host}\n${open.id}`
-  return jsxs('div', {
-    className: 'flex h-full min-h-0 flex-col gap-4 overflow-auto p-4',
+  const at = { ctx, host: open.host, id: open.id }
+  const ago = session && typeof session.ageS === 'number' ? `${age(session.ageS + since)} ago` : ''
+  // "Started by Hermes 18 min ago"; "Followed by Hermes" says nothing of the start, so "started" is added.
+  const started = !ago ? '' : session.tracking === 'own' ? ` ${ago}` : ` · started ${ago}`
+  const folder = text((session && session.folder) || open.folder)
+  const about = jsxs('span', {
+    className: 'flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5 pt-1',
     children: [
-      jsx('div', {
-        children: jsx(Button, { variant: 'ghost', size: 'xs', onClick: onBack, children: 'Back to all sessions' })
-      }),
-      jsxs('div', {
-        className: 'flex min-w-0 flex-wrap items-center gap-2',
+      jsx(StateMark, { state: session ? stateOf(session) : { word: 'No longer listed', tone: 'muted' } }),
+      jsx('span', { className: QUIET, children: open.host }),
+      folder ? jsx('span', { className: `min-w-0 truncate font-mono ${QUIET}`, children: shortFolder(folder) }) : null,
+      session ? jsx('span', { className: QUIET, children: `${ownerOf(session)}${started}` }) : null,
+      jsx('span', { className: `font-mono ${QUIET}`, children: open.id })
+    ]
+  })
+  const request = waitsElsewhere(session)
+    ? jsx('div', {
+        className: 'min-w-0 overflow-y-auto',
+        style: { maxHeight: '45vh' },
+        children: jsx(AttachCommand, { ...at, session })
+      })
+    : session && session.tracking === 'own'
+      ? jsx(Requests, { ...at, session })
+      : null
+  return jsxs(Surface, {
+    className: 'flex flex-col overflow-y-auto',
+    children: [
+      jsxs(Band, {
+        className: 'pt-4',
         children: [
-          jsx(StatusDot, { tone: session ? tone(session) : 'muted' }),
-          jsx('h1', { className: 'min-w-0 break-all text-base font-semibold', children: text(shown.name || shown.id) }),
-          jsx('span', { className: 'font-mono text-xs text-muted-foreground', children: text(open.id) }),
-          jsx('span', { className: 'text-xs text-muted-foreground', children: `on ${text(open.host)}` }),
-          state ? jsx('span', { className: 'text-xs text-muted-foreground', children: state }) : null,
-          jsx(
-            StopControl,
-            {
-              ctx,
-              host: open.host,
-              id: open.id,
-              name: text(shown.name),
-              folder: text((session && session.folder) || open.folder)
-            },
-            key
-          )
+          jsx(Button, { variant: 'link', size: 'inline', onClick: onBack, children: 'All sessions' }),
+          jsx('div', {
+            className: 'pt-3',
+            style: { borderBottom: HAIRLINE },
+            children: jsx(PanelHeader, {
+              title: jsx('span', {
+                // The room below keeps the last line's descenders out of the cut.
+                style: { ...clamp(2), whiteSpace: 'normal', overflowWrap: 'anywhere', paddingBottom: '0.12em' },
+                children: text(shown.name || shown.id)
+              }),
+              subtitle: about,
+              actions: jsx(StopControl, { ...at, name: text(shown.name), folder })
+            })
+          })
         ]
       }),
-      waitsElsewhere(session)
-        ? jsx(AttachCommand, { ctx, host: open.host, id: open.id, waitingFor: session.waitingFor }, key)
-        : null,
-      session && session.tracking === 'own' ? jsx(Requests, { ctx, host: open.host, id: open.id, session }, key) : null,
-      jsx(Conversation, { ctx, host: open.host, id: open.id, session }, key),
-      jsx(SendBox, { ctx, host: open.host, id: open.id }, key)
+      jsx(Conversation, { ...at, session }),
+      jsxs(Band, {
+        className: 'flex flex-col gap-3 pb-4 pt-1',
+        children: [
+          request,
+          jsx(SendBox, at)
+        ]
+      })
     ]
   })
 }
 
-function OverviewPage({ ctx }) {
-  const [view, setView] = useState({ data: null, error: null, at: 0 })
+function SessionsPage({ ctx }) {
+  // `skew`: this clock minus the backend's, at the least delay seen. Ages count from `generatedAt` with it, so a
+  // frame that repeats older data, or arrives late, never turns them back (k112).
+  const [view, setView] = useState({ data: null, error: null, skew: Infinity })
   const [, setTick] = useState(0)
-  const [open, setOpen] = useState(null) // { host, id, name, folder } of the conversation shown, or null
+  const [filter, setFilter] = useState('all')
+  const [open, setOpen] = useState(null) // { host, id, name, folder } of the session shown, or null
 
   useEffect(() => {
     let gone = false
@@ -935,7 +1501,7 @@ function OverviewPage({ ctx }) {
     let lastFrame = 0 // Date.now() of the last valid frame
     const take = data => {
       if (gone || !isOverview(data)) return false
-      setView({ data, error: null, at: Date.now() })
+      setView(v => ({ data, error: null, skew: Math.min(v.skew, Date.now() - data.generatedAt) }))
       return true
     }
     const poll = () => {
@@ -967,42 +1533,22 @@ function OverviewPage({ ctx }) {
     }
   }, [ctx])
 
-  const { data, error } = view
+  const { data, error, skew } = view
+  const since = data ? Math.max(0, (Date.now() - skew - data.generatedAt) / 1000) : 0
   if (open) {
-    return jsx(ConversationPage, { ctx, open, session: findSession(data, open.host, open.id), onBack: () => setOpen(null) })
+    return jsx(
+      SessionPage,
+      { ctx, open, session: findSession(data, open.host, open.id), since, onBack: () => setOpen(null) },
+      `${open.host}\n${open.id}`
+    )
   }
-  const since = data ? Math.max(0, Math.floor((Date.now() - view.at) / 1000)) : 0
-  return jsxs('div', {
-    className: 'flex h-full min-h-0 flex-col gap-4 overflow-auto p-4',
-    children: [
-      jsx('h1', { className: 'text-base font-semibold', children: 'Claude Code Sessions' }),
-      error ? jsx('div', { className: 'whitespace-pre-wrap break-words text-sm text-destructive', children: error }) : null,
-      !data && !error ? jsx('div', { className: 'text-sm text-muted-foreground', children: 'Asking the hosts…' }) : null,
-      data && data.hosts.length === 0
-        ? jsx('div', {
-            className: 'text-sm text-muted-foreground',
-            children: 'No hosts registered yet; add one with claude_hosts add.'
-          })
-        : null,
-      data && data.hosts.length
-        ? jsx('div', {
-            className: 'flex shrink-0 flex-col overflow-hidden rounded-lg border border-border',
-            children: data.hosts.map((row, i) =>
-              jsx(
-                HostGroup,
-                {
-                  row,
-                  generatedAt: data.generatedAt,
-                  since,
-                  onOpen: s =>
-                    setOpen({ host: text(row.host), id: text(s.id), name: s.name ? text(s.name) : null, folder: text(s.folder) })
-                },
-                `${row.host}:${i}`
-              )
-            )
-          })
-        : null
-    ]
+  return jsx(Overview, {
+    data,
+    error,
+    since,
+    filter,
+    onFilter: setFilter,
+    onOpen: (host, s) => setOpen({ host, id: text(s.id), name: text(s.name), folder: text(s.folder) })
   })
 }
 
@@ -1011,7 +1557,7 @@ export default {
   name: 'Claude Code Sessions', // what Desktop shows for the plugin (runtime-loader.ts:476)
   register(ctx) {
     ctx.registerMany([
-      { id: 'page', area: ROUTES_AREA, data: { path: PATH }, render: () => jsx(OverviewPage, { ctx }) },
+      { id: 'page', area: ROUTES_AREA, data: { path: PATH }, render: () => jsx(SessionsPage, { ctx }) },
       { id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: PATH, label: 'Claude Code Sessions', codicon: 'server-process' } }
     ])
   }

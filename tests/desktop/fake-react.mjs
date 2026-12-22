@@ -1,7 +1,12 @@
 // Stand-in for 'react' and 'react/jsx-runtime' in the desktop tests (card k106): elements as plain
 // objects and a small renderer with hooks, enough to mount the plugin's page and read what it shows.
 //
-// What it is NOT: React. No keys-based reordering, no batching beyond one microtask, no Suspense, no
+// Keys are taken as React takes them where it matters here: an element's state is found again by its key
+// (not by its place), a changed key remounts it, and two siblings of one array with the same key are an error
+// (React only warns, but then keeps and repeats children: the session view of k142 multiplied its permission
+// request on every refresh). A render error is thrown by the next read of the page, not only by `check()`.
+//
+// What it is NOT: React. No moving of DOM nodes, no batching beyond one microtask, no Suspense, no
 // context providers (a context gives its default). A hook the page needs and this file lacks fails the
 // link with "does not provide an export named": ask the test writer (tests/ is not the worker's).
 //
@@ -11,7 +16,9 @@
 // (what the real DOM does when the content grows) and `clientHeight` stays what the test set (300 at
 // first). `scrollTop` is a plain property the page and the test both write (no clamping, no scroll event:
 // a test that plays a user scrolling sets it and calls the node's `onScroll` itself). `page.dom(node)`
-// returns the stand-in of a node that has a ref.
+// returns the stand-in of a node that has a ref. It knows one query, `querySelector('ol > li')` (any other
+// throws): the first such item as `{ offsetTop, isConnected }`, `offsetTop` being PX_PER_TEXT for each text
+// before it in the ref's subtree. An item is the same one across renders as long as its keys are.
 //
 // `mount(element)` returns the handle the tests use; SDK components (see fake-sdk-base.mjs) render as
 // host nodes whose `type` is the component's name, so a test can see which one the page used.
@@ -128,13 +135,26 @@ function expand(node, path, root, parent) {
     return [String(node)]
   }
   if (Array.isArray(node)) {
-    return node.flatMap((c, i) => expand(c, `${path}.${c && c.key != null ? c.key : i}`, root, parent))
+    const seen = new Set()
+    for (const c of node) {
+      if (c && c.key != null) {
+        const key = String(c.key)
+        if (seen.has(key)) {
+          throw new Error(`duplicate sibling key ${JSON.stringify(key)}: React repeats or drops such children`)
+        }
+        seen.add(key)
+      }
+    }
+    return node.flatMap((c, i) => expand(c, c && c.key != null ? `${path}.k:${c.key}` : `${path}.${i}`, root, parent))
   }
   if (!node.$el) {
     throw new Error(`not a renderable child: ${Object.prototype.toString.call(node)}`)
   }
   if (node.type === Fragment) {
     return expand(node.props.children, path, root, parent)
+  }
+  if (node.key != null) {
+    path = `${path}#${node.key}` // a changed key is another element: its state starts anew
   }
   if (typeof node.type === 'function') {
     const id = `${path}<${node.type.name || 'anon'}>`
@@ -155,7 +175,7 @@ function expand(node, path, root, parent) {
     return expand(out, id + '/', root, parent)
   }
   const { children, ...props } = node.props
-  const n = { type: node.type, props, children: [], parent }
+  const n = { type: node.type, props, children: [], parent, path: `${path}/${node.type}` }
   n.children = expand(children, `${path}/${node.type}`, root, n)
   return [n]
 }
@@ -177,6 +197,47 @@ export const PX_PER_TEXT = 100
 
 function textsIn(node) {
   return typeof node === 'string' ? 1 : node.children.reduce((n, c) => n + textsIn(c), 0)
+}
+
+/** The host node `path` under `node` with the number of texts before it, or null. */
+function place(node, path) {
+  let before = 0
+  const visit = n => {
+    if (typeof n === 'string') {
+      before++
+      return false
+    }
+    return n.path === path || n.children.some(visit)
+  }
+  return visit(node) ? before : null
+}
+
+function firstItem(node) {
+  if (typeof node === 'string') return null
+  if (node.type === 'ol') {
+    const li = node.children.find(c => c.type === 'li')
+    if (li) return li
+  }
+  for (const c of node.children) {
+    const found = firstItem(c)
+    if (found) return found
+  }
+  return null
+}
+
+function querySelector(dom, selector) {
+  if (selector !== 'ol > li') throw new Error(`the fake DOM does not know querySelector(${JSON.stringify(selector)})`)
+  const li = firstItem(dom.node)
+  if (!li) return null
+  const { path } = li
+  return {
+    get offsetTop() {
+      return PX_PER_TEXT * (place(dom.node, path) ?? 0)
+    },
+    get isConnected() {
+      return place(dom.node, path) !== null
+    }
+  }
 }
 
 export function mount(element) {
@@ -219,10 +280,13 @@ export function mount(element) {
           let dom = doms.get(ref)
           if (!dom) {
             dom = { scrollTop: 0, scrollHeight: 0, clientHeight: 300 }
+            Object.defineProperty(dom, 'node', { writable: true })
+            Object.defineProperty(dom, 'querySelector', { value: selector => querySelector(dom, selector) })
             doms.set(ref, dom)
           }
           dom.scrollHeight = PX_PER_TEXT * textsIn(n)
           n.dom = dom
+          dom.node = n
           if (typeof ref === 'function') {
             ref(dom)
           } else {
@@ -245,6 +309,12 @@ export function mount(element) {
 
   render()
 
+  const check = () => {
+    if (root.error) {
+      throw root.error
+    }
+  }
+
   const walk = (nodes, out = []) => {
     for (const n of nodes) {
       out.push(n)
@@ -258,15 +328,17 @@ export function mount(element) {
   return {
     /** The rendered host tree: `{ type, props, children, parent }`, text as strings. */
     get tree() {
+      check()
       return root.tree
     },
     /** Every node and text, in document order. */
-    all: () => walk(root.tree),
+    all: () => (check(), walk(root.tree)),
     /** Every element node. */
-    elements: () => walk(root.tree).filter(n => typeof n !== 'string'),
+    elements: () => (check(), walk(root.tree)).filter(n => typeof n !== 'string'),
     /** Every text, in document order, with its parent element. */
-    texts: () => walk(root.tree).flatMap(n => (typeof n === 'string' ? [n] : [])),
+    texts: () => (check(), walk(root.tree)).flatMap(n => (typeof n === 'string' ? [n] : [])),
     textNodes: () => {
+      check()
       const out = []
       const visit = n => {
         if (typeof n === 'string') {
@@ -291,13 +363,9 @@ export function mount(element) {
       }
       return found
     },
-    text: node => (node === undefined ? root.tree.map(textOf).join(' ') : textOf(node)),
+    text: node => (check(), node === undefined ? root.tree.map(textOf).join(' ') : textOf(node)),
     /** Throws what a re-render threw (state set from an effect or a socket callback). */
-    check() {
-      if (root.error) {
-        throw root.error
-      }
-    },
+    check,
     unmount() {
       root.unmounted = true
       for (const fiber of root.fibers.values()) {

@@ -853,15 +853,17 @@ oder formatiert. Jede Stelle, wo das anders aussieht, ist ein Befund.
    `claude-code-sessions`) steht dort und ist **aus** (opt-in am Pin, `desktop-plugin-sdk.md:2503-2509`,
    gelesen). Einschalten.
 2. **Erwartet:** In der Leiste links erscheint der Knopf „Claude Code Sessions“; er öffnet die Seite
-   `/claude-sessions` mit der Überschrift „Claude Code Sessions“, darunter kurz „Asking the hosts…“, dann
-   eine Tabelle aus zwei Spalten (k130): je Rechner ein Block, **links** der Rechner (Punkt, Name, Zahl der
-   Sitzungen oder „unreachable“), **rechts** je Sitzung eine eigene Zeile. Hat ein Rechner zwei oder mehr
-   Sitzungen, reicht seine linke Zelle über alle ihre Zeilen und der Name steht **hochkant** (von unten
-   nach oben zu lesen), ganz lesbar, nicht abgeschnitten; bei null oder einer Sitzung steht er waagerecht.
-   Ein Rechner ohne Sitzung zeigt rechts „No sessions.“, ein nicht erreichbarer rechts seinen Fehler und
-   „last answer … ago“. Ohne Rechner: „No hosts registered yet; add one with claude_hosts add.“
-   Bildschirmfoto im hellen und im dunklen Theme (Settings → Appearance): Trennlinien sichtbar, Text
-   lesbar, keine Farbe, die nicht zum Theme passt. Dasselbe in der Webapp (9.5).
+   `/claude-sessions` mit der Überschrift „Claude Code Sessions“ und rechts dem Filter „All n“, „Needs you n“,
+   „Working n“ (k141); kurz eine Ladeanzeige, dann je Rechner ein Abschnitt: Name, Punkt mit „Connected“ oder
+   „Unreachable“, rechts die Zahl der Sitzungen; darunter je Sitzung eine **Kachel** mit Zustand in Worten
+   („Needs your approval“, „Has a question“, „Waiting“, „Failed“, „Working“, „Finished“, „Stopped“), Alter, Name,
+   Ordner (`~/…` unter dem Home) und „Started by Hermes“, „Followed by Hermes“ oder „Started elsewhere“. Zuerst
+   stehen die, die dich brauchen, auf einer helleren Fläche. Fenster schmal ziehen: eine Spalte. Mit Tab von
+   Kachel zu Kachel (Rahmen sichtbar), Enter öffnet. Der Filter zeigt nur die passenden Kacheln und blendet
+   Rechner ohne Treffer aus. Ein Rechner ohne Sitzung zeigt „No sessions.“, ein nicht erreichbarer „This host
+   does not answer. Last answer … ago.“ und seinen Fehler erst hinter „Details“. Ohne Rechner: „No hosts yet.“ mit
+   einem Hinweis. Bildschirmfoto im hellen und im dunklen Theme (Settings → Appearance): Text lesbar, keine
+   Farbe, die nicht zum Theme passt. Dasselbe in der Webapp (9.5).
 3. Ist die Seite eine Minute offen: **kein Konsolenfenster** blitzt auf (der Hintergrundfaden fragt alle
    10 s jeden Rechner per `ssh.exe` ab; jedes Fenster ist ein Befund, wie in A3/K).
 4. Seite verlassen (anderer Chat), nach zwei Minuten in einer zweiten PowerShell:
@@ -869,8 +871,8 @@ oder formatiert. Jede Stelle, wo das anders aussieht, ist ein Befund.
    `ssh`-Prozesse des Backends mehr (Besucher-Frist 60 s, §6.9). Läuft gleichzeitig eine Sitzung aus §4,
    die der Watcher verfolgt, fragt er weiter ab: dann nur festhalten.
 
-Linux-Gegenstück: `tests/desktop/plugin.test.mjs`, `tests/desktop/overview-columns.test.mjs` (zwei
-Spalten, Name hochkant; nur die Eigenschaften, gerendert nie), `tests/unit/test_overview.py`,
+Linux-Gegenstück: `tests/desktop/plugin.test.mjs`, `tests/desktop/overview-tiles.test.mjs`; unter
+Linux in der Webapp des gepinnten Hermes mit erfundenen Daten gerendert und angesehen (k141, k142); `tests/unit/test_overview.py`,
 `tests/unit/test_overview_socket.py`, `tests/contract/test_overview_contract.py`,
 `tests/live/test_overview_live.py`; Route und Socket in einem echten Gateway mit Webapp unter Linux
 (k106, ausgeführt). Der Desktop selbst nie.
@@ -883,10 +885,10 @@ Spalten, Name hochkant; nur die Eigenschaften, gerendert nie), `tests/unit/test_
    OnHost '<linux-host-1>' 'cd ~/hccs-abnahme/probe && claude --bg -n seite --model haiku --permission-mode default -- "Run: sleep 60. Then say done." < /dev/null'
    ```
 
-2. **Erwartet:** innerhalb von etwa 20 s erscheint `seite` unter `<linux-host-1>`, Kennzeichen `foreign`,
+2. **Erwartet:** innerhalb von etwa 20 s erscheint `seite` unter `<linux-host-1>`, „Started elsewhere“,
    mit Zustand und Alter; nach dem Ende wechselt der Zustand ohne Klick. Uhrzeiten festhalten.
 3. Optional, nur wenn ein Rechner sich gefahrlos vom Netz nehmen lässt (ausschalten, WLAN aus): Er
-   erscheint mit Fehler als nicht erreichbar, der andere Rechner bleibt aktuell. Danach wieder ans Netz.
+   erscheint als „Unreachable“, der andere Rechner bleibt aktuell. Danach wieder ans Netz.
 4. Sitzung `seite` stehen lassen (9.6 braucht eine fremde Sitzung nicht, 9.4 räumt sie weg).
 
 Linux-Gegenstück: `tests/unit/test_overview_socket.py` (Push, Wiederholung nach 10 s Stille, Rückfall),
@@ -897,47 +899,48 @@ Linux-Gegenstück: `tests/unit/test_overview_socket.py` (Push, Wiederholung nach
 1. Neuer Chat: „Starte im Eintrag `probe` eine Claude-Code-Sitzung mit dem Auftrag: Zähle langsam von 1
    bis 20, je Zahl eine Zeile, und warte zwischen den Zahlen mit `sleep 2`.“ (Eintrag aus D; Freigaben
    in diesem Auftrag mit „Run“ beantworten.)
-2. Auf der Seite die neue Sitzung (`own`) anklicken. **Erwartet:** „Reading the transcript…“, dann die
-   Unterhaltung, **unten beginnend**: die letzte Nachricht ist ohne Scrollen im Bild (k131). „User“ mit
-   dem Auftrag, „Claude“ mit den Antworten als lesbarer Text. Werkzeugaufrufe stehen als eine eingeklappte
-   Zeile „▸ <Werkzeug> <Kurzbeschreibung>“ (bei Bash die Beschreibung oder der Befehl); ein Klick klappt
-   „Input“ und „Result“ auf (▾), ein weiterer wieder zu; ein fehlgeschlagener Aufruf trägt ein „error“.
-   Nirgends sichtbar: `<system-reminder>`, `<command-name>`, `<command-message>`, `<local-command-stdout>`,
-   `<task-notification>` oder anderes XML, Denk-Blöcke, rohe Werkzeugergebnisse. Ein Slash-Befehl steht
-   als „Command“ mit `/name args`, ein Hinweis (Hintergrundaufgabe fertig, „Conversation compacted“)
-   als kurze graue Zeile.
+2. Auf der Seite die Kachel der neuen Sitzung („Started by Hermes“) anklicken. **Erwartet:** oben „All sessions“,
+   Name, „Stop session“, Zustand, Rechner, Ordner, „Started by Hermes … ago“, Kennung; dann die Unterhaltung,
+   **unten beginnend**: die letzte Nachricht ist ohne Scrollen im Bild. Deine Eingaben stehen rechts als Blase,
+   Claudes Antworten links als Text. Aufeinanderfolgende Werkzeugaufrufe sind **eine** Zeile („6 steps“, rechts
+   „1 failed“); ein Klick zeigt die Aufrufe, ein Klick auf einen Aufruf „Input“ und „Result“. Nirgends
+   sichtbar: `<system-reminder>`, `<command-name>`, `<command-message>`, `<local-command-stdout>`,
+   `<task-notification>` oder anderes XML, Denk-Blöcke, rohe Werkzeugergebnisse. Ein Hinweis (Hintergrundaufgabe
+   fertig, „Conversation compacted“) ist eine kurze graue Zeile.
 3. Solange sie arbeitet, kommen neue Zeilen ohne Klick dazu (etwa alle 5 s), und die Ansicht bleibt
    unten. Einmal nach oben scrollen: neue Zeilen kommen dazu, die Ansicht springt **nicht** nach unten.
-   Wieder ganz nach unten scrollen: sie folgt wieder. Wird es beim Mitlesen mehr als 300 Einträge, steht
-   oben „Older messages are left out: the view keeps the newest 300 entries.“
+   Wieder ganz nach unten scrollen: sie folgt wieder. Eine aufgeklappte Zeile bleibt dabei offen.
 4. Eine lange Sitzung öffnen (mehr als 100 Nachrichten, etwa eine des Maintainers, die seit Stunden
-   läuft; k132). **Erwartet:** oben der Hinweis „Older messages are left out: the view starts with the
-   last 100.“, die Seite öffnet in wenigen Sekunden, der Desktop bleibt bedienbar. Danach
+   läuft; k132, k142). **Erwartet:** es stehen die letzten 10 Nachrichten da (eine Folge von Werkzeugaufrufen zählt
+   als eine), oben „Show older messages“. Ein Klick holt mehr (30, 50, 70, 90, 100), die Stelle, an der du
+   liest, springt nicht; an der Grenze steht „Older messages are only in Claude Code itself.“ Die Seite öffnet in
+   wenigen Sekunden, der Desktop bleibt bedienbar. Danach
    `Select-String "$env:HERMES_HOME\logs\desktop.log" -Pattern 'event loop lagged' | Select-Object -Last 3`:
    keine neuen Zeilen aus dieser Minute (festhalten, mit Uhrzeit). Ein Absturz oder Einfrieren ist ein
    Befund. Optional: die Seite mit dieser Sitzung offen lassen, Rechner in den Ruhezustand, nach einer
-   Weile weiter: kamen inzwischen mehr als 100 Nachrichten dazu, springt die Ansicht auf die letzten 100
-   (mit dem Hinweis), statt alles Dazwischen zu laden; kamen weniger, werden sie einfach angehängt. Beides
-   ist richtig.
-5. „Back to all sessions“ führt zurück zur Liste.
+   Weile weiter: kamen inzwischen mehr als 100 Nachrichten dazu, zeigt die Ansicht wieder nur die letzten,
+   so viele wie zuvor angefordert, statt alles Dazwischen zu laden; kamen weniger, werden sie angehängt.
+   Beides ist richtig.
+5. „All sessions“ führt zurück zur Übersicht.
 
 Linux-Gegenstück: `tests/unit/test_transcript_messages.py` (Arten, Kappung auf 100 Nachrichten, lange
 Zeilen schon auf dem Rechner gekürzt), `tests/unit/test_transcript_entries.py`,
 `tests/unit/test_transcript_route.py`, `tests/contract/test_transcript_contract.py`,
-`tests/desktop/transcript-view.test.mjs` (Aufklappen, Hinweis, unten bleiben),
+`tests/unit/test_transcript_units.py` (die letzten 10), `tests/desktop/transcript-view.test.mjs`,
+`tests/desktop/session-view.test.mjs`,
 `tests/live/test_transcript_live.py`. Die Arten im Transkript sind an echten Transkripten von Claude Code
 2.1.337–2.1.353 unter Linux erhoben (k131, nur gelesen).
 
 ### 9.4 Darin arbeiten: senden, Freigabe, stoppen (k109)
 
-1. Die Sitzung aus 9.3 öffnen (oder neu starten), Feld „Message to this session …“: „Sag nur: angekommen.“
+1. Die Sitzung aus 9.3 öffnen (oder neu starten), Feld „Write to this session“: „Sag nur: angekommen.“
    → „Send“. **Erwartet:** „Sending…“, dann unter „Reply“ die Antwort, oder „Sent.“, wenn die Antwort
-   länger braucht (sie steht dann im Transkript). Nie „Sent.“ ohne dass die Nachricht im Transkript als
-   „User“ erscheint.
+   länger braucht (sie steht dann im Transkript). Nie „Sent.“ ohne dass die Nachricht im Transkript
+   rechts als deine Eingabe erscheint.
 2. Freigabe einer eigenen Sitzung: neuer Chat, „Starte im Eintrag `probe` eine Claude-Code-Sitzung mit dem
    Auftrag: Run exactly: touch seite.txt“. Bleibt die Abfrage bei Hermes (Modus `manual`), zeigt die Seite
-   bei dieser Sitzung „Waiting for your permission“ mit Werkzeug und Eingabe als Text, Knöpfe „Allow…“
-   und „Deny“. „Allow…“ → Dialog „Allow Bash?“ → „Allow“. **Erwartet:** die Sitzung läuft weiter,
+   bei dieser Sitzung direkt über dem Eingabefeld „Allow this command?“ mit Grund und Befehl als Text, Knöpfe
+   „Allow…“ und „Deny“. Sie steht dort genau **einmal**, auch nach einer Minute. „Allow…“ → Dialog „Allow this command?“ → „Allow“. **Erwartet:** die Sitzung läuft weiter,
    `OnHost '<linux-host-1>' 'ls ~/hccs-abnahme/probe/seite.txt'` findet die Datei. Dieselbe Abfrage in
    `claude_inbox list` ist danach erledigt.
 3. Bei einer fremden oder verfolgten Sitzung (`seite` aus 9.2, falls noch da, oder `haenger` aus 9.6)
@@ -979,7 +982,7 @@ Token `200`, ohne `401`, Socket `/events` ohne Token abgewiesen (k106, ausgefüh
    OnHost '<linux-host-1>' 'cd ~/hccs-abnahme/probe && claude --bg -n haenger --model haiku --permission-mode default -- "Run exactly: touch haenger.txt" < /dev/null'
    ```
 
-2. Auf der Seite `haenger` öffnen, sobald sie `blocked` ist. **Erwartet:** Abschnitt „Waiting at its own
+2. Auf der Seite `haenger` öffnen, sobald sie „Needs your approval“ zeigt. **Erwartet:** Abschnitt „Waiting at its own
    terminal“ mit einem Befehl der Form
    `C:/Windows/System32/OpenSSH/ssh.exe -t '<linux-host-1>' -- 'bash -lc ''claude attach <id>'''` (ein
    Pfad mit Leerzeichen kommt als `& '<pfad>' …`; Alias und alles nach `--` stehen immer in einfachen
@@ -1027,9 +1030,9 @@ Telefon: „nicht gefahren“.
 
 | Szenario | Linux-Gegenstück | Ergebnis auf Windows, Build `<sha>` | Notiz |
 |---|---|---|---|
-| 9.1 Seite einschalten, zwei Spalten, kein Konsolenfenster, ssh endet ohne Besucher | Node-, Unit-, Live-Tests; Webapp k106 | nicht gefahren | |
+| 9.1 Seite einschalten, Kacheln, Filter, kein Konsolenfenster, ssh endet ohne Besucher | Node-, Unit-, Live-Tests; Webapp k106 | nicht gefahren | |
 | 9.2 Übersicht ohne Neuladen; nicht erreichbarer Rechner | `test_overview_socket.py` | nicht gefahren | |
-| 9.3 Öffnen unten, sauber, letzte 100, mitlesen | `test_transcript_*.py`, `transcript-view.test.mjs` | nicht gefahren | |
+| 9.3 Öffnen unten, sauber, letzte 10, ältere auf Klick, mitlesen | `test_transcript_*.py`, `transcript-view.test.mjs` | nicht gefahren | |
 | 9.4 Senden, Freigabe, Stoppen mit Dialog | `test_page_actions_live.py` | nicht gefahren | |
 | 9.5 Routen ohne Token `401`; Webapp | Gateway + Webapp unter Linux (k106) | nicht gefahren | |
 | 9.6 Attach-Befehl: Copy, Terminal (`pwsh`/5.1), Windows OpenSSH | `test_attach_*`, `fake_ssh` (k110) | nicht gefahren | |

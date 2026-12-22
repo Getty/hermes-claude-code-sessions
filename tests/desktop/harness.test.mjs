@@ -11,10 +11,12 @@ import {
   makeCtx,
   pinConstant,
   reservedPaths,
+  sdkExports,
   settle,
   unsupportedImports
 } from './harness.mjs'
 import { jsx, mount, useEffect, useState } from './fake-react.mjs'
+import { parts } from './fake-sdk-base.mjs'
 
 test('the import allowlist is the pin\'s own', () => {
   assert.deepEqual([...allowedSpecifiers()].sort(), ['@hermes/plugin-sdk', 'react', 'react/jsx-dev-runtime', 'react/jsx-runtime'])
@@ -101,4 +103,87 @@ test('the fake context refuses a member the pin\'s PluginContext lacks, and reco
   h.restHandler = async () => ({ ok: 1 })
   assert.deepEqual(await h.ctx.rest('/overview'), { ok: 1 })
   assert.equal(h.restCalls[0].path, '/overview')
+})
+
+// --- keys and the SDK parts (k141, k142) -----------------------------------------------------
+
+test('two siblings with one key fail the render, also a later one, and every read of the page then throws', async () => {
+  const Item = () => jsx('li', { children: 'x' })
+  assert.throws(() => mount(jsx('ul', { children: [jsx(Item, {}, 'a'), jsx(Item, {}, 'a')] })), /duplicate sibling key "a"/)
+  let grow
+  function List() {
+    const [twice, setTwice] = useState(false)
+    grow = () => setTwice(true)
+    return jsx('ul', { children: [jsx(Item, {}, 'a'), twice ? jsx('li', {}, 'a') : null] })
+  }
+  const page = mount(jsx(List, {}))
+  grow()
+  await settle()
+  for (const read of [() => page.check(), () => page.text(), () => page.elements(), () => page.textNodes(), () => page.all()]) {
+    assert.throws(read, /duplicate sibling key/)
+  }
+})
+
+test('state follows the key: a moved element keeps it, a changed key starts anew', async () => {
+  let set
+  function Item({ name }) {
+    const [first] = useState(name)
+    return jsx('li', { children: first })
+  }
+  function List() {
+    const [s, setS] = useState({ order: ['a', 'b'], single: '1' })
+    set = setS
+    return jsx('div', {
+      children: [jsx('ul', { children: s.order.map(n => jsx(Item, { name: n }, n)) }), jsx('p', { children: jsx(Item, { name: `single ${s.single}` }, s.single) })]
+    })
+  }
+  const page = mount(jsx(List, {}))
+  set({ order: ['b', 'a'], single: '2' })
+  await settle()
+  assert.equal(page.text().replace(/\s+/g, ' '), 'b a single 2')
+})
+
+test('the SDK fakes are the pin\'s: only exported names, only props the part takes, native buttons', async () => {
+  for (const name of ['SegmentedControl', 'EmptyState', 'ErrorState', 'Loader', 'Skeleton', 'DisclosureCaret', 'RowButton', 'PanelHeader', 'LogView', 'CopyButton']) {
+    assert.ok(sdkExports().has(name), `${name} is not exported by the pin`)
+  }
+  assert.ok(!sdkExports().has('Tile') && !sdkExports().has('status'), 'a word of a comment counts as an export')
+  assert.throws(() => mount(jsx(parts.EmptyState, { title: 't', children: 'lost' })), /takes no prop children/)
+  let picked
+  const page = mount(jsx(parts.SegmentedControl, { options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }], value: 'a', onChange: v => (picked = v) }))
+  const buttons = page.elements().filter(e => e.type === 'button')
+  assert.deepEqual(buttons.map(b => b.props['aria-pressed']), [true, false])
+  buttons[1].props.onClick()
+  assert.equal(picked, 'b')
+  assert.equal(mount(jsx(parts.RowButton, { children: 'row' })).elements()[0].type, 'button')
+})
+
+test('the fake ConfirmDialog confirms on Enter and Space bubbling from its description, unless stopped or busy', async () => {
+  const { parts } = await import('./fake-sdk-base.mjs')
+  const { jsx, mount } = await import('./fake-react.mjs')
+  const { press } = await import('./page.mjs')
+  let confirmed = 0
+  let release
+  const description = jsx('div', { children: [
+    jsx('span', { id: 'plain', children: 'a' }),
+    jsx('span', { id: 'stops', onKeyDown: e => e.stopPropagation(), children: jsx('b', { id: 'inner', children: 'b' }) })
+  ] })
+  const page = mount(jsx(parts.ConfirmDialog, {
+    open: true,
+    onClose() {},
+    onConfirm: () => (confirmed++, new Promise(resolve => (release = resolve))),
+    description
+  }))
+  const by = id => page.elements().find(e => e.props.id === id)
+  for (const key of ['Enter', ' ']) assert.equal((await press(by('inner'), key)).defaultPrevented, false)
+  assert.equal((await press(by('plain'), 'a')).defaultPrevented, false)
+  assert.equal(confirmed, 0)
+  assert.equal((await press(by('plain'), ' ')).defaultPrevented, true)
+  assert.equal(confirmed, 1)
+  assert.equal((await press(by('plain'), 'Enter')).defaultPrevented, false, 'confirmed while busy')
+  release()
+  await new Promise(resolve => setImmediate(resolve))
+  await press(by('plain'), 'Enter')
+  assert.equal(confirmed, 1, 'confirmed again after it was done')
+  page.unmount()
 })

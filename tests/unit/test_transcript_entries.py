@@ -11,8 +11,9 @@ imported inside each test: a missing function must fail the tests, not skip them
 Decisions of the test writer (not of the maintainer); the worker takes these names and shapes. They
 replace the k108 decisions where they differ (200 entries -> 100 messages, a tool call by name only ->
 the model of k131, `{"entries", "mark", "reset"}` -> plus `omitted`):
-- `transcript.read_entries(remote, session, after=None) -> {"entries": [...], "mark": int, "reset": bool,
-  "omitted": bool}`; `session` is a `SessionInfo` (cwd and sessionId taken from it, the sessionId checked
+- `transcript.read_entries(remote, session, after=None, messages=10) -> {"entries": [...], "mark": int,
+  "reset": bool, "omitted": bool, "more": bool}` (k142: `messages` counts the page's units,
+  tests/unit/test_transcript_units.py; the "last 100 messages" claims here are those of `messages=100`); `session` is a `SessionInfo` (cwd and sessionId taken from it, the sessionId checked
   like `_checked_uuid` before any ssh, a missing cwd a ValueError); a transcript that cannot be read
   raises `TranscriptError`, like `read_result`; a negative `after` is a ValueError (before any ssh).
 - Module constant `transcript.LAST_MESSAGES = 100` (replaces `LAST_ENTRIES = 200`).
@@ -136,8 +137,14 @@ def append(path, lines):
         fh.write("".join(line + "\n" for line in lines))
 
 
-def read(after=None, **kw):
-    return tr().read_entries(make_remote(), info(**kw), after)
+def read(after=None, messages=None, **kw):
+    given = {} if messages is None else {"messages": messages}   # None: the default of read_entries
+    return tr().read_entries(make_remote(), info(**kw), after, **given)
+
+
+def read100(after=None):
+    """The largest read: the old last-100-messages window."""
+    return read(after, messages=100)
 
 
 # --- what a conversation is -----------------------------------------------------------------
@@ -154,7 +161,8 @@ def test_the_conversation_is_user_text_assistant_text_tool_calls_and_their_resul
 
     got = read()
 
-    assert set(got) == {"entries", "mark", "reset", "omitted"}
+    assert set(got) == {"entries", "mark", "reset", "omitted", "more"}
+    assert got["more"] is False
     assert [(e["line"], e["kind"]) for e in got["entries"]] == [
         (1, "user"), (2, "assistant"), (3, "tool"), (4, "result"), (5, "assistant")]
     assert got["entries"][0]["text"] == "Fix the build"
@@ -233,10 +241,10 @@ def test_the_window_is_one_hundred_messages(home):
     assert tr().LAST_MESSAGES == 100
 
 
-def test_a_first_read_returns_the_last_100_messages_however_much_noise_lies_between(home):
+def test_a_read_of_100_messages_returns_the_last_100_however_much_noise_lies_between(home):
     _path, lines = long_file(home, 65)   # 130 messages over 1300 lines
 
-    got = read()
+    got = read100()
 
     assert len(got["entries"]) == 100
     assert [e["text"] for e in got["entries"]][-2:] == ["q64", "a64"]
@@ -249,16 +257,16 @@ def test_a_first_read_returns_the_last_100_messages_however_much_noise_lies_betw
 def test_exactly_100_messages_leave_nothing_out_and_the_noise_before_them_does_not_count(home):
     write(home, noise(2500) + [user("m%d" % i) for i in range(100)])
 
-    got = read()
+    got = read100()
 
     assert len(got["entries"]) == 100 and got["entries"][0]["text"] == "m0"
     assert got["omitted"] is False
 
 
-def test_101_messages_leave_the_oldest_out_and_say_so(home):
+def test_101_messages_read_with_100_leave_the_oldest_out_and_say_so(home):
     write(home, [user("m%d" % i) for i in range(101)])
 
-    got = read()
+    got = read100()
 
     assert [e["text"] for e in got["entries"]] == ["m%d" % i for i in range(1, 101)]
     assert got["omitted"] is True
@@ -285,7 +293,7 @@ def test_a_result_does_not_count_as_a_message_when_its_call_is_in_the_answer(hom
         lines += pair(i)
     write(home, lines)
 
-    got = read()
+    got = read100()
 
     kinds = [e["kind"] for e in got["entries"]]
     assert kinds.count("tool") == 100 and kinds.count("result") == 100 and "user" not in kinds
@@ -299,7 +307,7 @@ def test_the_answer_never_starts_with_a_result_whose_call_was_cut_off(home):
         {"type": "tool_result", "tool_use_id": "cut", "content": "orphan"}]}})
     write(home, [assistant(call), answer_of_the_call] + [user("m%d" % i) for i in range(100)])
 
-    got = read()
+    got = read100()
 
     assert [e["kind"] for e in got["entries"]] == ["user"] * 100
     assert got["entries"][0]["text"] == "m0" and got["omitted"] is True
@@ -346,7 +354,7 @@ def test_more_than_100_messages_past_the_mark_are_a_reset_with_the_last_100(home
     first = read()
     append(path, [user("m%d" % i) for i in range(150)])
 
-    second = read(first["mark"])
+    second = read100(first["mark"])
 
     assert second["reset"] is True and second["omitted"] is True
     assert [e["text"] for e in second["entries"]] == ["m%d" % i for i in range(50, 150)]
@@ -358,7 +366,7 @@ def test_101_messages_past_the_mark_are_already_a_reset(home):
     first = read()
     append(path, [user("m%d" % i) for i in range(101)])
 
-    second = read(first["mark"])
+    second = read100(first["mark"])
 
     assert second["reset"] is True and second["omitted"] is True
     assert [e["text"] for e in second["entries"]] == ["m%d" % i for i in range(1, 101)]
@@ -383,7 +391,7 @@ def test_a_read_from_the_mark_with_nothing_new_returns_nothing_and_the_same_mark
 
     again = read(first["mark"])
 
-    assert again == {"entries": [], "mark": first["mark"], "reset": False, "omitted": False}
+    assert again == {"entries": [], "mark": first["mark"], "reset": False, "omitted": False, "more": False}
 
 
 def test_noise_after_the_mark_moves_the_mark_without_entries(home):
@@ -393,7 +401,7 @@ def test_noise_after_the_mark_moves_the_mark_without_entries(home):
 
     got = read(first["mark"])
 
-    assert got == {"entries": [], "mark": 4, "reset": False, "omitted": False}
+    assert got == {"entries": [], "mark": 4, "reset": False, "omitted": False, "more": False}
 
 
 def test_a_mark_in_the_middle_returns_the_entries_after_it(home):
@@ -428,7 +436,7 @@ def test_a_mark_past_the_end_says_reset_and_returns_a_fresh_tail(home):
 def test_a_reset_tail_is_capped_at_100_messages_and_says_what_was_left_out(home):
     long_file(home, 65)
 
-    got = read(99999)
+    got = read100(99999)
 
     assert got["reset"] is True and len(got["entries"]) == 100 and got["mark"] == 1300
     assert got["omitted"] is True
@@ -441,7 +449,7 @@ def test_an_empty_transcript_has_no_entries_and_mark_zero_and_reads_on_from_zero
     append(path, [user("q"), assistant(text("a"))])
     second = read(first["mark"])
 
-    assert first == {"entries": [], "mark": 0, "reset": False, "omitted": False}
+    assert first == {"entries": [], "mark": 0, "reset": False, "omitted": False, "more": False}
     assert [e["text"] for e in second["entries"]] == ["q", "a"] and second["reset"] is False
 
 

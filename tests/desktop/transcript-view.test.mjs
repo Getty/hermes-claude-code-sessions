@@ -4,11 +4,11 @@
 // fake-react.mjs). Not exercised: Electron, a real React, the real UI kit, the Webapp, Windows.
 //
 // Decisions of the test writer (not of the maintainer); the worker takes these:
-// - A session row is clickable: the element with an `onClick` function that is the nearest one around the
+// - A session tile is clickable: the element with an `onClick` function that is the nearest one around the
 //   session's name text, and it holds no other session's name. The click opens the conversation in the page
 //   itself (no `ctx.navigate`, no second route: routes are one segment without params, 8f.6). The
 //   overview's own socket stays open while the conversation is shown (its frames drive the read-along).
-// - The conversation view has a back control: an element with an `onClick` whose text matches /back/i. It
+// - The conversation view has a back control: an element with an `onClick` whose text is "All sessions". It
 //   returns to the overview (every host group and session row again) and ends all reading.
 // - The request is `ctx.rest('/transcript?host=<host>&session=<id>')` with both values percent-encoded,
 //   `host` = the host row's `host`, `session` = the session's short `id`; later ones add `after=<mark>`,
@@ -27,8 +27,10 @@
 //   the result came in a later read), a second click hides them again. The row shows an error mark
 //   (text matching /error/i) when the paired result has `isError`, collapsed too, and none otherwise. A
 //   `result` is no row of its own; one whose tool was never shown (call left out) is not shown at all.
-// - (k131) `omitted: true` in the first answer (or a `reset` one) shows a note (text matching /older/i and
-//   the number 100); it stays while the conversation grows and goes with a reset answer that has none.
+// - (k142) `omitted: true` with `more: false` (the cap) in a first or `reset` answer says "Older messages are
+//   only in Claude Code itself."; it stays while the conversation grows and goes with a reset answer that has
+//   none. "Show older messages" (`more: true`) and `messages=` are in session-view.test.mjs.
+// - (k142) Tool calls sit in a run row ("n steps"), closed: `openRun` opens it before a test reads a call.
 // - (k131) The conversation starts at the bottom: the scrolling element is the nearest element with a `ref`
 //   around the conversation's text (tests/desktop/fake-react.mjs gives it a stand-in DOM element, see
 //   `page.dom`). After an answer is shown `scrollTop` is at the end (scrollHeight - clientHeight or more); an
@@ -148,9 +150,16 @@ const openSession = async (page, s, others = [S2.name, S3.name]) =>
   click(clickableAround(page, s.name, others.filter(n => n !== s.name)))
 
 async function backControl(page) {
-  const found = page.elements().find(e => typeof e.props.onClick === 'function' && /back/i.test(page.text(e)))
-  assert.ok(found, 'no back control (a clickable element whose text says "back")')
+  const found = page.elements().find(e => typeof e.props.onClick === 'function' && /All sessions/.test(page.text(e)))
+  assert.ok(found, 'no back control (a clickable element whose text says "All sessions")')
   return found
+}
+
+/** Opens the one row of a run of tool calls. */
+async function openRun(page) {
+  const rows = page.elements().filter(e => typeof e.props.onClick === 'function' && /\b\d+ steps?\b/.test(page.text(e)))
+  assert.equal(rows.length, 1, `expected one run row, found ${rows.length}`)
+  await click(rows[0])
 }
 
 /** No element that could carry markup, a link or an image, and no prop that sets HTML. */
@@ -201,8 +210,8 @@ test('clicking a session opens its conversation in the page: one read, no naviga
   assert.deepEqual(h.contributions.filter(c => c.area === ROUTES_AREA).length, 1)
   const text = page.text()
   const at = s => text.indexOf(s)
-  for (const s of [U1.text, A1.text, T1.name, A2.text]) assert.ok(at(s) >= 0, `${s} is not shown`)
-  assert.ok(at(U1.text) < at(A1.text) && at(A1.text) < at(T1.name) && at(T1.name) < at(A2.text), 'in file order')
+  for (const s of [U1.text, A1.text, '1 step', A2.text]) assert.ok(at(s) >= 0, `${s} is not shown`)
+  assert.ok(at(U1.text) < at(A1.text) && at(A1.text) < at('1 step') && at('1 step') < at(A2.text), 'in file order')
   assert.ok(text.includes(S1.name), 'the view says which session it is')
 })
 
@@ -245,6 +254,7 @@ test('what the session said ends up as text children: no markup, no markdown, no
   ]
   const { h, page } = await start({ transcript: () => answer(nasty, 3) })
   await openSession(page, S1)
+  await openRun(page)
   page.check()
   const texts = page.textNodes().map(n => n.text)
   for (const e of nasty) {
@@ -555,6 +565,7 @@ test('every kind is text children only: nothing a session said becomes markup, a
   ]
   const { page } = await start({ transcript: () => answer(all, 7) })
   await openSession(page, S1)
+  await openRun(page)
   await click(clickableAround(page, 's <img'))
   page.check()
   assertNoMarkup(page)
@@ -569,6 +580,7 @@ test('every kind is text children only: nothing a session said becomes markup, a
 test('a tool call is collapsed: name and summary shown, input and result not in the page', async () => {
   const { page } = await start({ transcript: () => answer([A1, TOOL, RESULT, A2], 40) })
   await openSession(page, S1)
+  await openRun(page)
   page.check()
   const text = shown(page)
   assert.ok(text.includes('Edit') && text.includes(TOOL.summary))
@@ -580,6 +592,7 @@ test('a tool call is collapsed: name and summary shown, input and result not in 
 test('a click on the tool row shows its input and its result, a second click hides them again', async () => {
   const { page } = await start({ transcript: () => answer([A1, TOOL, RESULT, A2], 40) })
   await openSession(page, S1)
+  await openRun(page)
   const row = () => clickableAround(page, TOOL.summary, [A1.text, A2.text])
   await click(row())
   page.check()
@@ -595,6 +608,7 @@ test('the result is paired by id: two calls each show their own result, whatever
   const secondResult = { line: 33, kind: 'result', toolUseId: 'toolu_3', text: 'text of the other file', isError: false }
   const { page } = await start({ transcript: () => answer([TOOL, second, secondResult, RESULT], 40) })
   await openSession(page, S1)
+  await openRun(page)
   await click(clickableAround(page, TOOL.summary, [second.summary]))
   page.check()
   assert.ok(shown(page).includes(RESULT.text))
@@ -605,6 +619,7 @@ test('a result that comes in a later read is paired with the call shown before',
   const answers = [answer([A1, TOOL], 31), answer([RESULT, A2], 33)]
   const { h, page } = await start({ transcript: () => answers.shift() })
   await openSession(page, S1)
+  await openRun(page)
   await click(clickableAround(page, TOOL.summary, [A1.text]))
   assert.ok(!shown(page).includes(RESULT.text))
   h.clock.advance(5000)
@@ -626,6 +641,7 @@ test('a result is no row of its own and one without a call on the page is not sh
 test('a failed result marks its row as an error, also collapsed; a good one does not', async () => {
   const { page } = await start({ transcript: () => answer([TOOL, RESULT, BAD, BAD_RESULT], 40) })
   await openSession(page, S1)
+  await openRun(page)
   page.check()
   assert.match(page.text(clickableAround(page, BAD.summary, [TOOL.summary])), /error/i)
   assert.doesNotMatch(page.text(clickableAround(page, TOOL.summary, [BAD.summary])), /error/i)
@@ -635,10 +651,10 @@ test('a failed result marks its row as an error, also collapsed; a good one does
 
 // --- the note about older messages ----------------------------------------------------------
 
-const noteShown = page => /older/i.test(page.text()) && /100/.test(page.text())
+const noteShown = page => page.text().includes('Older messages are only in Claude Code itself.')
 
-test('omitted: true shows a note that older messages are left out and how many are shown', async () => {
-  const { page } = await start({ transcript: () => answer(FIRST, 7, { omitted: true }) })
+test('omitted: true at the cap (no more) says that older messages are only in Claude Code', async () => {
+  const { page } = await start({ transcript: () => answer(FIRST, 7, { omitted: true, more: false }) })
   await openSession(page, S1)
   page.check()
   assert.ok(noteShown(page), `no note about older messages in: ${shown(page)}`)
@@ -655,8 +671,8 @@ test('no note when nothing was left out', async () => {
 })
 
 test('the note stays while the conversation grows and a reset answer decides anew', async () => {
-  const answers = [answer(FIRST, 7, { omitted: true }), answer([U2], 9, { omitted: false }),
-    answer([A4], 3, { reset: true, omitted: false }), answer([A3], 5, { reset: true, omitted: true })]
+  const answers = [answer(FIRST, 7, { omitted: true, more: false }), answer([U2], 9, { omitted: false }),
+    answer([A4], 3, { reset: true, omitted: false }), answer([A3], 5, { reset: true, omitted: true, more: false })]
   const { h, page } = await start({ transcript: () => answers.shift() })
   await openSession(page, S1)
   h.clock.advance(5000)

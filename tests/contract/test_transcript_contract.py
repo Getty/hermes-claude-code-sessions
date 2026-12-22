@@ -12,9 +12,10 @@ Claude Code session, nothing leaves this machine, the maintainer's own Hermes ho
 Not exercised on Windows, not against a real Desktop or Webapp session.
 
 Decisions of the test writer (not of the maintainer); the worker takes these:
-- `GET /api/plugins/claude-code-sessions/transcript?host=<alias>&session=<wanted>[&after=<int >= 0>]`
+- `GET /api/plugins/claude-code-sessions/transcript?host=<alias>&session=<wanted>[&after=<int >= 0>][&messages=<1..100>]`
   answers `{"status": "ok", "host": <alias>, "session": <the listed short id>, "entries": [...], "mark": N,
-  "reset": bool, "omitted": bool}`; entry and mark semantics are those of `transcript.read_entries`
+  "reset": bool, "omitted": bool, "more": bool}` (k142: `messages` counts the page's units, default 10,
+  tests/unit/test_transcript_units.py); entry and mark semantics are those of `transcript.read_entries`
   (tests/unit/test_transcript_entries.py, shapes in tests/unit/test_transcript_messages.py; card k131: the last
   100 messages, a tool call with id/name/summary/input, its result as an entry of its own, input and result
   cut to TEXT_CAP before HTTP, noise hidden on the host). Adapted by k131 from the k108 claims: a tool call
@@ -24,7 +25,8 @@ Decisions of the test writer (not of the maintainer); the worker takes these:
   the transcript path comes from the listing's `cwd` and `sessionId` (checked as a UUID), never from the
   query. A listed session with an unusable `sessionId`, or a host that does not answer, or a transcript
   that cannot be read: an error status (`>= 400`, `502` for the host and the transcript), never `200`.
-- A missing `host` or `session` or an `after` that is not an integer >= 0: `422`, no ssh.
+- A missing `host` or `session`, an `after` that is not an integer >= 0 or a `messages` that is not an integer
+  from 1 to 100: `422`, no ssh.
 - No token: `401` (Hermes' own gate, as for `/overview`).
 """
 from __future__ import annotations
@@ -234,7 +236,7 @@ def test_a_listed_session_answers_with_its_conversation_from_its_transcript(prob
     data = got["json"]
     assert data["status"] == "ok" and data["host"] == "box1" and data["session"] == "3f9a1c20"
     assert texts(data["entries"]) == EXPECTED_FIRST
-    assert data["mark"] == 7 and data["reset"] is False and data["omitted"] is False
+    assert data["mark"] == 7 and data["reset"] is False and data["omitted"] is False and data["more"] is False
 
 
 def test_markup_in_the_session_text_is_returned_as_it_is(probe):
@@ -278,18 +280,49 @@ def test_system_reminders_thinking_and_the_raw_tool_result_do_not_leave_the_host
     assert got["json"]["entries"][-1]["text"].startswith("before") and got["json"]["entries"][-1]["text"].endswith("after")
 
 
-def test_more_than_100_messages_answer_with_the_last_100_and_omitted_true(probe):
+def test_a_first_read_answers_with_the_last_10_messages_and_more_true(probe):
     got = value(probe, "many_session")
     assert got["status"] == 200, got
     data = got["json"]
+    assert [e["text"] for e in data["entries"]] == ["m%d" % i for i in range(92, 102)]
+    assert data["more"] is True and data["omitted"] is True and data["mark"] == 101 and data["reset"] is False
+
+
+def test_messages_in_the_query_gives_that_many_with_the_same_mark(probe):
+    got = value(probe, "many_session_30")
+    assert got["status"] == 200, got
+    data = got["json"]
+    assert [e["text"] for e in data["entries"]] == ["m%d" % i for i in range(72, 102)]
+    assert data["more"] is True and data["omitted"] is True and data["mark"] == 101
+
+
+def test_messages_100_of_101_answers_with_the_last_100_omitted_and_no_more(probe):
+    got = value(probe, "many_session_100")
+    assert got["status"] == 200, got
+    data = got["json"]
     assert [e["text"] for e in data["entries"]] == ["m%d" % i for i in range(2, 102)]
-    assert data["omitted"] is True and data["mark"] == 101 and data["reset"] is False
+    assert data["omitted"] is True and data["more"] is False and data["mark"] == 101 and data["reset"] is False
 
 
-def test_a_read_from_the_mark_says_omitted_false(probe):
+def test_a_read_from_the_mark_says_omitted_and_more_false(probe):
     got = value(probe, "many_session_from_the_mark")
     assert got["status"] == 200, got
-    assert got["json"]["entries"] == [] and got["json"]["omitted"] is False
+    assert got["json"]["entries"] == []
+    assert got["json"]["omitted"] is False and got["json"]["more"] is False
+
+
+def test_a_reset_returns_as_many_messages_as_asked_for(probe):
+    got = value(probe, "many_session_reset_3")
+    assert got["status"] == 200, got
+    data = got["json"]
+    assert data["reset"] is True and data["more"] is True
+    assert [e["text"] for e in data["entries"]] == ["m99", "m100", "m101"]
+
+
+def test_messages_outside_1_to_100_is_422_and_no_ssh_runs(probe):
+    for messages, got in value(probe, "bad_messages").items():
+        assert got["status"] == 422, (messages, got)
+        assert got["ssh"] == [], (messages, got["ssh"])
 
 
 @pytest.mark.parametrize("step", ["by_name", "by_uuid"])

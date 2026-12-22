@@ -4,7 +4,7 @@ Writes one JSON object to the file named by argv[1]. Not a test module.
 Loads the plugin as Hermes does, then reads `GET /api/plugins/claude-code-sessions/transcript` from the
 mounted dashboard app (FastAPI TestClient, loopback peer, session token): first without a mark until the
 session's reply is in (or the time is up), then once from that read's mark, then once more from the
-second one's. HOME is the real one (the `claude` of the login shell needs it); HERMES_HOME is the
+second one's, then once without a mark for the last message only (`messages=1`). HOME is the real one (the `claude` of the login shell needs it); HERMES_HOME is the
 throwaway home.
 """
 from __future__ import annotations
@@ -73,6 +73,7 @@ try:
         out["second"] = {"value": second}
         if second["status"] == 200:
             out["third"] = {"value": get(after=second["json"]["mark"])}
+        out["one"] = {"value": get(messages=1)}
 except BaseException as exc:  # noqa: BLE001
     out["error"] = "%s: %s" % (type(exc).__name__, exc)
     out["trace"] = traceback.format_exc()[-1500:]

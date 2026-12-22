@@ -393,7 +393,7 @@ test('an own session\'s open requests are asked when the view opens (a read) and
   assert.equal(permissionReads(h).length, 1)
   assert.ok([undefined, 'GET'].includes(permissionReads(h)[0].opts?.method), 'asking for requests is a read')
   const text = page.text()
-  for (const part of ['Bash', 'rm -rf build', 'the judge doubts a delete', 'Write', '/srv/dev/alpha/x.txt', 'a new file']) {
+  for (const part of ['Allow this command?', 'rm -rf build', 'the judge doubts a delete', 'Allow Write?', '/srv/dev/alpha/x.txt', 'a new file']) {
     assert.ok(text.includes(part), `the view does not show ${part}`)
   }
   assert.equal(controls(page, /allow/i).length, 2)
@@ -527,7 +527,7 @@ for (const s of [S2, S3]) {
     theOpenDialog(page).props.onClose()
     await settle()
     page.check()
-    assert.deepEqual(controls(page, /allow|deny|permit|approve|grant/i), [], 'an answer control is offered')
+    assert.deepEqual(controls(page, /allow|deny|answer|permit|approve|grant/i), [], 'an answer control is offered')
     assert.deepEqual(dialogs(page), [])
     assert.deepEqual(posts(h), [])
   })
@@ -543,7 +543,7 @@ test('back from the conversation ends it: no input, no dialog, no further read o
   const { h, page } = await start({ permissions: () => [P1] })
   await openSession(page, S1)
   await click(control(page, /stop/i, 'Stop'))
-  const back = page.elements().find(e => typeof e.props.onClick === 'function' && /back/i.test(page.text(e)))
+  const back = page.elements().find(e => typeof e.props.onClick === 'function' && /All sessions/.test(page.text(e)))
   assert.ok(back, 'no back control')
   await click(back)
   page.check()

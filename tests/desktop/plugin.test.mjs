@@ -17,10 +17,8 @@
 //   mount is allowed, the interval is exact. The page keeps that 15 s interval running and calls
 //   `ctx.rest` on a tick only when no valid frame arrived in the last 30 s (the backend repeats the latest
 //   frame every 10 s while the socket is open, so a quiet socket is a live one; docs/architecture.md 6.9).
-// - Texts: the state, `waitingFor` and tracking (`own`, `followed`, `foreign`) are shown as their words
-//   (any case), an unreachable host with a word like "unreachable" and its error text, the age as a number
-//   with the unit of the largest part (seconds below a minute, minutes, hours: "45 s", "2 min", "1 h").
-// - A page shows the rows of a host together under the host's name, hosts in the payload's order.
+// - What a tile and a host section say: overview-tiles.test.mjs (card k141).
+// - A page shows the sessions of a host together under the host's name, hosts in the payload's order.
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { basename } from 'node:path'
@@ -76,16 +74,6 @@ function openPage(h) {
 
 function indexOfText(page, needle) {
   return page.textNodes().findIndex(n => n.text.includes(needle))
-}
-
-/** The smallest element around the session's name that also holds its folder: its row. */
-function rowOf(page, s) {
-  const named = page.textNodes().find(n => n.text.includes(s.name))
-  assert.ok(named, `the page does not show ${s.name}`)
-  let node = named.parent
-  while (node && !page.text(node).includes(s.folder)) node = node.parent
-  assert.ok(node, `name and folder of ${s.name} are not shown together`)
-  return node
 }
 
 // --- as the loader sees it -----------------------------------------------------------------
@@ -173,39 +161,18 @@ test('a frame shows one group per host in order, each with its sessions', async 
   page.check()
   const at = s => indexOfText(page, s)
   assert.ok(at('box1') >= 0 && at('box1') < at(S1.name), 'box1 comes before its sessions')
-  assert.ok(at(S1.name) < at(S2.name) && at(S2.name) < at('box2'), 'its sessions come before the next host')
-  assert.ok(at('box2') < at(DOWN) && at(DOWN) < at('box3') && at('box3') < at(S3.name))
+  assert.ok(at(S1.name) < at('box2') && at(S2.name) < at('box2'), 'its sessions come before the next host')
+  assert.ok(at('box2') < at('box3') && at('box3') < at(S3.name))
 })
 
-test('each session row shows name, folder, state, waitingFor, age and tracking', async () => {
-  const { h } = await boot()
-  const page = openPage(h)
-  await settle()
-  h.sockets[0].send(OVERVIEW)
-  await settle()
-  const others = [S1, S2, S3]
-  const expect = [
-    [S1, [/working/i, /own/i, /\b2\s*(min|m)\b|2:05|125\s*s/i]],
-    [S2, [/blocked/i, /permission prompt/i, /followed/i, /\b45\s*(s|sec)\b|0:45/i]],
-    [S3, [/done/i, /foreign/i, /\b1\s*(h|hour)\b|1:02/i]]
-  ]
-  for (const [s, patterns] of expect) {
-    const row = rowOf(page, s)
-    const text = page.text(row)
-    for (const p of patterns) assert.match(text, p, `${s.name}: ${p} in "${text}"`)
-    for (const o of others.filter(o => o !== s)) assert.ok(!text.includes(o.name), `the row of ${s.name} also holds ${o.name}`)
-  }
-})
-
-test('an unreachable host is shown as such with its error and the others stay', async () => {
+test('an unreachable host is shown as such and the others stay', async () => {
   const { h } = await boot()
   const page = openPage(h)
   await settle()
   h.sockets[0].send(OVERVIEW)
   await settle()
   const text = page.text()
-  assert.match(text, /unreachable|not reachable|nicht erreichbar/i)
-  assert.ok(text.includes(DOWN))
+  assert.match(text, /Unreachable/)
   assert.ok(text.includes(S1.name) && text.includes(S3.name))
 })
 
@@ -243,14 +210,14 @@ test('session text ends up as a text child: no markup, no markdown, no link, no 
   const nasty = {
     name: '<img src=x onerror=alert(1)>',
     folder: '[link](http://evil.example/x)',
-    waitingFor: '**bold** <script>alert(2)</script>'
+    state: '**bold** <script>alert(2)</script>' // an unknown state is shown as reported
   }
-  const evil = session({ id: 'deadbeef', ...nasty, state: 'blocked' })
+  const evil = session({ id: 'deadbeef', ...nasty })
   const payload = {
     ...OVERVIEW,
     hosts: [
       { host: 'box1', reachable: true, error: null, lastGoodAt: 1, sessions: [evil] },
-      { host: 'box2', reachable: false, error: '<b>down</b> [x](http://evil.example)', lastGoodAt: null, sessions: [] }
+      { host: '<b>box2</b>', reachable: true, error: null, lastGoodAt: 1, sessions: [] }
     ]
   }
   const { h } = await boot()
@@ -260,7 +227,7 @@ test('session text ends up as a text child: no markup, no markdown, no link, no 
   await settle()
   page.check()
   const texts = page.textNodes().map(n => n.text)
-  for (const literal of [nasty.name, nasty.folder, nasty.waitingFor, '<b>down</b> [x](http://evil.example)']) {
+  for (const literal of [nasty.name, nasty.folder, nasty.state, '<b>box2</b>']) {
     assert.ok(texts.some(t => t.includes(literal)), `${literal} is not a text child`)
   }
   const forbiddenTypes = new Set(['img', 'a', 'iframe', 'script', 'object', 'embed', 'MessageTextContent', 'SandboxedFrame'])

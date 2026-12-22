@@ -141,6 +141,26 @@ def _many_mark():
     return ask({"host": "box1", "session": "a11b0c02", "after": out["many_session"]["value"]["json"]["mark"]})
 
 
+@check("many_session_30")
+def _many_30():
+    return ask({"host": "box1", "session": "a11b0c02", "messages": 30})
+
+
+@check("many_session_100")
+def _many_100():
+    return ask({"host": "box1", "session": "a11b0c02", "messages": 100})
+
+
+@check("many_session_reset_3")
+def _many_reset():
+    return ask({"host": "box1", "session": "a11b0c02", "after": 100000, "messages": 3})
+
+
+@check("bad_messages")
+def _bad_messages():
+    return {str(m): ask({"host": "box1", "session": "a11b0c02", "messages": m}) for m in (0, 101, -1, "abc", "1.5", "")}
+
+
 @check("from_the_mark_nothing_new")
 def _nothing():
     mark = out["by_short_id"]["value"]["json"]["mark"]

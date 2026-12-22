@@ -736,6 +736,72 @@ beginnt unten und bleibt beim Mitlesen unten, solange der Nutzer nicht hochgescr
 **Nicht gebaut.** Ältere Nachrichten auf Anfrage nachladen. Handeln von der Seite über 6.9 hinaus
 (nächster Wunsch des Maintainers). Codex.
 
+### 6.11 Die Seite als Kacheln, eine Sitzung ab den letzten 10 Nachrichten [Entwurf vom Maintainer freigegeben, 2026-12-22]
+
+Ersetzt aus 6.10 die Übersicht in zwei Spalten und die Darstellung der Unterhaltung; Name, Nachrichtenmodell
+(was eine Nachricht ist, was verborgen bleibt), Kappungen und Mitlesen bleiben. Freigegeben hat der
+Maintainer einen gezeichneten Entwurf (Aufbau, Reihenfolge, Texte, Abstände); Farben und Schriften kommen
+nur aus Hermes' Theme. Die mit **[Vorschlag]** markierten Einzelheiten hat der Lauf entschieden. Belege und
+bindende Regeln: `apps/desktop/DESIGN.md` am Pin v1.0.7.
+
+**Übersicht.** Je Rechner ein Abschnitt ohne Rahmen: Überschrift mit Namen, Punkt mit „Connected“ oder
+„Unreachable“, rechts die Zahl der Sitzungen; darunter Kacheln in einem Raster, das sich der Breite anpasst
+(mindestens 290 px je Kachel, sonst eine Spalte). Eine Kachel ist ein Knopf (Tastatur, sichtbarer Fokus) und zeigt
+Zustand mit Punkt, Alter (seit `startedAt`), Name, Ordner, Zugehörigkeit („Started by Hermes“, „Followed by
+Hermes“, „Started elsewhere“).
+
+| Zustand | wann | „Needs you“ |
+|---|---|---|
+| Needs your approval | `blocked`, `waitingFor` ist eine Freigabe (`permission prompt`) | ja |
+| Has a question | `blocked`, `waitingFor` ist `input needed` (`AskUserQuestion`), oder `blocked` + `idle` ohne `waitingFor` (k56) | ja |
+| Waiting | `blocked`, sonst | ja; eine fremde ohne `status` und `waitingFor` nicht |
+| Failed | `failed` | ja |
+| Working | wie `isWorking` (auch `busy` ohne `state`) | nein |
+| Finished / Stopped | `done` / `stopped` | nein |
+| der gemeldete Text | alles andere | nein |
+
+`blocked` ohne `status` und `waitingFor` ist meist eine Sitzung, deren Prozess längst weg ist (auf einem
+Rechner 7 von 13, manche Tage alt), selten der MCP-Dialog vor dem ersten Zug. Bei fremden zählt das nicht als „Needs
+you“ und steht beim Rest **[Vorschlag]**; bei eigenen und verfolgten doch, dort meldet es auch der Watcher.
+
+Reihenfolge je Rechner: Freigabe, Frage, Waiting, Failed, Working, Rest; darin die der Liste. Was den Menschen
+braucht, hebt sich durch eine neutrale, hellere Fläche und eine Marke in Warnfarbe ab, nie durch eine farbige Kachel
+(DESIGN.md). Filter „All n“, „Needs you n“, „Working n“ aus den vorhandenen Daten; bei einem Filter verschwinden
+Rechner ohne Treffer, ohne jeden Treffer sagt es ein Satz. Ordner unter dem Home (`/home/<x>/`, `/Users/<x>/`,
+`C:/Users/<x>/`, `/root/`) erscheinen als `~/…`; Dialoge nennen den vollen Pfad **[Vorschlag]**. Ein Rechner ohne
+Antwort: „This host does not answer. Last answer 14 min ago.“ (oder „It has not answered yet.“), die
+technische Meldung hinter „Details“; zuletzt bekannte Sitzungen erfindet die Seite nicht.
+
+**Sitzung.** Oben „All sessions“, Name, „Stop session“, darunter Zustand, Rechner, Ordner, Herkunft mit Alter,
+Kurz-ID. Dann die Unterhaltung: Nutzer rechts als Blase, Claude links als Text, Befehle, Shell, Peers und
+Hinweise als eigene ruhige Formen. Aufeinanderfolgende Werkzeugaufrufe sind eine Zeile („6 steps“, rechts
+„1 failed“), aufklappbar; darin je Aufruf wie bisher Name, Kurzfassung und auf Klick Eingabe und Ergebnis.
+Eine offene Freigabe steht direkt über dem Eingabefeld: „Allow this command?“ (Bash) oder „Allow <Werkzeug>?“,
+der Grund, der Befehl oder die Eingabe, „Allow…“ und „Deny“ mit dem freiwilligen Text. Das Sicherheitsverhalten
+aus 6.9 bleibt unverändert, ebenso reiner Text statt HTML oder Markdown. Der Bereich der Freigaben scrollt für sich,
+wenn er groß wird: Unterhaltung und Eingabefeld bleiben erreichbar.
+
+**Die letzten 10 Nachrichten.** `GET /transcript` nimmt `messages` (1 bis 100, ohne Angabe 10). Gezählt wird, was
+die Seite als eine Einheit zeigt: Text, Befehl, Shell, Peer je eine; eine ununterbrochene Folge von
+Werkzeugaufrufen zusammen eine; Hinweise und Ergebnisse zählen nicht **[Vorschlag]**. Eine Folge am Schnitt
+wird nicht zerteilt. Die heutige Grenze (die letzten 100 Nachrichten nach alter Zählung, 2 MiB, Fensterlauf auf dem
+Rechner) liegt weiter darüber. Die Antwort sagt mit `omitted`, dass Älteres fehlt, und mit `more`, dass eine
+größere Zahl mehr brächte. „Show older messages“ fragt dieselbe Route mit 20 mehr (10, 30, 50, 70, 90, 100) und ersetzt die
+Ansicht; der Leser bleibt an der Stelle, an der er war (gehalten wird der oberste gezeigte Block; am Ende bleibt am Ende). Ist die Grenze erreicht,
+steht statt des Knopfs, dass Älteres nur in Claude Code selbst zu lesen ist. Mitlesen ab der Marke wie bisher; ein
+`reset` bringt wieder so viele, wie die Ansicht gerade zeigt. Zustandslos, weil eine Rückwärtsmarke ein zweites
+Leseprotokoll wäre; wie der Verlauf langfristig schneller wird, ist eine eigene Karte.
+
+**`waitingFor`, live aufgenommen** (Claude Code 2.1.355, 2026-12-22; jeweils `blocked`/`waiting`): Freigabe eines
+Befehls und Freigabe eines Plans `permission prompt`, `AskUserQuestion` `input needed`. Speichert der
+Watcher eine Eingabe nur gekürzt (über 4 KB), sagen Kasten und Dialog, dass der Rest fehlt und „Allow“ alles freigibt.
+Ein Plan heißt auf der
+Seite „Approve this plan?“ und steht ganz da; bei langem Inhalt scrollt der Inhalt, die Knöpfe bleiben sichtbar.
+
+**Schlüssel.** Geschwister der Sitzungsansicht hatten denselben React-`key`; eine offene Freigabe vervielfachte sich
+dadurch bei jedem Auffrischen (am Pin gesehen, 2026-12-22). Schlüssel sind je Geschwister eindeutig, und die eines
+Eintrags hängen an Zeile, Art und Kennung, nicht an der Stelle (k133).
+
 ## 7 Rechner aufnehmen
 
 1. Der Maintainer sagt „nimm Rechner X auf". Das Plugin prüft per ssh (ohne Rückfragen, z. B.

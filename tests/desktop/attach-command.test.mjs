@@ -234,7 +234,7 @@ test('another session\'s view shows its own command, not the previous one', asyn
   const { page } = await start()
   await open(page, FOLLOWED_BLOCKED)
   assert.ok(hasCommandText(page, COMMANDS.c07be455))
-  const back = page.elements().find(e => typeof e.props.onClick === 'function' && /back/i.test(page.text(e)))
+  const back = page.elements().find(e => typeof e.props.onClick === 'function' && /All sessions/.test(page.text(e)))
   assert.ok(back, 'no way back to the list')
   await click(back)
   await open(page, FOREIGN_BLOCKED)

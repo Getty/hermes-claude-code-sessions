@@ -1,5 +1,5 @@
 """Live acceptance under Linux: reading along with a real Claude Code session (card k108, architecture 6.9
-"Mitlesen").
+"Mitlesen"; message model of k131; `messages`, `more` of k142, architecture 6.11).
 
 Runs only with HCCS_LIVE=1 (make test-live), in the style of tests/live/test_overview_live.py: the real
 `claude` on this machine, "ssh" to it through tests/fake_ssh (the `ssh_command` setting of a throwaway
@@ -8,11 +8,13 @@ project (Haiku, a prompt that asks for one fixed word and no tool), never throug
 runs the pinned Hermes (.dev/venv) against the throwaway home (`plugins.enabled` in its config.yaml, a
 registry file with one host and one entry), loads the plugin and reads, from the mounted dashboard app,
 `GET /api/plugins/claude-code-sessions/transcript?host=<alias>&session=<short id>`: without a mark until the
-reply is in, then from that read's mark, then from the next mark.
+reply is in, then from that read's mark, then from the next mark, then with `messages=1`.
 
-Checked: the first read shows the user's prompt as a `user` entry and the reply as an `assistant` entry
-holding the word, with no tool input or result anywhere; a read from its mark returns no entry of the first
-one (no duplicates; the mark never moves back); and so does the next. Entries are in line order, `line`s
+Checked: the first read (the last 10 messages: all of this short conversation, so `omitted` and `more` are
+False) shows the user's prompt as a `user` entry and the reply as an `assistant` entry holding the word,
+each `{line, kind, text}`, with no tool call or result; `messages=1` shows the reply without the prompt and
+says `omitted` and `more`; a read from the first read's mark returns no entry of the first one (no
+duplicates; the mark never moves back); and so does the next. Entries are in line order, `line`s
 are positive integers, the answer names the host and the session's short id.
 
 Clean-up in `finally`, whatever happens: the session is stopped and removed (`claude stop`, `claude rm`),
@@ -127,7 +129,9 @@ def test_a_real_session_is_read_along_without_duplicates(capsys):
         assert any(e["kind"] == "user" and word in e["text"] for e in entries), "the prompt is not a user entry: %s" % entries
         assert any(e["kind"] == "assistant" and word in e["text"] for e in entries), \
             "the reply is not an assistant entry (after %s polls): %s" % (out["first"]["polls"], entries)
-        assert all(set(e) in ({"line", "kind", "text"}, {"line", "kind", "name"}) for e in entries), entries
+        assert {e["kind"] for e in entries} <= {"user", "assistant", "notice"}, "a tool call or result: %s" % entries
+        assert all(set(e) == {"line", "kind", "text"} for e in entries), entries
+        assert data["omitted"] is False and data["more"] is False, data
         assert isinstance(data["mark"], int) and data["mark"] >= max(e["line"] for e in entries) and data["reset"] is False
 
         seen = {e["line"] for e in entries}
@@ -142,6 +146,12 @@ def test_a_real_session_is_read_along_without_duplicates(capsys):
             assert not duplicates, "the %s read repeats lines %s" % (label, sorted(duplicates))
             seen |= {e["line"] for e in more["entries"]}
             last_mark = more["mark"]
+        one = out["one"]["value"]
+        assert one["status"] == 200, "GET /transcript?messages=1 answered %s: %s" % (one["status"], one["json"])
+        last = one["json"]
+        said = [(e["kind"], e["text"]) for e in last["entries"] if e["kind"] != "notice"]
+        assert len(said) == 1 and said[0][0] == "assistant" and word in said[0][1], "not the last message: %s" % said
+        assert last["omitted"] is True and last["more"] is True, last
         measure["polls"] = out["first"]["polls"]
         measure["entries"] = len(entries)
         measure["marks"] = [data["mark"], out["second"]["value"]["json"]["mark"], out["third"]["value"]["json"]["mark"]]
