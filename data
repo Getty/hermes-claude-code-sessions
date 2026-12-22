@@ -1,0 +1,27 @@
+---
+claimed_at: 2026-12-22T07:14:21Z
+claimed_by: hermes-claude-code-sessions
+class: standard
+completed: 2026-12-22T07:14:27Z
+created: 2026-12-11T13:39:19Z
+id: 98
+priority: low
+started: 2026-12-22T05:30:31Z
+status: done
+tags:
+- k50
+- confirm
+title: start's confirmation dialog does not name the start command (claude_with_*
+  sends the work to another provider)
+updated: 2026-12-22T07:14:27Z
+---
+
+From the k50 review round 2 (nit 3, pre-existing before k50). When start needs a yes (bypassPermissions, untrusted folder, new MCP servers), the dialog names host, folder, mode, trust and servers, but not the command. A claude_with_* starter sends the task to another provider. The command must be on the host allow list and changing an entry command shows in the accept_entries dialog, so this is transparency, not a bypass. Decide whether the dialog names the command (and, since k72, the model); test; make test green.
+
+2026-12-22 05:40 Step 1 (test-writer): holds at HEAD. Red: test_tools.py test_start_dialog_names_the_command_and_the_model_when_set (5 cases) and test_start_dialog_for_an_untrusted_folder_names_the_command_too. Next: build.
+
+2026-12-22 05:48 Step 2 (worker): built. The start dialog names the command always and the model when set; the yes now covers both. test_tools green.
+
+2026-12-22 06:01 Step 3 (test-writer): block 1 cases passed again, also under load; nothing added. Not exercised on Windows.
+
+2026-12-22 07:14 Committed as 12de871 after review; full suite on that tree: 2685 pytest passed, 0 skipped, 149 node. Not exercised on Windows. Not pushed.
