@@ -1,0 +1,26 @@
+---
+class: standard
+created: 2026-12-08T08:01:54Z
+id: 24
+priority: high
+status: backlog
+tags:
+- acceptance
+- windows
+title: Windows acceptance of the plugin on Hermes Desktop
+updated: 2026-12-23T18:12:41Z
+---
+
+Follow-up of k16 (plan task 15). Everything so far ran on Linux only (Debian 13, tests/fake_ssh, no real ssh, no real Hermes gateway or model). Target is Hermes Desktop on Windows, backend native (not WSL), Hermes v0.23.6 = a6d60eda. Done when: a handbook docs/windows-acceptance.md (pattern: hermes-verksted docs/windows-acceptance.md — setup in a throwaway HERMES_HOME, never the real one; scenarios with their Linux stand-in; result per scenario "run on Windows build <commit>: passed / failed / not run") covers install of the plugin, plugins.enabled and allow_gateway_injection in the profile config, Windows OpenSSH from PATH (BatchMode, no ControlMaster, CREATE_NO_WINDOW), host add, entry accept, start/send/result/stop/remove, a permission judged by the auxiliary task, a doubt waking a live Desktop conversation, claude_inbox list at conversation start, tool_search finding the three tools, unload ending the watcher thread, and the maintainer ran it.
+
+2026-12-19 23:50 Triage (agentdev k39): (b). The handbook itself is a new card (docs/windows-acceptance.md for Hermes Desktop v1.0.7, with a numbered procedure for the Windows agent). This card stays open until the acceptance ran on Windows and its results are recorded.
+
+2026-12-20 07:19 2026-12-20, WindowsAgent: preparation without the maintainer, build e14171af49349b282dcbbbf2eb51b5b79cd18491, handbook docs/windows-acceptance.md.
+- §2.1: Hermes v1.0.7 364f6582025d (git install, Python 3.14.9), git 2.56.0.windows.4, Windows OpenSSH present. linux-host-1: BatchMode ok, Claude Code 2.1.353. linux-host-2: STOP. Windows OpenSSH refuses the IdentityFile from ~/.ssh/config because it sits on a network drive ("UNPROTECTED PRIVATE KEY FILE ... bad permissions", then publickey denied). Git for Windows' ssh accepts the same key. So any host whose key lives on a network share is unreachable for the plugin's ssh_command (C:/Windows/System32/OpenSSH/ssh.exe) as well, not only in this acceptance. Fixing the key setup is the maintainer's call.
+- §2.2: SHA and handbook present, zip built (89,626 bytes).
+- §3.1: source install (no MSIX), HERMES_HOME set as a user variable, so variant b of §3.2.
+- Load probe in a throwaway home, CLI only (no Desktop, no gateway, no model): hermes --version v1.0.7 364f6582025d, `hermes plugins list` shows claude_code_sessions enabled 0.1.0 (user), no errors.log, no installs\ created. Real home untouched (git status, config.yaml mtime, no plugin folder).
+- Test suite on Windows: separate card k107.
+- Not run yet: §3.5 onwards (Desktop, model access, scenarios A-M, W, §3.7, §6). They need the maintainer at the Desktop and a working second Linux host.
+
+2026-12-23 18:12 2026-12-23: the automated suite passes on a Windows 11 VM (b8792ca, 3316 passed, 0 failed, 525 skipped with a reason), and 11.2 to 11.4 point 1 ran there without a Desktop. The scenarios A to M on Hermes Desktop are still not run
