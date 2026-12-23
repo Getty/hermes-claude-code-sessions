@@ -1,0 +1,22 @@
+---
+claimed_at: 2026-12-23T06:28:11Z
+claimed_by: hccs-main
+class: standard
+completed: 2026-12-23T06:28:11Z
+created: 2026-12-20T13:23:50Z
+id: 125
+priority: low
+started: 2026-12-23T04:10:22Z
+status: done
+tags:
+- messenger
+- windows
+title: 'Messenger: the stream-json line goes to ssh with CRLF on Windows'
+updated: 2026-12-23T06:28:11Z
+---
+
+Found in k107 (worker, from code). messenger.start_delivery writes the user line through the text layer of Popen stdin (proc.stdin.write(line + "\n")), which turns "\n" into "\r\n" on Windows; remote.spawn writes its own header through .buffer for that reason. Probably harmless (JSON whitespace), not verified against Claude Code. Red test on Linux with a TextIOWrapper(newline="\r\n") stdin; then write bytes. Check: make test.
+
+2026-12-23 04:48 Built; next: tests, review
+
+2026-12-23 06:13 Committed dd2aa1c; review passed. Not exercised on Windows
