@@ -1,0 +1,17 @@
+---
+class: standard
+created: 2026-12-23T17:40:14Z
+id: 162
+priority: low
+status: backlog
+tags:
+- windows
+- messenger
+title: 'Windows: an ssh killed from outside before the first event is reported as
+  not_sent, not unknown'
+updated: 2026-12-23T17:40:14Z
+---
+
+Found in the review of k127 and k161, by reading; not reproduced. messenger.py, `_result`: `refused = not events and own_exit > 0 and not dropped`. On POSIX a killed ssh has a negative exit code, on Windows a positive one, so a messenger ended from outside (Task Manager) before its first event is reported as not_sent although the message may have arrived; sending again could deliver it twice. Rare; the plugin's own terminate and kill are not affected. Listed under the known limits in the module text.
+
+Idea for Windows targets: a claude that fails by itself leaves the rc= end line of the bootstrap, a killed ssh does not; start marker seen and no end line means unknown. The test for it is posix_only in tests/unit/test_k155_unknown.py.
