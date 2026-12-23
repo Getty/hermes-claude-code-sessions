@@ -61,6 +61,8 @@ done
 exit 0
 """
 
+PENDING_ARGV = ["bash", "-c", _PENDING, "_", HOOK_DIR]
+
 # $1 = HOOK_DIR, $2 = id, stdin = the answer. Exit 3 when no <id>.req waits; nothing is written.
 _ANSWER = _HOOK_DIR + r"""
 s=$d/spool
@@ -170,7 +172,7 @@ _skipped: dict[str, set[str]] = {}  # host -> the bad spool files its last read 
 def pending(remote: Remote) -> list[PermissionRequest]:
     """The requests waiting on the machine, oldest first. A file that cannot be read as a request, for
     any reason, is skipped and never hides the others (k95); it is logged once while it lies there."""
-    done = _bash(remote, _PENDING, HOOK_DIR)
+    done = run(remote, PENDING_ARGV)
     if done.rc != 0:
         raise _failed(remote, "listing %s/spool" % HOOK_DIR, done)
     fields = done.out.split("\0")

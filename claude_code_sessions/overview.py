@@ -36,7 +36,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from . import registry, sessions, watcher
+from . import here, registry, sessions, watcher
 from .hermes_host import process_wide
 
 log = logging.getLogger(__name__)
@@ -98,7 +98,7 @@ class _Query:
             # The hosts' homes are kept by the tools: one question per host and process, shared with them.
             # Inside the try: during a plugin reload the import itself can fail.
             from . import tools
-            remote = deps.remote(alias)
+            remote = here.reading(deps.remote(alias))   # without ssh where that is proven the same (k138)
             self.listing = sessions.list_sessions(remote)
             self.home = tools._home(remote, entries)
             if sessions.needs_real(entries, self.listing, self.home):

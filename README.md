@@ -128,8 +128,11 @@ Early: version 0.1.0, no release yet; the install command takes the current `mai
   earlier layout. The full acceptance run is still to be done, and no check of the current layout is recorded
   yet. Not all automated tests pass on Windows: 63 failed and 2372 passed in the last recorded run, on an
   earlier commit. No failure clearly points at the plugin so far, but not all of them are explained. Known
-  problem: console windows can flash up while the plugin asks its hosts, most often while a session is
-  working.
+  problem: console windows can flash up when the plugin starts ssh, most often while a session is working. The
+  plugin now starts ssh less often: it asks for the list of sessions and for permission requests in one call
+  where both are due, and it reads this machine (host `localhost`) without ssh once it has checked that ssh leads
+  to the same place. Starting, messaging and stopping sessions, answering their requests, that check and every
+  other host still use ssh. Whether the windows are gone on Windows has not been measured.
 - **Windows as a host:** run on one test machine, from Linux and from itself, with cmd.exe and Git-Bash as
   the ssh shell. Windows PowerShell 5.1 is partly tested, from Linux only. PowerShell 7 (pwsh) is untested.
 - **macOS:** no test is recorded.

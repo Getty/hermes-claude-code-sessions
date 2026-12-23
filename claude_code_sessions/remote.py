@@ -27,16 +27,27 @@ by MSYS rules, not by those of `list2cmdline`. So the command after `--` is alwa
 At the end the bootstrap prints `\n<marker> rc=<n>\n`: ssh's exit code is not the program's
 under a DefaultShell PowerShell, so rc comes from that line. No such line means the bootstrap
 did not finish: a RemoteError.
+
+A Remote whose `local` is set (only `here.reading` sets it, for a host proven to be this machine; k138) runs
+the plain reads without ssh: `run` in the home and without `stdin`. Everything else (starts, answers, `spawn`,
+`run_native`, `run_raw`) goes over ssh for it too. The script, marker and decoding are the same; the environment
+is that of a fresh login, never this process's (`_local_environment`), and exit 255 is the program's own.
+
+`Together` puts several reads into one call.
 """
 from __future__ import annotations
 
 import base64
+import os
 import re
 import secrets
 import shlex
+import signal
 import subprocess
+import tempfile
 import time
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 
 
 # The host stands before `--`, so it must never be readable as an ssh option: no leading "-".
@@ -101,6 +112,10 @@ class Remote:
     # time.monotonic() after which no call waits any longer, whatever its own timeout (k44); `spawn` is
     # not bound by it
     deadline: float | None = field(default=None, compare=False)
+    # this host is this machine: plain reads run without ssh (k138); called with the reason when such a read
+    # hangs or cannot start
+    local: Callable[[str], None] | None = field(default=None, compare=False)
+    together: Together | None = field(default=None, compare=False)
 
     def __post_init__(self):
         if not isinstance(self.host, str) or not _HOST.fullmatch(self.host):
@@ -117,13 +132,13 @@ class Completed:
 
 
 class RemoteError(Exception):
-    """ssh itself failed: reason is "unreachable", "timeout" or "auth"."""
+    """ssh itself, or the call without it (`local`), failed: reason is "unreachable", "timeout" or "auth"."""
 
-    def __init__(self, host: str, reason: str, detail: str = ""):
+    def __init__(self, host: str, reason: str, detail: str = "", *, local: bool = False):
         self.host = host
         self.reason = reason
         self.detail = detail
-        message = "ssh to %s failed: %s" % (host, reason)
+        message = "%s %s failed: %s" % ("the local call on" if local else "ssh to", host, reason)
         if detail:
             message += " (%s)" % detail
         super().__init__(message)
@@ -309,14 +324,18 @@ class _TrailerStream:
         return getattr(self._stream, name)
 
 
-def _command_line(remote: Remote, argv: list[str], cwd: str | None, marker: str) -> list[str]:
+def _posix_script(argv: list[str], cwd: str | None, marker: str) -> str:
+    """What `bash -lc` runs on a posix host."""
     if not argv:
         raise ValueError("argv must not be empty")
     inner = "exec " + shlex.join(argv)
     if cwd is not None:
         inner = _cd(cwd) + " && " + inner
-    inner = "printf '\\n%s\\n' " + shlex.quote(marker) + " && " + inner
-    return _ssh(remote, "bash -lc " + shlex.quote(inner))
+    return "printf '\\n%s\\n' " + shlex.quote(marker) + " && " + inner
+
+
+def _command_line(remote: Remote, argv: list[str], cwd: str | None, marker: str) -> list[str]:
+    return _ssh(remote, "bash -lc " + shlex.quote(_posix_script(argv, cwd, marker)))
 
 
 def _b64(text: str | None) -> str:
@@ -328,17 +347,24 @@ def _header(exe: str, args: list[str], cwd: str | None, marker: str) -> bytes:
     return ("%s %s %s %s\n" % (_b64(exe), _b64(subprocess.list2cmdline(args)), _b64(cwd), marker)).encode("ascii")
 
 
-def _windows_stdin(remote: Remote, argv: list[str], cwd: str | None, marker: str) -> bytes:
-    """Header and script of a Windows call: Git-Bash runs the posix script (marker, exec argv);
-    the cwd is the bootstrap's."""
+def _windows_script(remote: Remote, argv: list[str], marker: str) -> bytes:
+    """What BASH_READER reads: the posix script and its NUL."""
     if not argv:
         raise ValueError("argv must not be empty")
     if not remote.bash:
         raise ValueError("a Windows host needs the path of its Git-Bash: %s" % remote.host)
-    if any("\0" in a for a in argv) or (cwd is not None and "\0" in cwd):
+    if any("\0" in a for a in argv):
         raise ValueError("embedded null byte")  # as subprocess says it on a posix host
-    script = "printf '\\n%s\\n' " + shlex.quote(marker) + " && exec " + shlex.join(argv)
-    return _header(remote.bash, ["-lc", BASH_READER], cwd, marker) + script.encode("utf-8", "replace") + b"\0"
+    return _posix_script(argv, None, marker).encode("utf-8", "replace") + b"\0"
+
+
+def _windows_stdin(remote: Remote, argv: list[str], cwd: str | None, marker: str) -> bytes:
+    """Header and script of a Windows call: Git-Bash runs the posix script (marker, exec argv);
+    the cwd is the bootstrap's."""
+    if cwd is not None and "\0" in cwd:
+        raise ValueError("embedded null byte")
+    script = _windows_script(remote, argv, marker)
+    return _header(remote.bash, ["-lc", BASH_READER], cwd, marker) + script
 
 
 def _trailer(marker: str) -> re.Pattern:
@@ -373,11 +399,17 @@ def _decode(data: bytes) -> str:
     return data.decode("utf-8", "replace").replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _call(remote: Remote, cmd: list[str], data: bytes | None, timeout: float):
+def _time_left(remote: Remote, timeout: float) -> float:
     if remote.deadline is not None:
         timeout = min(timeout, remote.deadline - time.monotonic())
         if timeout <= 0:
-            raise RemoteError(remote.host, "timeout", "not asked: the overall time is used up")
+            raise RemoteError(remote.host, "timeout", "not asked: the overall time is used up",
+                              local=remote.local is not None)
+    return timeout
+
+
+def _call(remote: Remote, cmd: list[str], data: bytes | None, timeout: float):
+    timeout = _time_left(remote, timeout)
     # Binary mode: in text mode Popen on Windows writes every "\n" of the input as "\r\n".
     try:
         return subprocess.run(
@@ -387,6 +419,156 @@ def _call(remote: Remote, cmd: list[str], data: bytes | None, timeout: float):
         raise RemoteError(remote.host, "timeout", "no answer within %gs" % round(timeout, 1)) from None
     except OSError as exc:  # missing, not executable, no program for Windows (WinError 193), ... (k126)
         raise _start_failed(remote, exc) from None
+
+
+# --- without ssh (k138) ------------------------------------------------------------------------
+
+# What a program needs of a Windows user's environment; read by name, so that nothing else of this process
+# (CLAUDE*, HERMES_*, a provider's key) reaches it.
+_WINDOWS_NAMES = (
+    "ALLUSERSPROFILE", "APPDATA", "CommonProgramFiles", "CommonProgramFiles(x86)", "CommonProgramW6432",
+    "COMPUTERNAME", "ComSpec", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "NUMBER_OF_PROCESSORS", "OS", "PATH",
+    "PATHEXT", "PROCESSOR_ARCHITECTURE", "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432",
+    "PUBLIC", "SystemDrive", "SystemRoot", "TEMP", "TMP", "USERDOMAIN", "USERNAME", "USERPROFILE", "windir")
+_KILL_WAIT_S = 5
+
+
+def _account() -> tuple[str, str, str]:
+    """Home, name and login shell of the user this process runs as, from the system's user list."""
+    import pwd  # posix only
+    me = pwd.getpwuid(os.getuid())
+    return me.pw_dir, me.pw_name, me.pw_shell
+
+
+def local_home(os_name: str) -> str:
+    """The home a login of this user on this machine gets."""
+    return os.environ.get("USERPROFILE") or "" if os_name == "windows" else _account()[0]
+
+
+def _local_environment(os_name: str) -> dict[str, str]:
+    """The environment of a call without ssh: what a login starts from; the login profile adds the rest."""
+    if os_name == "windows":
+        found = ((name, os.environ.get(name)) for name in _WINDOWS_NAMES)
+        return {name: value for name, value in found if value is not None}
+    home, name, shell = _account()
+    return {"HOME": home, "USER": name, "LOGNAME": name, "SHELL": shell, "PATH": "/usr/local/bin:/usr/bin:/bin"}
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """End `proc` and what it started; never raises, waits a bounded time."""
+    try:
+        if hasattr(os, "killpg") and os.getpgid(proc.pid) == proc.pid:
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:  # a program whose starter already ended is not in taskkill's tree; it holds up nothing here
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=_KILL_WAIT_S,
+                           creationflags=_no_window())
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        proc.kill()
+        proc.wait(_KILL_WAIT_S)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def _run_local(remote: Remote, argv: list[str], cwd: str | None, timeout: float) -> Completed:
+    """`run` without ssh, in the home. Input and output are files, not pipes: a child that outlives the call and holds them
+    (a daemon, on Windows a program the kill missed) cannot block it."""
+    marker = _new_marker()
+    if remote.os == "windows":
+        cmd, data = [remote.bash, "-lc", BASH_READER], _windows_script(remote, argv, marker)
+    else:
+        cmd, data = ["bash", "-lc", _posix_script(argv, cwd, marker)], b""
+    timeout = _time_left(remote, timeout)
+    try:
+        with tempfile.TemporaryFile() as given, tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+            given.write(data)
+            given.seek(0)
+            # Its own session: the kill takes the tree. On Windows the hidden console of CREATE_NO_WINDOW is
+            # inherited by every program below; DETACHED_PROCESS would give each its own window.
+            proc = subprocess.Popen(cmd, stdin=given, stdout=out, stderr=err, env=_local_environment(remote.os),
+                                    cwd=local_home(remote.os), start_new_session=True, creationflags=_no_window())
+            try:
+                proc.wait(timeout)
+            except BaseException:
+                _kill_tree(proc)
+                raise
+            out.seek(0)
+            err.seek(0)
+            return Completed(proc.returncode, strip_login_output(_decode(out.read()), marker), _decode(err.read()))
+    except subprocess.TimeoutExpired:
+        detail = "no answer within %gs" % round(timeout, 1)
+        remote.local(detail)
+        raise RemoteError(remote.host, "timeout", detail, local=True) from None
+    except (OSError, KeyError) as exc:  # no bash, no home, no temp folder; KeyError: no such user
+        detail = "cannot start %s: %s" % (cmd[0], exc)
+        remote.local(detail)
+        raise RemoteError(remote.host, "unreachable", detail, local=True) from None
+
+
+# --- several reads in one call (k138) ----------------------------------------------------------
+
+# $1 = mark, then per command the number of its words and the words. After each command's output a NUL, the mark,
+# its exit code and a NUL; after its error output the same without the code.
+_TOGETHER = r"""
+m=$1; shift
+while [ $# -gt 0 ]; do
+  n=$1; shift
+  "${@:1:n}" </dev/null; r=$?
+  shift "$n"
+  printf '\0%s %s\0' "$m" "$r"; printf '\0%s\0' "$m" >&2
+done
+"""
+
+
+class Together:
+    """Commands that one call runs one after the other, as soon as the first of them is asked for with `run`
+    on a Remote that carries this. Each has its own exit code and output, and its answer is handed out once, up
+    to `fresh_s` after the call; after that, and for any other command, `run` asks as ever. When the call fails,
+    every command has failed with it; only after a timeout the others are asked alone, since one that hangs
+    must not cost the rest."""
+
+    def __init__(self, *commands: list[str], fresh_s: float = 5):
+        self._waiting = [list(c) for c in commands]
+        self._fresh_s = fresh_s
+        self._answers: list[tuple[list[str], Completed | RemoteError]] | None = None
+        self._at = 0.0
+
+    def _take(self, remote: Remote, argv: list[str], timeout: float) -> Completed | None:
+        """The answer to `argv`, None when it is to be asked alone."""
+        if self._answers is None:
+            if argv not in self._waiting:
+                return None
+            self._answers = self._ask(remote, argv, timeout)
+            self._at = time.monotonic()
+        found = next((a for a in self._answers if a[0] == argv), None)
+        if found is None:
+            return None
+        self._answers.remove(found)
+        if time.monotonic() - self._at >= self._fresh_s:
+            return None
+        if isinstance(found[1], RemoteError):
+            raise found[1]
+        return found[1]
+
+    def _ask(self, remote: Remote, argv: list[str], timeout: float) -> list:
+        mark = _new_marker()
+        words = [w for c in self._waiting for w in (str(len(c)), *c)]
+        try:
+            done = run(remote, ["bash", "-c", _TOGETHER, "_", mark, *words], timeout=timeout)
+        except RemoteError as exc:
+            return [(c, exc) for c in self._waiting if exc.reason != "timeout" or c == argv]
+        ends = re.compile("\0" + mark + r" (\d+)\0")
+        parts, errors = ends.split(done.out), done.err.split("\0" + mark + "\0")
+        answers = []
+        for n, command in enumerate(self._waiting):
+            err = errors[n] if n < len(errors) else ""
+            if 2 * n + 1 < len(parts):
+                answers.append((command, Completed(int(parts[2 * n + 1]), parts[2 * n], err)))
+            else:  # the shell ended before it
+                answers.append((command, Completed(done.rc or 1, "", err or "no answer")))
+        return answers
 
 
 def run_raw(remote: Remote, command: str, *, timeout: float = 30) -> Completed:
@@ -416,6 +598,14 @@ def run_native(remote: Remote, argv: list[str], *, cwd: str | None = None, timeo
 
 def run(remote: Remote, argv: list[str], *, cwd: str | None = None,
         stdin: str | None = None, timeout: float = 30) -> Completed:
+    if cwd in (None, "~") and stdin is None:  # a plain read
+        if remote.together is not None and cwd is None:
+            shared, remote = remote.together, replace(remote, together=None)
+            done = shared._take(remote, argv, timeout)
+            if done is not None:
+                return done
+        if remote.local is not None:
+            return _run_local(remote, argv, cwd, timeout)
     marker = _new_marker()
     data = None if stdin is None else stdin.encode("utf-8", "replace")
     if remote.os == "windows":

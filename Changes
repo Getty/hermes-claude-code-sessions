@@ -111,8 +111,16 @@ Revision history for hermes-claude-code-sessions
   - Text sent to a remote command over ssh arrives as exactly its UTF-8,
     also when Hermes runs on Windows: the permission hook script and the
     answers reach the remote machine with LF line ends, so bash runs them.
-  - On Windows the ssh calls start with the flag that suppresses a console
-    window; windows were still seen there (k138).
+  - The sessions, permission requests and conversations of the machine
+    Hermes runs on (host localhost or 127.0.0.1) are read without ssh once
+    the plugin has checked that ssh leads to this machine, user and Claude
+    Code; it checks hourly, uses ssh when it cannot tell, and everything
+    that changes something goes over ssh. The list of sessions and the
+    permission requests are read in one call when both are due, and open
+    requests that cannot be read are logged once. On Windows the ssh calls
+    start with the flag that suppresses a console window; windows were
+    seen there when ssh was called more often, and whether they are gone
+    has not been measured. Not exercised on Windows.
   - claude_hosts add detects a Windows host (probe `uname -s`, Windows_NT
     from busybox-w32 counts too) and records its os and the Git for
     Windows bash found in the registry (REG_SZ values only, read as

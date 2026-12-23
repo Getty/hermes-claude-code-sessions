@@ -406,6 +406,9 @@ Aufnehmen des Rechners an einen festen Ort unter dem Home-Verzeichnis des Rechne
 **[Bauende]**. Wie Hermes neue Abfragen bemerkt (Abfrage im Hintergrund, solange auf dem Rechner
 Hermes-Sitzungen laufen, oder eine offene ssh-Leitung, die wartet): **[Bauende]**, mit den
 Vorgaben „merkt es innerhalb von Sekunden" und „kostet nichts, wenn nichts läuft".
+Ist im selben Durchgang auch die Liste fällig, liest ein Aufruf beides (k138); jede Hälfte scheitert für sich. Hängt
+`claude agents`, wird der Spool danach allein gelesen. Verfolgt Hermes auf einem Rechner nur fremde Sitzungen, liest
+es den Spool nur nach einer Liste. Antworten auf Abfragen gehen immer über ssh.
 
 Jede Entscheidung, die Hermes allein trifft, wird mit Sitzung, Werkzeug, Eingabe und Begründung
 protokolliert und ist abrufbar **[Vorschlag]**. Sitzungen, die der Maintainer selbst gestartet
@@ -640,6 +643,16 @@ Transkripts nimmt eine Liste, die höchstens 10 s alt ist; fehlt die Sitzung dar
 404 gibt (k113). Die echten Ordner der Einträge (k156, §6.2) fragt die Übersicht höchstens alle 60 s, mit 5 s Frist
 innerhalb der Frist des Rechners; misslingt das, gilt die letzte gute Antwort weiter. Ein offener Socket folgt einem Neuladen des Plugins und stößt das Abfragen wieder an (k121); ein
 Entladen hält nur die Abfragen des eigenen Profils an, auch wenn es nicht das Startprofil ist (k122, k146).
+
+**Der eigene Rechner ohne ssh [Vorschlag, k138].** Wiederkehrende Leseaufrufe (Liste, Spool, Transkript, Home, echte
+Ordner, `claude logs`) laufen für `localhost` und `127.0.0.1` ohne ssh, sobald bewiesen ist, dass ssh auf diesem
+Rechner, bei diesem Nutzer und demselben Claude Code endet. Dasselbe Skript läuft dafür auf beiden Wegen; verglichen
+werden eine Zufallsdatei, Nutzer, Home, `claude`, `CLAUDE*`-Variablen, Start des Rechners und Namensraum (Windows:
+Rechnername und Profil) und die Sitzungsliste. Ungleich, unvollständig oder gescheitert heißt ssh. Der Beweis gilt
+eine Stunde und nur für dieses `ssh_command` und diesen Rechnereintrag; ein gescheiterter wird nach 5 min wiederholt.
+Fehlt eine verfolgte Sitzung in der lokalen Liste, entscheidet ssh; zeigt ssh sie, bleibt es bis zum Prozessende bei
+ssh. Die Umgebung ist die einer frischen Anmeldung, nie die des Hermes-Prozesses. Alles, was etwas ändert, geht über
+ssh.
 
 **Push.** Der Backend-Teil schickt die ganze Übersicht über `ctx.socket('/events')` (eine
 WebSocket-Route des Plugins), sobald sie sich ändert, und einmal beim Verbinden; die Seite pollt dann
@@ -1023,6 +1036,10 @@ Entscheidung (meine, vorläufig; Bericht „Offene Fragen"):
 5. **Einrichtung macht der Nutzer.** OpenSSH-Server einschalten, `DefaultShell` und Schlüssel sind
    Admin-Schritte am Rechner; Skill und README führen dadurch, Hermes führt keine Admin-Befehle aus
    und prüft danach mit `add`, auch für `localhost`.
+6. **Windows als eigener Rechner [Vorschlag, k138].** Das Lesen ohne ssh (§6.9) startet das vermerkte Git-Bash direkt
+   mit `CREATE_NO_WINDOW` (kein `DETACHED_PROCESS`); das Skript kommt über stdin, die Ausgabe geht in temporäre
+   Dateien. Weitergegeben wird nur eine feste Liste von Windows-Variablen. Eine leere Sitzungsliste gilt nicht als
+   Beweis. Unter Windows nicht gelaufen.
 
 Nicht vorgesehen: WSL als Ziel (dort ist es ein Linux-Rechner), pwsh 7 als `DefaultShell` ungeprüft,
 Windows ohne Git for Windows.

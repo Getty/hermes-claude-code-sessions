@@ -55,3 +55,20 @@ def _fresh_overview():
     overview.reset()
     yield
     overview.reset()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_proof(monkeypatch):
+    """k138: `here.reading` of a `localhost` starts a proof against ssh and this user's home. No test may
+    start a real one: every test begins and ends without proofs, and a due proof is not run unless the
+    test replaces `here._spawn` itself (with a fake ssh and a throwaway home). Live runs keep the thread."""
+    try:
+        from claude_code_sessions import here
+    except ImportError:
+        yield
+        return
+    here.reset()
+    if not os.environ.get("HCCS_LIVE"):
+        monkeypatch.setattr(here, "_spawn", lambda fn: None)
+    yield
+    here.reset()

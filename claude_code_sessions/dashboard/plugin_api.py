@@ -121,14 +121,26 @@ def _tick_s() -> float:
     return importlib.import_module(_package().__name__ + ".overview").TICK_S
 
 
+_unreadable: set[str] = set()   # registry paths of the profiles whose open requests could not be read last time
+
+
 def _open_requests(found) -> list[dict] | None:
-    """Which permission requests can be answered here, without what they ask; None when they cannot be read."""
+    """Which permission requests can be answered here, without what they ask; None when they cannot be read, which
+    is logged once until it works again: every open socket asks each PUSH_CHECK_S."""
+    profile = str(getattr(getattr(found, "deps", None), "registry_path", None))
     try:
-        return [{k: p[k] for k in ("request_id", "host", "session", "tool_name")}
-                for p in _do_permissions(found.deps)["permissions"]]
+        watcher = importlib.import_module(_package().__name__ + ".watcher")
+        requests = [{k: ev.get(k) for k in ("request_id", "host", "session", "tool_name")}
+                    for ev in watcher.answerable(found.deps.hermes.state)]
     except Exception:
-        log.debug("claude_code_sessions: the open requests could not be read", exc_info=True)
+        if profile not in _unreadable:
+            _unreadable.add(profile)
+            log.warning("claude_code_sessions: the open requests cannot be read", exc_info=True)
         return None
+    if profile in _unreadable:
+        _unreadable.discard(profile)
+        log.info("claude_code_sessions: the open requests can be read again")
+    return requests
 
 
 def _with_requests(payload: dict, requests: list[dict] | None) -> dict:
@@ -204,9 +216,10 @@ def _read_transcript(host: str, session: str, after: int | None, messages: int =
     package = _package().__name__
     transcript = importlib.import_module(package + ".transcript")
     remote = importlib.import_module(package + ".remote")
+    here = importlib.import_module(package + ".here")
     found, _known, info = _listed(host, session)
     try:
-        read = transcript.read_entries(found.deps.remote(host), info, after, messages)
+        read = transcript.read_entries(here.reading(found.deps.remote(host)), info, after, messages)
     except (remote.RemoteError, transcript.TranscriptError, ValueError) as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from None
     return {"status": "ok", "host": host, "session": info.id, **read}

@@ -48,7 +48,10 @@ stuck and no messenger is open; a session that is done or failed stays tracked (
 are kept for a later resume) until the host no longer lists it. What the watcher last saw of a
 session lives in the plugin state, so a later watcher does not report an old finish again.
 
-Every pass takes the ssh program from the plugin setting `ssh_command` as it is then (k28).
+Every pass takes the ssh program from the plugin setting `ssh_command` as it is then (k28). A pass that lists
+the sessions and reads the spool does both in one call (`remote.Together`, k138). What a pass only reads runs
+without ssh on a host proven to be this machine (`here.reading`); its answers to requests go over ssh. A session
+or a messenger's target that a listing made without ssh lacks is looked up over ssh before it counts as gone.
 
 Blocking calls (ssh, the model, Hermes' injection) run in `asyncio.to_thread`. Watcher threads and
 tool threads change the state under one process lock.
@@ -70,10 +73,10 @@ from datetime import datetime, timezone
 from typing import Any
 
 from . import judge as _judge
-from . import permissions, sessions, transcript
+from . import here, permissions, sessions, transcript
 from .hermes_host import PLUGIN_ID, process_wide
 from .registry import Entry
-from .remote import Remote, RemoteError
+from .remote import Remote, RemoteError, Together
 
 log = logging.getLogger(__name__)
 
@@ -132,7 +135,9 @@ _PLAN_CUT_DOUBT = ("not put to the judge: approving a plan (ExitPlanMode) is the
                    "on that host")
 _PLAN_CUT_MARK = "\n[plan cut here: allowing approves the whole plan; read it with claude attach %s on %s]"
 
-_lock = threading.RLock()   # every read-modify-write of the state, and the two tables below
+# every read-modify-write of the state, and the two tables below. One for all module copies: the page's stop can
+# run in another copy than the watcher (k146, k138)
+_lock = process_wide("watcher_state_lock", threading.RLock)
 _watchers: dict[tuple, tuple["Watcher", concurrent.futures.Future]] = {}
 # (hermes, host) -> adopted messengers, keyed like _watchers (handles do not fit the state)
 _messengers: dict[tuple, list[dict]] = {}
@@ -300,6 +305,28 @@ def tracking(state, host: str, short_id: str) -> str:
     if record is None:
         return "foreign"
     return "followed" if record.get("followed") else "own"
+
+
+def answerable(state) -> list[dict]:
+    """The open doubts of sessions this Hermes started, the only requests it may answer (k46). Each key of the
+    state is read once, however many are open: an open page asks every second (k138)."""
+    once = _ReadOnce(state)
+    with _lock:
+        return [ev for ev in inbox(once) if ev.get("kind") == "doubt"
+                and tracking(once, ev.get("host") or "", ev.get("session") or "") == "own"]
+
+
+class _ReadOnce:
+    """A state for one look at it: what was read is kept. Read only."""
+
+    def __init__(self, state):
+        self._state = state
+        self._read: dict[str, Any] = {}
+
+    def get(self, key: str, default=None):
+        if key not in self._read:
+            self._read[key] = self._state.get(key, default)
+        return self._read[key]
 
 
 def _tracked(state, host: str) -> dict:
@@ -497,7 +524,8 @@ def resume(hermes, remote_for) -> None:
 class Watcher:
     def __init__(self, hermes, remote: Remote, *, poll_s: float, sessions_s: float):
         self.hermes = hermes
-        self.remote = remote
+        self.remote = remote   # over ssh; for what only reads: `_reading`
+        self._together: Together | None = None  # this pass's listing and spool read, asked in one call (k138)
         self.host = remote.host
         self.poll_s = poll_s
         self.sessions_s = sessions_s
@@ -532,6 +560,9 @@ class Watcher:
                         interval = self.poll_s if self._open_messengers() else self.sessions_s
                         listed = False
                         if self._listing is None or time.monotonic() - self._listed_at >= interval:
+                            if self._watched():
+                                self._together = Together(sessions.LIST_ARGV, permissions.PENDING_ARGV,
+                                                          fresh_s=FRESH_S)
                             listed = await self._list()
                             if self._end_if_idle():
                                 return
@@ -556,7 +587,12 @@ class Watcher:
             try:
                 yield
             finally:
-                self._stopped = None
+                self._stopped = self._together = None
+
+    def _reading(self) -> Remote:
+        """The Remote for what only reads: without ssh where that is proven to be the same (`here`), and with the
+        pass's shared call."""
+        return dataclasses.replace(here.reading(self.remote), together=self._together)
 
     def _take_ssh_command(self) -> None:
         """The Remote with the present `ssh_command`: Hermes saves a changed setting without reloading the
@@ -647,8 +683,12 @@ class Watcher:
         started = self._listed_at = time.monotonic()
         with _lock:  # only these may be dropped for missing: a start during the listing is not in it
             known = set(_tracked(self.hermes.state, self.host))
+            wanted = known | {m["target"] for m in self._open_messengers()}
         try:
-            listing = await asyncio.to_thread(sessions.list_sessions, self.remote)
+            remote = self._reading()
+            listing = await asyncio.to_thread(sessions.list_sessions, remote)
+            if remote.local is not None:
+                listing = await self._confirmed(listing, wanted)
         except Exception as exc:
             self._failed("listing", "listing the sessions on %s" % self.host, exc)
             return False
@@ -663,7 +703,7 @@ class Watcher:
             replies = []
             if info.state == "failed":
                 try:
-                    replies = await asyncio.to_thread(transcript.read_result, self.remote, info)
+                    replies = await asyncio.to_thread(transcript.read_result, self._reading(), info)
                 except Exception as exc:
                     self._say("reply", "reading the last reply of %s on %s" % (short_id, self.host), exc)
             name, reply = _quote(info.name or ""), _quote(replies[-1]) if replies else ""
@@ -686,7 +726,7 @@ class Watcher:
         await self._read_pending_for_followed(listing)
         for short_id, record, info in self._asking(listing):
             try:
-                replies = await asyncio.to_thread(transcript.read_result, self.remote, info)
+                replies = await asyncio.to_thread(transcript.read_result, self._reading(), info)
             except Exception as exc:
                 self._say("reply", "reading the last reply of %s on %s" % (short_id, self.host), exc)
                 replies = []
@@ -710,6 +750,18 @@ class Watcher:
             await self._report("asks", record, short_id, text, _asks)
         return True
 
+    async def _confirmed(self, listing: list[sessions.SessionInfo], wanted: set[str]) -> list[sessions.SessionInfo]:
+        """A listing made without ssh, or the one over ssh when it lacks a session of `wanted`: nothing counts as
+        gone on the word of the former alone. When ssh shows such a session, reading without it ends."""
+        missing = wanted - {info.id for info in listing}
+        if not missing:
+            return listing
+        over_ssh = await asyncio.to_thread(sessions.list_sessions, self.remote)
+        found = missing & {info.id for info in over_ssh}
+        if found:
+            here.disprove(self.remote, "only ssh lists the session %s" % _one_line(min(found)))
+        return over_ssh
+
     async def _read_pending_for_followed(self, listing: list[sessions.SessionInfo]) -> None:
         """Without an own session the last read of the spool is as old as the last listing: read it again
         when a followed session shows a question not reported yet, so that `_asking` neither holds it back for a
@@ -720,7 +772,7 @@ class Watcher:
                 for info in listing):
             return
         try:
-            requests = await asyncio.to_thread(permissions.pending, self.remote)
+            requests = await asyncio.to_thread(permissions.pending, self._reading())
         except Exception as exc:
             self._failed("requests", "reading the requests on %s" % self.host, exc)
             return
@@ -774,7 +826,7 @@ class Watcher:
         for short_id in candidates:
             self._logs_read_at[short_id] = now
             try:
-                logs = await asyncio.to_thread(sessions.read_logs, self.remote, short_id)
+                logs = await asyncio.to_thread(sessions.read_logs, self._reading(), short_id)
             except Exception as exc:
                 self._say("logs", "reading the logs of %s on %s" % (short_id, self.host), exc)
                 continue
@@ -874,11 +926,13 @@ class Watcher:
 
     async def _requests(self) -> None:
         with self._pass(), _noting_stops(self.host) as self._gone:
+            if self._together is not None:   # the spool may have been read with the listing: count from there
+                self._gone = self._stopped
             await self._judge_pending()
 
     async def _judge_pending(self) -> None:
         try:
-            requests = await asyncio.to_thread(permissions.pending, self.remote)
+            requests = await asyncio.to_thread(permissions.pending, self._reading())
         except Exception as exc:
             self._failed("requests", "reading the requests on %s" % self.host, exc)
             return
@@ -1129,7 +1183,7 @@ class Watcher:
         if time.monotonic() - self._newest[1] >= FRESH_S:
             started = time.monotonic()
             try:
-                listing = await asyncio.to_thread(sessions.list_sessions, self.remote)
+                listing = await asyncio.to_thread(sessions.list_sessions, self._reading())
             except Exception as exc:
                 self._failed("listing", "listing the sessions on %s" % self.host, exc)
                 return True

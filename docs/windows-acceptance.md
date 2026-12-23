@@ -1106,3 +1106,36 @@ Stand 2026-12-23. Unter Linux gebaut und getestet, unter Windows noch nicht gela
    Claude Code column“ in der Befehlspalette holen sie zurück.
 4. Eine eigene Sitzung mit offener Freigabe erscheint in etwa 6 s. „Allow…“ fragt erst nach, „Deny“ wirkt sofort.
 5. Eine fremde wartende Sitzung hat keine Knöpfe. Ein Klick öffnet sie auf der Seite, „All sessions“ führt zurück.
+
+### 11.2 Konsolenfenster und `localhost` ohne ssh (k138)
+
+1. Eine eigene Sitzung auf `localhost` arbeiten lassen, die Seite öffnen, 2 min warten.
+2. Ist der lokale Weg an?
+
+   ```powershell
+   Select-String -Path "$env:HERMES_HOME\logs\agent.log" `
+     -Pattern 'is read without ssh','are read without ssh','is read over ssh' | Select-Object -Last 3
+   ```
+
+   „are read without ssh“ heißt an; „is read over ssh“ nennt den Grund.
+3. 10 min zählen und dabei nichts anklicken. Sehr kurze Prozesse und Fenster können fehlen; das Skript ist noch nie
+   gelaufen.
+
+   ```powershell
+   $seen=@{}; $win=@{}; $end=(Get-Date).AddMinutes(10)
+   Get-CimInstance Win32_Process | % { $seen["$($_.ProcessId) $($_.CreationDate)"]='alt' }
+   while((Get-Date) -lt $end){
+     Get-CimInstance Win32_Process -Filter "Name='ssh.exe' OR Name='bash.exe' OR Name='conhost.exe'" | % {
+       $k="$($_.ProcessId) $($_.CreationDate)"; if(-not $seen[$k]){$seen[$k]=$_.Name} }
+     Get-Process ssh,bash,conhost,WindowsTerminal -ErrorAction SilentlyContinue |
+       ? { $_.MainWindowHandle -ne 0 } | % { $win["$($_.Name) $($_.Id)"]=1 }
+     Start-Sleep -Milliseconds 100 }
+   $seen.Values | ? { $_ -ne 'alt' } | Group-Object | Select-Object Name,Count
+   "Prozesse mit sichtbarem Fenster: $($win.Count)"; $win.Keys
+   ```
+
+4. Erwartet: höchstens wenige `ssh.exe` in 10 min, `bash.exe` regelmäßig (auch mehrere je Aufruf), kein neues sichtbares
+   Fenster. `conhost.exe` ohne Fenster ist kein Befund. Eigene offene Terminals zählen mit und sind abzuziehen.
+   Zusätzlich hinsehen: Blitzt etwas auf, die Uhrzeit notieren.
+5. Gegenprobe: dieselbe Zählung mit einer Sitzung auf einem anderen Rechner (etwa 12 `ssh.exe` je Minute). Blitzt es
+   nur dort, liegt es am ssh-Start.

@@ -46,6 +46,9 @@ _NOT_LOGGED_IN = re.compile(r"Notloggedin·?Pleaserun/login", re.IGNORECASE)
 _SETTINGS_MISSING = re.compile(r"Settings\s+file\s+not\s+found[^\r\n]{0,300}")
 
 
+LIST_ARGV = ["claude", "agents", "--json"]
+
+
 class SessionError(Exception):
     """`claude` ran on the host and exited non-zero; the text carries its stderr."""
 
@@ -102,7 +105,7 @@ def _output(done: _remote.Completed) -> str:
 
 
 def list_sessions(remote: Remote) -> list[SessionInfo]:
-    done = _remote.run(remote, ["claude", "agents", "--json"])
+    done = _remote.run(remote, LIST_ARGV)
     if done.rc != 0:
         raise SessionError("claude agents --json failed on %s: %s" % (remote.host, _output(done)))
     return parse_agents(done.out)

@@ -40,6 +40,13 @@ While the page is open, the hosts are asked every 10 s, and for a minute after i
 Apart from that, Hermes keeps asking a host while a session it started or follows there has not finished: every
 60 s for the list of sessions, and every 5 s for permission requests if it started one of them, otherwise only
 once after each list. While it waits for a late reply to a message it sent, it asks for the list every 5 s too.
+When the list and the requests are due together, one call reads both.
+
+The machine Hermes runs on (host `localhost` or `127.0.0.1`) is read without ssh: the list of sessions, their
+requests and conversations. The plugin first checks, once an hour, that ssh to that host ends on this machine,
+as your user and with the same Claude Code. If it cannot tell, it uses ssh as for any other host, and tries again
+after 5 minutes. Hermes' `agent.log` says which of the two applies ("is read without ssh", "is read over ssh").
+Everything that changes something goes over ssh.
 
 ## Reading a session
 
