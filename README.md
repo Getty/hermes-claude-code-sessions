@@ -117,7 +117,7 @@ until you ask. Hermes can also
 | `claude_hosts` | Tool: the machines and the projects on them |
 | `claude_sessions` | Tool: list, start, message, read, stop, remove and follow sessions, and say how they stand |
 | `claude_inbox` | Tool: what came back meanwhile, and permission requests waiting for you |
-| **Claude Code Sessions** | Page in Hermes Desktop and the Webapp: all sessions on all hosts; open one, read along, write to it, stop it. Switch it on once under **Capabilities → Plugins** ([more](docs/guide/sessions-page.md)) |
+| **Claude Code Sessions** | Page in Hermes Desktop and the Webapp: all sessions on all hosts; open one, read along, write to it, stop it. Switch it on once under **Hermes Market → Plugins → Installed**, in the classic view **Capabilities → Plugins** ([more](docs/guide/sessions-page.md)) |
 | **Claude Code** column | Beside the chat in Hermes Desktop and the Webapp: the sessions that wait for you, with **Allow…** and **Deny** for those Hermes started, and the working ones. The number of waiting sessions is in the status bar; a click there brings the column back after you hid it |
 | `/claude-sessions` | Slash command: the same overview as text in a chat |
 
@@ -137,8 +137,8 @@ Early: version 0.1.0, no release yet; the install command takes the current `mai
 
 - **Linux:** developed and tested here, against Hermes v1.0.7.
 - **Hermes Desktop on Windows:** the Sessions page has run on the maintainer's Hermes Desktop there, in an
-  earlier layout. The full acceptance run is still to be done, and no check of the current layout is recorded
-  yet. The automated tests pass on Windows 11 with Hermes v1.0.7, without the Desktop (2026-12-23); tests that
+  earlier layout. The current layout ran in Hermes Desktop v1.0.7 on a Windows 11 test machine (2026-12-23), with
+  made-up sessions. The full acceptance run, with a real model and real hosts, is still to be done. The automated tests pass on Windows 11 with Hermes v1.0.7, without the Desktop (2026-12-23); tests that
   only hold on Linux and macOS are skipped there, each with a reason. Known problem: console windows can flash
   up when the plugin starts ssh, most often while a session is working. The
   plugin now starts ssh less often: it asks for the list of sessions and for permission requests in one call
@@ -146,7 +146,8 @@ Early: version 0.1.0, no release yet; the install command takes the current `mai
   to the same place. Starting, messaging and stopping sessions, answering their requests, that check and every
   other host still use ssh. Measured on Windows 11 with one working session and the page open: reading
   `localhost` started no ssh in 60 seconds. A stand-in took the place of the ssh login there, so the check over
-  a real ssh server has not been measured, nor whether console windows are still visible.
+  a real ssh server has not been measured. In the Desktop on that machine no console window was seen while the
+  page was open, but every ssh login failed there: successful logins, starting and messaging were not watched.
 - **Windows as a host:** run on one test machine, from Linux and from itself, with cmd.exe and Git-Bash as
   the ssh shell. Windows PowerShell 5.1 is partly tested, from Linux only. PowerShell 7 (pwsh) is untested.
 - **macOS:** no test is recorded.

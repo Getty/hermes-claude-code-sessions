@@ -762,7 +762,7 @@ sie liest Hermes trotzdem als Liste. Ein Wort mit Komma darin geht so nicht; dan
 Dann:
 
 1. Desktop normal starten (Startmenü). `hermes plugins list` zeigt `claude-code-sessions` als enabled.
-2. **Capabilities → Plugins**: „Claude Code Sessions“ steht dort; die Desktop-Hälfte einschalten. In der
+2. **Hermes Market → Plugins → Installed** (klassische Ansicht: **Capabilities → Plugins**): „Claude Code Sessions“ steht dort; die Desktop-Hälfte einschalten. In der
    Leiste erscheint „Claude Code Sessions“; ein alter Knopf „Claude sessions“ ist weg.
 3. Prüfen:
 
@@ -850,7 +850,7 @@ oder formatiert. Jede Stelle, wo das anders aussieht, ist ein Befund.
 
 ### 9.1 Seite einschalten und finden (k106)
 
-1. Desktop: **Capabilities → Plugins**: die Desktop-Hälfte „Claude Code Sessions“ (Plugin
+1. Desktop: **Hermes Market → Plugins → Installed** (klassische Ansicht: **Capabilities → Plugins**): die Desktop-Hälfte „Claude Code Sessions“ (Plugin
    `claude-code-sessions`) steht dort und ist **aus** (opt-in am Pin, `desktop-plugin-sdk.md:2503-2509`,
    gelesen). Einschalten.
 2. **Erwartet:** In der Leiste links erscheint der Knopf „Claude Code Sessions“; er öffnet die Seite

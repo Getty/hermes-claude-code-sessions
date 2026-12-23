@@ -7,7 +7,8 @@ Hermes Desktop and the Webapp get a page, **Claude Code Sessions** in the sideba
 
 The page has two halves, and both are opt-in, as Hermes intends:
 
-- The page appears once you switch the plugin on in Desktop under **Capabilities → Plugins**.
+- The page appears once you switch the plugin on in Desktop under **Hermes Market → Plugins → Installed**
+  (in the classic view: **Capabilities → Plugins**).
 - It gets its data only while the plugin is in `plugins.enabled` of the profile's `config.yaml`, the same
   switch as for the tools ([Enabling](install.md#enabling)).
 
