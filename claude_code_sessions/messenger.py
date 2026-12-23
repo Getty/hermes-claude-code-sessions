@@ -338,8 +338,8 @@ def start_delivery(remote: Remote, target: str, message: str, *, command: str,
     handle = DeliveryHandle(proc, StreamWatch(target, message), timeout_s)  # readers run from here on
     line = json.dumps({"type": "user", "message": {"role": "user", "content": instruction(target, message)}},
                       ensure_ascii=False)
-    try:
-        proc.stdin.write(line + "\n")
+    try:  # bytes: the text layer of a Windows Popen would write "\r\n" (k125)
+        proc.stdin.buffer.write(line.encode("utf-8", "replace") + b"\n")
         proc.stdin.flush()
     except (OSError, ValueError):  # it already ended or was closed; the handle reports it
         pass
