@@ -1,0 +1,35 @@
+---
+claimed_at: 2026-12-23T19:31:14Z
+claimed_by: agent-developer
+class: standard
+created: 2026-12-23T00:00:56Z
+id: 159
+priority: high
+started: 2026-12-23T03:01:17Z
+status: review
+tags:
+- desktop
+- ui
+title: 'Right column beside the chat: running sessions and those that need approval'
+updated: 2026-12-23T19:31:14Z
+---
+
+Wish (Getty, 2026-12-23): a column on the right of Hermes Desktop, beside the chat, with the Claude Code sessions that run and those that need approval or an answer. Seen in KeyArgo/hermes-revamp, which docks its player there.
+
+How: the official Desktop SDK, `PANES_AREA` with `data: { placement: 'right', dock: { pane: 'workspace', pos: 'right' }, width, minWidth, maxWidth }`; `host.revealPane` for an explicit user action (feature-detect it). Checked in the source of v1.0.7; not tried in a running Desktop yet. Write our own code, copy none.
+
+Content, top to bottom: sessions that need approval or an answer (name, host, what they wait for; Allow with its confirm dialog and Deny for own sessions, the same rules as the page), then working sessions; finished ones stay on the page. A click opens the session on the page. Sessions another tool started show that they wait, with no answer controls (k46). Narrow layout, about 300 px. An empty state in one line.
+
+Also: a status bar item with the number of waiting sessions that reveals the pane. The pane never opens itself (DESIGN.md: panes are not opened because a tool produced output).
+
+Mind: page and pane share one feed (one socket, one poll), not two; an open pane is a viewer all day long, so measure what the host polling costs and slow it while nothing changes; the pane can be closed and moved by the user and that must survive a reload; an older Desktop without the area still loads the page.
+
+Done: node tests for pane, status bar item and shared feed; a render at 300 px in light and dark; one look in a real Desktop.
+
+2026-12-23 03:01 Run 4 (agent-developer k45): step 1 of 4, build pane, status bar item and shared feed (hccs-worker)
+
+2026-12-23 04:00 Built and tested (column-k159.test.mjs, test_k159_*.py); step 3 of 4: review
+
+2026-12-23 04:10 Committed 91d39d2 (local, not pushed); review passed: 3552 pytest + 431 node. Host questions per minute, 3 hosts: page open 15-18 as before, column only 3 when quiet, 15-18 for two minutes after a change. Open: one look in a real Desktop (docs/windows-acceptance.md section 11). Not exercised on Windows.
+
+2026-12-23 19:31 Desktop look done 2026-12-23 (b8792ca, Hermes Desktop v1.0.7 on a Windows 11 VM, made-up sessions, page driven through the real UI): column and waiting count as designed; hide, bring back and staying hidden after a restart work; Allow... asks first; Deny reaches the backend. Left to the maintainer: a real permission request. Small: an open session shows the same request on the page and in the column.
