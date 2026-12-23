@@ -1,0 +1,28 @@
+---
+claimed_at: 2026-12-23T18:12:35Z
+claimed_by: hccs-main
+class: standard
+created: 2026-12-21T02:29:57Z
+id: 136
+priority: medium
+started: 2026-12-23T04:10:17Z
+status: review
+tags:
+- tools
+- transcript
+title: 'claude_sessions: search a session''s transcript (grep with context, kind,
+  tail/since, offset)'
+updated: 2026-12-23T18:12:35Z
+---
+
+Wish from Getty (2026-12-21, via Hermes): the model should be able to ask a session's real log concrete questions ("why did it stop", "which test was red", "did it push") without reading all of it. Scope, small on purpose: new arguments on claude_sessions result (or action log): grep=REGEX over the RENDERED message text (not raw JSON), hits with +-2 messages of context, each hit capped, at most ~20 hits; kind=tool_call|error|assistant|user; tail=N and since=TIMESTAMP; offset for the next page. No full dump, no thinking, drop noise lines (data-flow-records and similar). transcript.py already renders conversations for the Sessions page (k130 to k132): reuse it, add the filters on top. Main value: ssh hosts, where the model cannot reach the JSONL files itself and must not guess the path. Secrets: same exposure as result today; say so in the skill. Check: tests on a fixture transcript (grep hit with context, kind filter, since, offset, cap), one live run on Hermes Desktop against a localhost session.
+
+2026-12-23 04:10 Run 4: build (hccs-worker)
+
+2026-12-23 04:48 Built; next: tests, review
+
+2026-12-23 06:13 Review round 1: back. The search reads only the main transcript and answers complete: true although subagent steps were not searched. Fix, then round 2
+
+2026-12-23 07:04 Committed ccec337; review round 2 passed. Live on Linux against localhost (haiku session, stand-in for Hermes): grep hit with context, kind error, a pattern that is not there answers matched 0 with complete true. Open from the card: the run on Hermes Desktop (docs/windows-acceptance.md 11.3). Not exercised on Windows
+
+2026-12-23 18:12 Windows 11 VM, 9c0a541, through the tool directly against a localhost session: grep with hit and context, kind error, a pattern that is not there (matched 0, complete true), tail; 3 to 4 s per call. Not tried there: since, offset. Open: Hermes' own model using the filters on Hermes Desktop (docs/windows-acceptance.md 11.3)
