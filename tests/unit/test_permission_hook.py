@@ -37,7 +37,7 @@ from pathlib import Path
 
 import pytest
 
-from fakes import FAKE_SSH_WORDS, posix_only, sh_words
+from fakes import bash_path, FAKE_SSH_WORDS, posix_only, sh_words
 
 
 HERE = Path(__file__).resolve().parent
@@ -251,7 +251,7 @@ def test_install_puts_files_under_the_machine_home(home):
     path = permissions_mod().install(make_remote())
 
     assert permissions_mod().HOOK_DIR == "~/.local/state/hermes-claude-code-sessions"
-    assert path == str(hook_dir(home) / "hook-settings.json")
+    assert path == bash_path(hook_dir(home) / "hook-settings.json")
     assert (hook_dir(home) / "permission-hook.sh").is_file()
     assert (hook_dir(home) / "hook-settings.json").is_file()
     assert (hook_dir(home) / "VERSION").read_text().strip() == package_version()
@@ -262,9 +262,10 @@ def test_install_puts_files_under_the_machine_home(home):
 def test_install_writes_absolute_script_path_into_settings(home):
     path = permissions_mod().install(make_remote())
 
-    text = Path(path).read_text()
+    assert path == bash_path(hook_dir(home) / "hook-settings.json")   # the host's name of the file read here
+    text = (hook_dir(home) / "hook-settings.json").read_text()
     assert "~" not in text
-    script = str(hook_dir(home) / "permission-hook.sh")
+    script = bash_path(hook_dir(home) / "permission-hook.sh")
     settings = json.loads(text)
     [group] = settings["hooks"]["PermissionRequest"]
     [hook] = group["hooks"]

@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from fakes import FAKE_SSH_WORDS, msys_path, profile_path_line, write_lf, write_script
+from fakes import bash_path, FAKE_SSH_WORDS, msys_path, profile_path_line, write_lf, write_script
 
 HERE = Path(__file__).resolve().parent
 FIXTURE = HERE / "fixtures" / "agents.json"
@@ -539,7 +539,7 @@ def test_remote_home_runs_no_printenv_and_returns_the_hosts_home(fake_claude, mo
 
     home = sessions_mod().remote_home(make_remote())
 
-    assert home == msys_path(fake_claude / "home")
+    assert home == bash_path(fake_claude / "home")
     [argv] = seen
     assert not any("printenv" in word for word in argv), argv
 

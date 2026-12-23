@@ -18,7 +18,7 @@ import shlex
 
 import pytest
 
-from fakes import FAKE_SSH_WORDS, msys_path, only_the_tests_claude_line, profile_path_line, write_lf, write_script
+from fakes import bash_path, FAKE_SSH_WORDS, msys_path, only_the_tests_claude_line, profile_path_line, write_lf, write_script
 
 
 def disc():
@@ -65,7 +65,7 @@ def script(bindir, name, body="exit 0"):
 
 
 def expand(path, home):
-    return str(home) + path[1:] if path.startswith("~") else path
+    return bash_path(home) + path[1:] if path.startswith("~") else path
 
 
 def mkproj(base, rel, lines=("# project",)):
@@ -181,11 +181,11 @@ def test_scan_finds_claude_md(fake_home):
     found = disc().scan_projects(remote_of(), ["~/dev"])
 
     by_path = {expand(c.path, fake_home): c for c in found}
-    assert sorted(by_path) == [str(dev / "alpha"), str(dev / "group" / "beta")]
-    assert by_path[str(dev / "alpha")].claude_md_head.splitlines() == [
+    assert sorted(by_path) == [bash_path(dev / "alpha"), bash_path(dev / "group" / "beta")]
+    assert by_path[bash_path(dev / "alpha")].claude_md_head.splitlines() == [
         f"line {n}" for n in range(1, 21)
     ]
-    assert by_path[str(dev / "group" / "beta")].claude_md_head.splitlines() == ["# beta"]
+    assert by_path[bash_path(dev / "group" / "beta")].claude_md_head.splitlines() == ["# beta"]
 
 
 def test_scan_respects_max_depth(fake_home):
@@ -197,9 +197,9 @@ def test_scan_respects_max_depth(fake_home):
     default = disc().scan_projects(remote_of(), ["~/dev"])
     deep = disc().scan_projects(remote_of(), ["~/dev"], max_depth=5)
 
-    assert {expand(c.path, fake_home) for c in shallow} == {str(dev / "near")}
-    assert str(dev / "near") in {expand(c.path, fake_home) for c in default}
-    assert {expand(c.path, fake_home) for c in deep} == {str(dev / "near"), str(dev / "x/y/far")}
+    assert {expand(c.path, fake_home) for c in shallow} == {bash_path(dev / "near")}
+    assert bash_path(dev / "near") in {expand(c.path, fake_home) for c in default}
+    assert {expand(c.path, fake_home) for c in deep} == {bash_path(dev / "near"), bash_path(dev / "x/y/far")}
 
 
 def test_scan_several_roots_and_missing_root(fake_home):
@@ -209,7 +209,7 @@ def test_scan_several_roots_and_missing_root(fake_home):
     found = disc().scan_projects(remote_of(), ["~/dev", "~/work", "~/does-not-exist"])
 
     assert {expand(c.path, fake_home) for c in found} == {
-        str(fake_home / "dev" / "one"), str(fake_home / "work" / "two")}
+        bash_path(fake_home / "dev" / "one"), bash_path(fake_home / "work" / "two")}
 
 
 # --- find_project ---------------------------------------------------------------------------
@@ -229,9 +229,9 @@ def test_find_project_ambiguous_returns_all(fake_home):
     found = disc().find_project(remotes, "proj")
 
     assert sorted((alias, expand(path, fake_home)) for alias, path in found) == [
-        ("one", str(fake_home / "dev" / "proj")),
-        ("one", str(fake_home / "dev" / "sub" / "proj")),
-        ("two", str(fake_home / "work" / "proj")),
+        ("one", bash_path(fake_home / "dev" / "proj")),
+        ("one", bash_path(fake_home / "dev" / "sub" / "proj")),
+        ("two", bash_path(fake_home / "work" / "proj")),
     ]
 
 

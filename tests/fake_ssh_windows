@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A stand-in for ssh to a Windows host in tests. Not exercised on Windows.
+"""A stand-in for ssh to a Windows host in tests.
 
 It takes ssh's words like tests/fake_ssh (options, host, optional `--`, command) and plays the
 Windows side by what the command is:
@@ -178,8 +178,9 @@ def probe():
         # this machine's shell plays the Linux host; its `uname` must not (Git-Bash's says MINGW, k127)
         linux = "uname() { echo Linux; }; " + command
         if sys.platform == "win32":  # no exec on Windows: a child, with Git for Windows' bash
+            env = dict(os.environ)
             try:
-                finish(subprocess.run(fakes.shell_words(linux)).returncode)
+                finish(subprocess.run(fakes.shell_words(linux, env), env=env).returncode)
             except RuntimeError as exc:
                 sys.stderr.write("fake_ssh_windows: %s\n" % exc)
                 sys.exit(127)

@@ -1,10 +1,10 @@
 """tests/fakes.py: how the fakes pick their launcher and their bash per platform (card k107).
 
-Not exercised on Windows: both platforms' branches are played here on any platform by monkeypatching
+Both platforms' branches are played here on any platform by monkeypatching
 `sys.platform` (the helper reads it at call time): the `windows` and `linux` fixtures, with folders under
 tmp_path standing for the install of Git for Windows. A test that touches the real file system in a POSIX
-way (execute bits, a real symlink) carries `posix_only`. What a real Windows machine does with them is the
-Windows run's to show.
+way (execute bits, a real symlink) carries `posix_only`. The playing shows the choice the helper makes;
+what a real Windows machine does with it shows in a run there.
 """
 import base64
 import os

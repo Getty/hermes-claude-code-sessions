@@ -112,6 +112,7 @@ an error with sent=True (the messenger's other SendMessage calls).
 import asyncio
 import json
 import re
+import sys
 import threading
 import time
 from dataclasses import replace
@@ -149,7 +150,9 @@ T_WORK = shaped(BLOCKED, WORKING)      # beta as the target of a message
 T_DONE = shaped(BLOCKED, DONE)
 
 HOST = "box1"
-REMOTE = Remote(host=HOST)
+# The watcher's own reads of a transcript are not patched by `machine`: they run this "ssh", which fails at
+# once. The real one would leave the test machine (and Windows' ssh.exe does not end on its own failure).
+REMOTE = Remote(host=HOST, ssh=(sys.executable, "-c", "raise SystemExit(255)"))
 ORIGIN = "agent:main:local:dm:4f1c"  # neutral session key of the conversation that started alpha
 ENTRY = Entry(name="alpha", host=HOST, path="/home/user/dev/alpha",
               description="Pflegt die Distribution Alpha")

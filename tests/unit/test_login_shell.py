@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pytest
 
-from fakes import sh_words, ssh_words, write_script
+from fakes import TESTS, ssh_words, write_script
 
 
 HOST = "box1"
@@ -56,7 +56,10 @@ if mode == "nobash":
     sys.exit(127)
 if mode == "fish":
     cmd = cmd.replace("\\\\", "\\")
-sys.exit(subprocess.run([%(sh)s, "-c", cmd]).returncode)
+sys.path.insert(0, %(tests)r)
+import fakes   # on Windows the command stays off bash's command line, where MSYS reads "\\" as one (k127)
+env = dict(os.environ)
+sys.exit(subprocess.run(fakes.shell_words(cmd, env), env=env).returncode)
 '''
 
 
@@ -74,7 +77,7 @@ def box(tmp_path, monkeypatch):
     monkeypatch.setenv("STUB_LOG", str(tmp_path / "ssh.log"))
     monkeypatch.delenv("SHELLSIM", raising=False)
     stub = tmp_path / "ssh_stub"
-    write_script(stub, SSH_STUB % {"py": sys.executable, "sh": repr(sh_words()[0])})
+    write_script(stub, SSH_STUB % {"py": sys.executable, "tests": str(TESTS)})
     from claude_code_sessions.remote import Remote
 
     return Remote(host=HOST, ssh=ssh_words(stub)), tmp_path / "ssh.log"
@@ -101,7 +104,7 @@ def test_probe_goes_through_the_normal_command_builder(box):
     from claude_code_sessions import remote as remote_mod
 
     expected = remote_mod._command_line(remote, ["printf", "%s", disc().SHELL_PROBE], None, marker)
-    assert args == expected[1:], "the probe must be what the normal builder makes of it, not a special command"
+    assert args == expected[len(remote.ssh):], "the probe must be what the normal builder makes of it, not a special command"
     assert command.startswith("bash -lc "), command
     assert shlex.split(command)[0:2] == ["bash", "-lc"]
 

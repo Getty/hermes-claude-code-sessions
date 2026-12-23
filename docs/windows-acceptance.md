@@ -1,7 +1,8 @@
 # Windows-Abnahme auf Hermes Desktop v1.0.7 (k24, Handbuch k103)
 
 Handbuch für den Agenten auf der Windows-Test-Maschine (im Folgenden: der Windows-Agent), auch für
-den Maintainer von Hand. **Nichts hier ist bisher unter Windows gelaufen.** Jede Hermes-Zeile ist gegen
+den Maintainer von Hand. **Die Szenarien in §4 bis §9 sind hier nicht als gelaufen vermerkt**; die Suite (§10) und
+§11.2 bis §11.4 Punkt 1 liefen am 2026-12-23 ohne Desktop auf einer Windows 11 VM. Jede Hermes-Zeile ist gegen
 den Pin Hermes v1.0.7 = `364f6582025d4c9c85690e1030924699f175b02d` gelesen oder unter Linux in einem
 Wegwerf-Home ausgeführt (`docs/hermes-interfaces.md`, Karte k103); was nur gelesen ist, steht dabei.
 
@@ -1043,8 +1044,8 @@ Telefon: „nicht gefahren“.
 
 Die Unit- und Contract-Suite (`pytest.ini`: `tests/unit`, `tests/contract`) läuft unter Windows ohne
 `make`. Sie sagt dort etwas über Windows, weil die Fakes je Plattform gestartet werden und was nur unter
-Linux gelten kann, mit Grund übersprungen wird (`tests/fakes.py`). **Bis zum ersten Lauf nach k107 ist
-das nur aus dem Code begründet, nicht unter Windows ausgeführt.**
+Linux gelten kann, mit Grund übersprungen wird (`tests/fakes.py`). Läufe auf Windows 11 stehen auf
+Karte k127.
 
 Was gebraucht wird:
 
@@ -1076,20 +1077,16 @@ Set-Location "$T\src"
 & "$T\venv\Scripts\python.exe" -m pytest -q -rs 2>&1 | Tee-Object "$T\run.txt"
 ```
 
-Danach ein zweiter Lauf mit `--basetemp="$T\pt"` (frischer Ordner außerhalb von `%TEMP%`; pytest leert ihn). Vermutung
-(k127, Gruppe C): Git-Bash nennt Ordner unter `%TEMP%` `/tmp/…`. Verschwinden damit Fehler mit `/tmp/…`, ist sie
-bestätigt. Beide Schlusszeilen festhalten, dazu die Ausgabe von `& "<Git>\bin\bash.exe" -c 'mount'`.
+Die Gruppen C und E aus k127 sind geklärt (gemessen am 2026-12-23), ein zweiter Lauf ist dafür nicht mehr nötig:
 
-Für Gruppe E (Anmeldeshell) dies als `$T\e.py` speichern und mit dem Python des venv aus `$T\src` starten. Zwei
-verschiedene Zeilen heißen: Git-Bash verändert die Befehlszeile, nicht das Plugin.
+- **C:** Git-Bash hängt `%TEMP%` als `/tmp` ein und nennt andere Ordner `/c/…`. Die Tests vergleichen seitdem in der
+  Schreibweise von Git-Bash (`fakes.bash_path`).
+- **E:** Git-Bash macht beim Einlesen der eigenen Befehlszeile aus zwei Backslashes einen. Das Plugin ist nicht
+  betroffen: Bei einem Windows-Rechner geht das Skript über stdin. Die Attrappe gibt ihre Zeile seitdem nicht mehr über
+  die Befehlszeile weiter.
 
-```python
-import shlex, subprocess, sys
-sys.path.insert(0, "tests"); import fakes
-sent = "a\\\\b 'q' $x !y\nz"
-out = subprocess.run([fakes.git_bash(), "-c", "printf %s " + shlex.quote(sent)], capture_output=True).stdout
-print(repr(sent)); print(repr(out.decode()))
-```
+Auf einem langsamen Rechner dauert ein Lauf am Stück lange (vier parallele Teile: je 8 bis 16 min). Parallele Teile
+brauchen je einen eigenen Quellbaum und ein eigenes `HERMES_HOME`.
 
 Festhalten und zurückmelden (in die Karte, nicht in dieses Repository): die letzte Zeile (passed, failed,
 errors, skipped), die Skip-Gründe aus `-rs` gezählt je Grund, und je Fehlergruppe ein Beispiel mit
@@ -1104,7 +1101,7 @@ Erwartet:
 - Ein installiertes Claude Code auf dem Testrechner stört `test_discovery.py` nicht (k127).
 - Skips mit einem Grund, der mit „POSIX only:“ beginnt: Unix-Modusbits, Ordner namens `C:` für das
   Laufwerk des falschen Windows-Rechners, `dash`, Prozessgruppen, ein Symlink als `ssh` im `PATH`,
-  ein echter Symlink, `/bin/sh` und bash in `test_attach_command.py`. Dazu ein Skip „the posix check needs a case-sensitive file system“
+  ein echter Symlink, `/bin/sh` und bash in `test_attach_command.py`, ein durch ein Signal beendetes ssh (k155). Dazu ein Skip „the posix check needs a case-sensitive file system“
   (`test_windows_scan_k84.py`).
 - Was dann noch scheitert, betrifft entweder Windows selbst oder die Git-Bash-Gegenseite der Fakes
   (Pfadschreibweise `/c/…`, `cd`, `$HOME`). Beides gehört als Befund auf die Karte k107, mit Test-Name.
@@ -1113,7 +1110,9 @@ Erwartet:
 
 ## 11 Was nach diesem Stand unter Windows anzusehen ist
 
-Stand 2026-12-23. Unter Linux gebaut und getestet, unter Windows noch nicht gelaufen.
+Stand 2026-12-23. 11.2 bis 11.4 Punkt 1 liefen auf einer Windows 11 VM **ohne Desktop**, mit Hermes v1.0.7, dem Plugin in
+einem Wegwerf-Home, echtem Claude Code in einem Wegwerf-Profil und Attrappen für das Modell und für `ssh localhost`
+(die VM kann sich nicht selbst per ssh anmelden). Ergebnisse unter den Punkten. 11.1 ist nicht gelaufen.
 
 ### 11.1 Spalte neben dem Chat (k159)
 
@@ -1157,7 +1156,16 @@ Stand 2026-12-23. Unter Linux gebaut und getestet, unter Windows noch nicht gela
 5. Gegenprobe: dieselbe Zählung mit einer Sitzung auf einem anderen Rechner (etwa 12 `ssh.exe` je Minute). Blitzt es
    nur dort, liegt es am ssh-Start.
 
+Gemessen ohne Desktop (2026-12-23), eine arbeitende eigene Sitzung, Seite offen, 60 s: der Beweis galt 8 s nach dem Start,
+danach 0 ssh-Starts zu `localhost` und 15 lokale Aufrufe von `bash.exe`. Ein lokaler Aufruf startet unter Git-Bash rund ein
+Dutzend weitere kurze Prozesse. **Offen:** sichtbare Fenster. In einer ssh-Sitzung sind sie nicht zu sehen, auch nicht bei
+der Gegenprobe mit eigener Konsole; Punkt 3 und 4 brauchen einen angemeldeten Desktop. Offen ist auch der Beweis über
+einen echten sshd.
+
 ### 11.3 Im Transkript suchen (k136)
+
+Über das Werkzeug direkt gelaufen (2026-12-23): `grep` mit Treffer und Zusammenhang, `kind: error`, ein Muster ohne
+Treffer (`matched: 0`, `complete: true`), `tail`. Offen: ob das Modell von Hermes die Filter von sich aus benutzt.
 
 Hermes zu einer Sitzung auf `localhost` fragen: „Warum hat sie aufgehört?“, „Welcher Test war rot?“, „Hat sie gepusht?“
 Hermes soll `claude_sessions result` mit `grep` oder `kind` rufen und aus den Treffern antworten, ohne alles zu lesen.
@@ -1166,6 +1174,7 @@ Hermes soll `claude_sessions result` mit `grep` oder `kind` rufen und aus den Tr
 
 1. Eine eigene Sitzung auf `localhost` arbeiten lassen und fragen: „Wie steht es?“ Hermes ruft `claude_sessions status` und
    nennt Zeit seit der letzten Zeile, letzten Werkzeugaufruf und Fehlerzahl. Steht dort `error`, den Text notieren.
+   Über das Werkzeug direkt gelaufen (2026-12-23): alle drei Angaben stimmten.
 2. „Sag mir alle 5 Minuten, wie es steht.“ Nach 5 bis 7 min kommt die erste Meldung, danach alle 5 min. „Hör damit
    auf“ beendet sie.
 3. Die Sitzung `sleep 2400` im Vordergrund ausführen lassen (Zeitgrenze des Werkzeugs vorher hochsetzen). Nach 31 bis

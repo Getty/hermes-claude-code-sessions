@@ -18,7 +18,7 @@ import pytest
 
 from claude_code_sessions import messenger, remote, tools
 from claude_code_sessions.messenger import Delivery, Reply
-from fakes import FAKE_SSH_WORDS, write_script
+from fakes import FAKE_SSH_WORDS, posix_only, ssh_words, write_script
 from test_messenger import (MESSAGE, PEER_REPLY, SEND_TOOL_RESULT, SEND_TOOL_USE, TARGET, TURN_END,
                             events)
 from test_page_actions import PageLikeHermes, closing_yields
@@ -52,7 +52,7 @@ sys.stdout.flush()
 with open(os.environ["FAKE_READY"], "w") as fh:
     fh.write(str(os.getpid()))
 if end == "kill":
-    os.kill(os.getpid(), signal.SIGKILL)
+    os.kill(os.getpid(), getattr(signal, "SIGKILL", 9))  # Windows: exit code 9
 if end.startswith("exit:"):
     sys.exit(int(end[5:]))
 if end in ("sleep", "term255"):  # does not end on EOF: close() has to terminate it
@@ -81,7 +81,7 @@ def bote(tmp_path, monkeypatch):
     def start(end, evs, *, command=None, timeout_s=30, raw=None, through_ssh=False):
         stream.write_text(raw if raw is not None else "".join(json.dumps(e) + "\n" for e in evs), encoding="utf-8")
         monkeypatch.setenv("FAKE_END", end)
-        ssh = FAKE_SSH_WORDS if through_ssh else (str(script),)
+        ssh = FAKE_SSH_WORDS if through_ssh else ssh_words(script)
         handle = messenger.start_delivery(remote.Remote(host="box1", ssh=ssh), TARGET, MESSAGE,
                                           command=command or str(script), timeout_s=timeout_s)
         handles.append(handle)
@@ -132,6 +132,7 @@ def test_output_that_ends_before_the_turn_is_unknown(bote, end, stream):
     assert_unknown(delivery)
 
 
+@posix_only("no signals: a killed process on Windows has an ordinary exit code, like one that ended itself")
 def test_a_messenger_killed_before_its_first_event_is_unknown(bote):
     """Ended by a signal, not by itself with an exit code."""
     assert_unknown(done(bote("kill", [])))

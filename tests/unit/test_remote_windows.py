@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pytest
 
-from fakes import FAKE_SSH_WINDOWS_WORDS
+from fakes import msys_path, FAKE_SSH_WINDOWS_WORDS
 
 TESTS = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(TESTS))
@@ -396,19 +396,19 @@ def test_a_script_run_by_git_bash_sees_the_profile_as_home_even_when_the_user_se
     decoy.mkdir()
     monkeypatch.setenv("FAKE_USER_HOME", str(decoy))
     done = remote_mod().run(win_remote(), ["bash", "-c", 'printf "%s" "$HOME"'])
-    assert (done.rc, done.out) == (0, str(box)), done
+    assert (done.rc, done.out) == (0, msys_path(box)), done
 
 
 def test_a_script_run_by_git_bash_sees_the_profile_as_home_when_the_user_set_none(box):
     done = remote_mod().run(win_remote(), ["bash", "-c", 'printf "%s" "$HOME"'])
-    assert (done.rc, done.out) == (0, str(box)), done
+    assert (done.rc, done.out) == (0, msys_path(box)), done
 
 
 def test_home_is_the_profile_in_a_script_with_a_cwd_and_stdin_too(tmp_path, box, monkeypatch):
     # the reader sets HOME before the caller's script runs, and the caller's stdin is untouched by it
     monkeypatch.setenv("FAKE_USER_HOME", str(tmp_path))
     done = remote_mod().run(win_remote(), ["bash", "-c", 'printf "%s:" "$HOME"; cat'], cwd="~", stdin="data")
-    assert (done.rc, done.out) == (0, "%s:data" % box), done
+    assert (done.rc, done.out) == (0, "%s:data" % msys_path(box)), done
 
 
 def test_run_native_starts_the_program_in_the_given_folder_with_the_environment_as_it_is(tmp_path, monkeypatch):

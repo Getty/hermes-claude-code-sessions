@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from fakes import FAKE_SSH_WORDS, msys_path, ssh_words, write_script
+from fakes import bash_path, FAKE_SSH_WORDS, msys_path, ssh_words, write_script
 
 HOST = "box1"
 
@@ -120,7 +120,7 @@ def test_cwd_is_quoted_as_one_path(tmp_path):
     done = remote_mod().run(make_remote(), ["pwd", "-P"], cwd=str(odd))
 
     assert done.rc == 0, done.err
-    assert done.out.strip() == msys_path(odd.resolve())
+    assert done.out.strip() == bash_path(odd.resolve())
 
 
 def test_cwd_tilde_expands(fake_home):
@@ -129,7 +129,7 @@ def test_cwd_tilde_expands(fake_home):
     done = remote_mod().run(make_remote(), ["pwd", "-P"], cwd="~/x")
 
     assert done.rc == 0, done.err
-    assert Path(done.out.strip()) == (fake_home / "x").resolve()
+    assert done.out.strip() == bash_path((fake_home / "x").resolve())
 
 
 def test_cwd_tilde_rest_is_still_quoted(fake_home):
@@ -139,7 +139,7 @@ def test_cwd_tilde_rest_is_still_quoted(fake_home):
     done = remote_mod().run(make_remote(), ["pwd", "-P"], cwd="~/my dir; echo pwned")
 
     assert done.rc == 0, done.err
-    assert done.out.strip() == msys_path(odd.resolve())
+    assert done.out.strip() == bash_path(odd.resolve())
 
 
 def test_run_returns_exit_code_and_streams():
@@ -471,7 +471,7 @@ def test_run_with_banner_and_cwd_keeps_the_commands_output(login_profile, tmp_pa
     done = remote_mod().run(make_remote(), ["pwd", "-P"], cwd=str(work))
 
     assert done.rc == 0, done.err
-    assert done.out == msys_path(work.resolve()) + "\n"
+    assert done.out == bash_path(work.resolve()) + "\n"
 
 
 def test_command_without_output_gives_empty_out_despite_banner(login_profile):

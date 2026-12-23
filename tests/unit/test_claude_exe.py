@@ -31,7 +31,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from fakes import FAKE_SSH_WINDOWS_WORDS, FAKE_SSH_WORDS, msys_path, profile_path_line, write_lf, write_script
+from fakes import (FAKE_SSH_WINDOWS_WORDS, FAKE_SSH_WORDS, msys_path, only_the_tests_claude_line, profile_path_line,
+                   write_lf, write_script)
 
 TESTS = Path(__file__).resolve().parent.parent
 HOST = "win1"
@@ -76,7 +77,7 @@ def host(tmp_path, monkeypatch):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("FAKE_SSH_LOG", str(tmp_path / "ssh.log"))
     monkeypatch.setenv("PATH", str(bindir) + os.pathsep + os.environ["PATH"])
-    write_lf(home / ".bash_profile", profile_path_line(bindir))
+    write_lf(home / ".bash_profile", only_the_tests_claude_line() + profile_path_line(bindir))
     state = SimpleNamespace(bindir=bindir, home=home, gitbash=str(gitbash), os="windows")
     monkeypatch.setattr(discovery, "detect_os", lambda remote: discovery.HostOs(
         state.os, state.gitbash if state.os == "windows" else None))

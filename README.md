@@ -138,13 +138,15 @@ Early: version 0.1.0, no release yet; the install command takes the current `mai
 - **Linux:** developed and tested here, against Hermes v1.0.7.
 - **Hermes Desktop on Windows:** the Sessions page has run on the maintainer's Hermes Desktop there, in an
   earlier layout. The full acceptance run is still to be done, and no check of the current layout is recorded
-  yet. Not all automated tests pass on Windows: 63 failed and 2372 passed in the last recorded run, on an
-  earlier commit. No failure clearly points at the plugin so far, but not all of them are explained. Known
-  problem: console windows can flash up when the plugin starts ssh, most often while a session is working. The
+  yet. The automated tests pass on Windows 11 with Hermes v1.0.7, without the Desktop (2026-12-23); tests that
+  only hold on Linux and macOS are skipped there, each with a reason. Known problem: console windows can flash
+  up when the plugin starts ssh, most often while a session is working. The
   plugin now starts ssh less often: it asks for the list of sessions and for permission requests in one call
   where both are due, and it reads this machine (host `localhost`) without ssh once it has checked that ssh leads
   to the same place. Starting, messaging and stopping sessions, answering their requests, that check and every
-  other host still use ssh. Whether the windows are gone on Windows has not been measured.
+  other host still use ssh. Measured on Windows 11 with one working session and the page open: reading
+  `localhost` started no ssh in 60 seconds. A stand-in took the place of the ssh login there, so the check over
+  a real ssh server has not been measured, nor whether console windows are still visible.
 - **Windows as a host:** run on one test machine, from Linux and from itself, with cmd.exe and Git-Bash as
   the ssh shell. Windows PowerShell 5.1 is partly tested, from Linux only. PowerShell 7 (pwsh) is untested.
 - **macOS:** no test is recorded.

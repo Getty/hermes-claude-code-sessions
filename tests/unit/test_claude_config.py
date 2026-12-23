@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pytest
 
-from fakes import FAKE_SSH_WORDS, msys_path, posix_only, profile_path_line, write_lf, write_script
+from fakes import bash_path, posix_pwd, FAKE_SSH_WORDS, msys_path, posix_only, profile_path_line, write_lf, write_script
 
 HERE = Path(__file__).resolve().parent
 HOST = "box1"
@@ -640,14 +640,15 @@ def file_state(f):
     return f.read_bytes(), s.st_ino, s.st_mtime_ns
 
 
-def test_enable_below_a_trusted_parent_without_git_trusts_exactly_the_folder(host, work):
-    config = {"numStartups": 7, **keys_trusted(host / "dev")}
+def test_enable_below_a_trusted_parent_without_git_trusts_exactly_the_folder(host, work, monkeypatch):
+    posix_pwd(monkeypatch)
+    config = {"numStartups": 7, **keys_trusted(bash_path(host / "dev"))}
     write_config(host, config)
 
-    cfg().record_mcp_choice(make_remote(), str(work), ["k68dummy"], [])
+    cfg().record_mcp_choice(make_remote(), bash_path(work), ["k68dummy"], [])
 
     expected = json.loads(json.dumps(config))
-    expected["projects"][str(work)] = {"hasTrustDialogAccepted": True}
+    expected["projects"][bash_path(work)] = {"hasTrustDialogAccepted": True}
     assert json.loads(config_file(host).read_text(encoding="utf-8")) == expected
 
 

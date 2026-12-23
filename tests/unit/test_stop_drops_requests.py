@@ -26,6 +26,9 @@ class World:
         self.spool.mkdir(parents=True)
         monkeypatch.setenv("HOME", str(home))
         monkeypatch.delenv("FAKE_SSH_MODE", raising=False)
+        # A stop answers after CLEANUP_WAIT_S and leaves the cleanup running (k146); these tests are about
+        # what the cleanup does, so they wait for its end, however long a shell takes to start here.
+        monkeypatch.setattr(tools, "CLEANUP_WAIT_S", 120)
         monkeypatch.chdir(tmp_path)   # anything a file name would run or remove by a relative path lands here
         path = tmp_path / "claude-code-sessions.yaml"
         path.write_text(REGISTRY, encoding="utf-8")

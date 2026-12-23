@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from fakes import posix_only
+from fakes import bash_path, posix_pwd, posix_only
 from claude_code_sessions import claude_config, confirm_gate
 from test_claude_config import PARENT_MCP_LIST, PARENT_NAMES, host, make_remote, mcp_json  # noqa: F401
 from test_tools import env  # noqa: F401
@@ -59,7 +59,8 @@ def monorepo(env, host, tmp_path, monkeypatch):
         monkeypatch.setattr(claude_config, name, function)
     monkeypatch.setattr(claude_config, "run",
                         lambda remote, argv, **kw: _REAL_RUN(make_remote(), argv, **kw))
-    env.host_home = str(host)
+    posix_pwd(monkeypatch)
+    env.host_home = bash_path(host)
     parent = host / "dev" / "mono"
     mcp_json(parent)
     (parent / "app").mkdir()
@@ -68,7 +69,7 @@ def monorepo(env, host, tmp_path, monkeypatch):
 
 
 def start(env, child, **extra):
-    return env.call("claude_sessions", action="start", host="box1", path=str(child), prompt="los", **extra)
+    return env.call("claude_sessions", action="start", host="box1", path=bash_path(child), prompt="los", **extra)
 
 
 def test_start_asks_for_the_servers_of_a_parent_folder(env, monorepo):
@@ -77,7 +78,7 @@ def test_start_asks_for_the_servers_of_a_parent_folder(env, monorepo):
     out = start(env, child)
 
     assert out["status"] == "confirm_needed", out
-    assert out["mcp_servers"] == PARENT_NAMES and out["path"] == str(child)
+    assert out["mcp_servers"] == PARENT_NAMES and out["path"] == bash_path(child)
     for name in PARENT_NAMES:
         assert name in out["description"], out
     assert env.log == [], env.names()
@@ -109,10 +110,11 @@ def clone(env, host, monkeypatch):
         monkeypatch.setattr(claude_config, name, function)
     monkeypatch.setattr(claude_config, "run",
                         lambda remote, argv, **kw: _REAL_RUN(make_remote(), argv, **kw))
-    env.host_home = str(host)
+    posix_pwd(monkeypatch)
+    env.host_home = bash_path(host)
     repo = host / "dev" / "clone"
     (repo / ".git").mkdir(parents=True)
-    config = {"projects": {str(host / "dev"): {"hasTrustDialogAccepted": True}}}
+    config = {"projects": {bash_path(host / "dev"): {"hasTrustDialogAccepted": True}}}
     (host / ".claude.json").write_text(json.dumps(config), encoding="utf-8")
     return host / ".claude.json", config, repo
 
@@ -123,14 +125,14 @@ def test_start_in_a_repository_below_a_trusted_folder_asks_and_then_trusts_exact
     out = start(env, repo)
 
     assert out["status"] == "confirm_needed", out
-    assert out["trust"] is True and out["path"] == str(repo) and out["mcp_servers"] == [], out
+    assert out["trust"] is True and out["path"] == bash_path(repo) and out["mcp_servers"] == [], out
     assert env.log == [], env.names()
     assert json.loads(config_file.read_text(encoding="utf-8")) == config, "written before the yes"
 
     out = start(env, repo, confirm=True, mcp_servers=[])
 
     assert out["status"] == "ok", out
-    expected = {"projects": {**config["projects"], str(repo): {"hasTrustDialogAccepted": True}}}
+    expected = {"projects": {**config["projects"], bash_path(repo): {"hasTrustDialogAccepted": True}}}
     assert json.loads(config_file.read_text(encoding="utf-8")) == expected
     assert len(env.calls("sessions.start")) == 1, env.names()
 
@@ -147,7 +149,8 @@ def linked(env, host, monkeypatch):
         monkeypatch.setattr(claude_config, name, function)
     monkeypatch.setattr(claude_config, "run",
                         lambda remote, argv, **kw: _REAL_RUN(make_remote(), argv, **kw))
-    env.host_home = str(host)
+    posix_pwd(monkeypatch)
+    env.host_home = bash_path(host)
     target = host / "dev" / "target"
     target.mkdir(parents=True)
     link = host / "shortcut"
@@ -162,7 +165,7 @@ def projects(config_file):
 
 
 def trust(config_file, *folders):
-    config = {"projects": {str(f): {"hasTrustDialogAccepted": True} for f in folders}}
+    config = {"projects": {bash_path(f): {"hasTrustDialogAccepted": True} for f in folders}}
     config_file.write_text(json.dumps(config), encoding="utf-8")
 
 
@@ -206,10 +209,10 @@ def test_start_through_a_link_names_the_real_folder_it_will_trust(env, linked):
 def test_start_without_a_link_says_nothing_about_one(env, linked, spelled):
     _config_file, _link, target = linked
 
-    out = start(env, spelled.format(target))
+    out = start(env, spelled.format(bash_path(target)))
 
     assert out["status"] == "confirm_needed" and out["trust"] is True, out
-    assert not re.search(LINK_WORDS, without(out["description"], target)), out["description"]
+    assert not re.search(LINK_WORDS, without(out["description"], bash_path(target))), out["description"]
 
 
 @posix_only("a symbolic link needs a privilege on Windows")

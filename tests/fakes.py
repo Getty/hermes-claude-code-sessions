@@ -14,6 +14,11 @@ platform itself.
   finds it (env `HCCS_TEST_BASH` first, then the Git for Windows next to `git` on the PATH) and refuses
   the WSL launcher (`System32\\bash.exe`) and the Store stub. The fakes call it themselves. `stop_without_bash()`
   (called by tests/conftest.py at session start) ends a Windows run without it, with one message.
+* `shell_words(command, env)`: on Windows the command travels in the environment, not on bash's command
+  line: Git-Bash turns `\\\\` into `\\` when it reads its own Windows command line (k127).
+* `bash_path(path)`: what the fake machine's Git-Bash calls a folder of the test machine (`%TEMP%` is
+  mounted as `/tmp` there); what a test expects back from it, and what it gives a posix stand-in.
+* `LINUX_UNAME`, `posix_pwd`: what makes the fake posix host on Git-Bash answer `uname` and `pwd -W` as one.
 * `posix_only(reason)`: the one skip mark for tests that cannot hold on Windows, always with its reason.
 * `write_script`, `write_lf`, `profile_path_line`, `msys_path`: files a shell reads are written with LF
   only (a `\\r` ends up in the shell's words), scripts get their interpreter in a form Git-Bash can start,
@@ -24,8 +29,8 @@ platform itself.
   fragments that enable it and open its `plugins.entries.<id>` block. The repo's package folder keeps its
   Python name `claude_code_sessions`, as does the toolset (`PACKAGE_NAME`).
 
-Not exercised on Windows: everything under `if _windows()` was reasoned from the code and from the
-failures of the Windows run of card k107, never run there. Every platform decision reads `sys.platform`
+The parts under `if _windows()` are run by the suite on a Windows 11 machine with Git for Windows
+(card k127). What a stand-in cannot show is how Windows' own `ssh.exe` and a real sshd behave. Every platform decision reads `sys.platform`
 at call time, so a test can play the other platform (tests/unit/test_fakes.py).
 """
 import json
@@ -132,14 +137,51 @@ def colon_names():
     return posix_only("the fake Windows host keeps drive C: as a folder named `C:`; a Windows file name has no colon")
 
 
-def shell_words(command):
-    """The words the fake remote runs a command string with: `sh -c` here, Git for Windows' bash there."""
+_COMMAND_VARIABLE = "HCCS_FAKE_COMMAND"
+
+
+def shell_words(command, env=None):
+    """The words the fake remote runs a command string with: `sh -c` here, Git for Windows' bash there.
+    With `env` (the environment the caller starts them with) Windows puts the command into it and keeps it
+    off bash's command line, which MSYS would read by its own rules; stdin stays the program's."""
     if _windows():
         bash = git_bash()
         if bash is None:
             raise RuntimeError(NO_BASH_REASON)
-        return [bash, "-c", command]
+        if env is None:
+            return [bash, "-c", command]
+        env[_COMMAND_VARIABLE] = command
+        return [bash, "-c", 'c=$%s; unset %s; eval "$c"' % (_COMMAND_VARIABLE, _COMMAND_VARIABLE)]
     return ["sh", "-c", command]
+
+
+# Exported to every bash below a fake posix host, for a Windows test machine: Git-Bash there says MINGW to
+# `uname`, and the plugin would take the stand-in for a Windows host.
+LINUX_UNAME = ("BASH_FUNC_uname%%", '() { case "$*" in ""|-s) echo Linux;; *) command uname "$@";; esac; }')
+
+
+POSIX_PWD_FLAG = "HCCS_FAKE_POSIX_PWD"
+# A plain dict for the child only: `os.environ` upper-cases names on Windows, and the function would be `PWD`.
+POSIX_PWD = ("BASH_FUNC_pwd%%", '() { case "$*" in -W) return 1;; *) builtin pwd "$@";; esac; }')
+
+
+def posix_pwd(monkeypatch):
+    """For a test that gives the fake posix host posix paths (`bash_path`): its `pwd -W` fails as on a posix
+    host. Git-Bash answers it with `C:/...`, the plugin asks that first, and every folder would seem to be a
+    link to another one. Not for every test: the ones that write `C:\\...` keys need Git-Bash's answer."""
+    monkeypatch.setenv(POSIX_PWD_FLAG, "1")
+
+
+def bash_path(path):
+    """`path` as the fake machine's shell names it: as it is off Windows and when it is already posix, else
+    Git-Bash's `cygpath -u`, which knows the mounts (`%TEMP%` is `/tmp`, where `msys_path` would say
+    `/c/...`)."""
+    text = str(path)
+    if not _windows() or text.startswith("/"):
+        return text
+    done = subprocess.run([git_bash(), "-c", 'cygpath -u -- "$HCCS_PATH"'], env=dict(os.environ, HCCS_PATH=text),
+                          capture_output=True, text=True, encoding="utf-8", check=True)
+    return done.stdout.rstrip("\n")
 
 
 def sh_words():

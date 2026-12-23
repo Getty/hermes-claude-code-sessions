@@ -40,7 +40,7 @@ from pathlib import Path
 
 import pytest
 
-from fakes import (
+from fakes import (bash_path, 
     FAKE_SSH_WINDOWS_WORDS,
     FAKE_SSH_WORDS,
     colon_names,
@@ -321,7 +321,7 @@ def test_remote_home_of_a_posix_host_is_still_what_bash_says(box):
     from claude_code_sessions import sessions
     from claude_code_sessions.remote import Remote
 
-    assert sessions.remote_home(Remote(host=HOST, ssh=FAKE_SSH_WORDS)) == msys_path(box)
+    assert sessions.remote_home(Remote(host=HOST, ssh=FAKE_SSH_WORDS)) == bash_path(box)
 
 
 # --- scan: roots in any spelling, results as C:/... --------------------------------------------

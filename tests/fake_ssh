@@ -53,13 +53,17 @@ if mode == "hang":
 command = " ".join(rest)
 if sys.platform == "win32":
     # Windows has no exec: the remote side is a child, and its exit code is ours. Its sh is the bash of
-    # Git for Windows (tests/fakes.py), never the WSL launcher. Not exercised on Windows.
+    # Git for Windows (tests/fakes.py), never the WSL launcher. It plays a posix host there too.
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import fakes
+    env = dict(os.environ)
+    env.__setitem__(*fakes.LINUX_UNAME)
+    if env.get(fakes.POSIX_PWD_FLAG):
+        env.__setitem__(*fakes.POSIX_PWD)
     try:
-        words = fakes.shell_words(command)
+        words = fakes.shell_words(command, env)
     except RuntimeError as exc:
         sys.stderr.write("fake_ssh: %s\n" % exc)
         sys.exit(127)
-    sys.exit(subprocess.run(words).returncode)
+    sys.exit(subprocess.run(words, env=env).returncode)
 os.execvp("sh", ["sh", "-c", command])

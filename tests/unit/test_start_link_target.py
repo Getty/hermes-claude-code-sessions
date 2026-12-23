@@ -12,7 +12,7 @@ import pytest
 
 from claude_code_sessions import claude_config, confirm_gate, permissions, sessions
 
-from fakes import posix_only
+from fakes import bash_path, posix_only
 from test_claude_config import PARENT_MCP_LIST, PARENT_NAMES, host, mcp_json  # noqa: F401
 from test_start_mcp_choice import linked, projects, repoint, start, trust, without  # noqa: F401
 from test_tools import env  # noqa: F401
@@ -156,9 +156,9 @@ def test_a_folder_that_is_no_link_gets_no_second_path(env, host, situation, reas
 
     text = ask(env, target, reason, extra, servers)["description"]
 
-    rest = without(text, target)
-    assert str(target) in text, text
-    assert str(host) not in rest, "a second path is named: %s" % text
+    rest = without(text, bash_path(target))
+    assert bash_path(target) in text, text
+    assert bash_path(host) not in rest, "a second path is named: %s" % text
     assert not re.search(r"(?i)link", rest), "a link is mentioned: %s" % text
 
 

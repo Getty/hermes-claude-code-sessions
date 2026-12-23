@@ -120,8 +120,10 @@ Revision history for hermes-claude-code-sessions
     permission requests are read in one call when both are due, and open
     requests that cannot be read are logged once. On Windows the ssh calls
     start with the flag that suppresses a console window; windows were
-    seen there when ssh was called more often, and whether they are gone
-    has not been measured. Not exercised on Windows.
+    seen there when ssh was called more often. On Windows 11, with one
+    working session, the page open and a stand-in for the ssh login, reading
+    localhost started no ssh in 60 s. Visible windows and the check over a
+    real sshd have not been measured.
   - claude_hosts add detects a Windows host (probe `uname -s`, Windows_NT
     from busybox-w32 counts too) and records its os and the Git for
     Windows bash found in the registry (REG_SZ values only, read as
@@ -346,7 +348,9 @@ Revision history for hermes-claude-code-sessions
     instead: at most 20 hits, newest first, with grep each with two messages
     before and after. It covers the last 8 MB of the transcript, not the steps
     of subagents, and the answer says what was not searched. Thinking is never
-    shown; secrets show as they do without a search. Not exercised on Windows.
+    shown; secrets show as they do without a search. On Windows 11 grep, kind
+    and tail ran through the tool directly; since, offset and use by Hermes'
+    model have not been tried there.
   - All texts of the plugin are English: the approval dialog, tool errors and
     notes, inbox and wake texts, the permission judge's prompt and reasons,
     and the Sessions page's errors. There is no language setting; the shipped
@@ -358,8 +362,9 @@ Revision history for hermes-claude-code-sessions
     reported once (stalled): after 10 minutes on Claude's turn, after 30 with
     a tool call open or the turn over; Hermes does nothing to it by itself.
     check_in (5 to 720 minutes) on start or follow reports how it stands, once
-    or with check_in_repeat repeatedly, for at most 12 hours. Not exercised on
-    Windows.
+    or with check_in_repeat repeatedly, for at most 12 hours. On Windows 11
+    only the status action was tried, through the tool directly; stalled
+    reports and check-ins have not been tried there.
   - With Windows' own ssh.exe, a refused login, a refused connection or an
     unknown host name is reported at once as auth or unreachable, not after
     the whole wait as a timeout.
