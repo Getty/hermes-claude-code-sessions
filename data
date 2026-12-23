@@ -1,0 +1,25 @@
+---
+claimed_at: 2026-12-23T07:05:17Z
+claimed_by: hccs-main
+class: standard
+completed: 2026-12-23T07:05:17Z
+created: 2026-12-21T02:45:53Z
+id: 137
+priority: medium
+started: 2026-12-23T04:49:05Z
+status: done
+tags:
+- tools
+- watcher
+title: 'claude_sessions status + timers: stall detection, progress digest, check-in
+  after N minutes'
+updated: 2026-12-23T07:05:17Z
+---
+
+Wish from Getty (2026-12-21, via Hermes): Hermes must keep the user informed about running sessions without polling. The watcher (watcher.py) already reports finish, question and hang. Missing: (1) status action: per session state, time since the last transcript line, last tool call, last commit/card move seen, number of errors since start, one call, no transcript dump. (2) stall detection: no new transcript line for N minutes while state is working -> inbox event kind stalled. (3) timer: claude_sessions start/follow with check_in=MINUTES -> an inbox event with the status digest at that time (once or every N minutes), expires like notify_when_idle after 12 h. (4) optional digest event when a card on the repo board changes state. All events are information for the user, never instructions to the model (existing rule). Never poll ListAgents in a loop: use the watcher, no extra ssh load. Check: tests with a fake clock; live run against a localhost session.
+
+2026-12-23 05:18 Design (read-only step): measured on local transcripts, 'working' does not mean a turn runs, so the stall rule has three phases (model owes a step 10 min; tool call open 30 min, subagent lines count; turn over but still working 30 min). Data as a third part of the watcher's one call per minute, no extra ssh. New action status, check_in on start/follow. Left out: item 4 and 'last commit' (Claude Code's structured commit field is missing for most commits). Next: build
+
+2026-12-23 06:13 Built in an isolated copy; next: tests, then review
+
+2026-12-23 07:05 Committed 9c0a541; review passed. Item 4 not built, 'last commit' left out. Live on Linux against localhost: status during a running tool call, one check-in, the finish ended it; one minute of watching took 0 ssh and 10 local starts. Suite on the clean HEAD: 3893 pytest + 431 node passed, 0 skipped. Not exercised on Windows (docs/windows-acceptance.md 11.4)
