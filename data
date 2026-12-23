@@ -1,0 +1,29 @@
+---
+claimed_at: 2026-12-23T18:10:53Z
+claimed_by: hccs-main
+class: standard
+completed: 2026-12-23T18:10:58Z
+created: 2026-12-23T16:44:21Z
+id: 161
+priority: high
+started: 2026-12-23T18:10:58Z
+status: done
+tags:
+- windows
+- bug
+title: 'Windows: ssh.exe never ends after its own failure when stderr is a pipe, so
+  auth and unreachable become timeout'
+updated: 2026-12-23T18:10:58Z
+---
+
+Measured on a Windows 11 VM with C:\Windows\System32\OpenSSH\ssh.exe (OpenSSH_9.5p2 for Windows), started from Python with CREATE_NO_WINDOW, BatchMode, no console window station (ssh logon): login refused, connection refused and unknown host name all print their message, then the process stays (more than 50 s) as long as stderr is a pipe. stdout as a pipe and stderr as a file: exit 255 after 0.4 s. Git for Windows ssh ends with pipes too.
+
+Effect in the plugin: remote._call uses capture_output, so a host that refuses the login is reported as timeout after 30 s instead of auth, and each try keeps an ssh.exe for that time. remote.spawn (messenger) has a stderr pipe as well.
+
+Done: _call and spawn give ssh a file for stderr; the reasons auth and unreachable come back; regression test with a fake ssh that hangs when its stderr is a pipe; run on the Windows VM with the real ssh.exe.
+
+2026-12-23 17:33 Fix built (remote.py, messenger.py) with a regression test. Windows 11 VM, real ssh.exe: refused login now auth after 0.3 s (old code: timeout), refused connection and unknown name unreachable after 2.1 s and 0.1 s. Current step: review
+
+to review
+
+2026-12-23 18:10 Committed 36624c2 (reviewed, passed). Windows 11 VM, Hermes v1.0.7 (364f6582), reviewed candidate: 3316 passed, 0 failed, 525 skipped; real ssh.exe: refused login auth after 0.3 s. Linux: 3897 pytest, 431 node passed.
