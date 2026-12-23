@@ -352,3 +352,11 @@ Revision history for hermes-claude-code-sessions
     and the Sessions page's errors. There is no language setting; the shipped
     skill tells Hermes to answer in the user's language, and tasks and entry
     descriptions may be in any language. Not exercised on Windows.
+  - claude_sessions status says how sessions stand: seconds since the last
+    sign of life, phase, last tool call and errors, for all sessions Hermes
+    started or follows, or one. A working session that has gone quiet is
+    reported once (stalled): after 10 minutes on Claude's turn, after 30 with
+    a tool call open or the turn over; Hermes does nothing to it by itself.
+    check_in (5 to 720 minutes) on start or follow reports how it stands, once
+    or with check_in_repeat repeatedly, for at most 12 hours. Not exercised on
+    Windows.

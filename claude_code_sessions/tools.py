@@ -38,8 +38,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from . import (claude_config, confirm_gate, discovery, judge, messenger, overview, permissions, provenance, registry,
-               sessions, transcript, watcher)
+from . import (activity, claude_config, confirm_gate, discovery, here, judge, messenger, overview, permissions,
+               provenance, registry, sessions, transcript, watcher)
 from .paths import norm_windows
 from .permissions import HookError, NotPending, PermissionRequest
 from .registry import PERMISSION_MODES, Entry, Host, RegistryError
@@ -68,6 +68,9 @@ DECISIONS_SHOWN = 50
 # How long the answer of a stop or remove that worked waits for its cleanup on the host (k146); a cleanup
 # that takes longer goes on without it.
 CLEANUP_WAIT_S = 2.0
+
+# How long `status` waits for all hosts together, the listing and the transcripts (k137).
+STATUS_DEADLINE_S = 30
 
 DEFAULT_SEARCH_ROOTS = ["~/dev"]
 
@@ -533,6 +536,117 @@ def _sessions_list(args: dict, deps: Deps) -> dict:
     return {"status": "ok", "hosts": rows}
 
 
+def _status_rows(deps: Deps, alias: str, entry: str | None, wanted: str | None, only: set[str] | None,
+                 deadline: float) -> list[dict]:
+    """The rows of one host for `status`: of its sessions (those of `entry`; `wanted`: short id, name or UUID;
+    `only`: these short ids)."""
+    [listed] = overview.for_deps(deps).hosts(host=None if entry else alias, entry=entry)
+    if listed.error is not None:
+        raise SessionError(listed.error)
+    found = [(info, owner) for info, owner in listed.sessions
+             if (only is None or info.id in only)
+             and (wanted is None or wanted in (info.id, info.name, info.session_id))]
+    seen, failed = {}, "no transcript was found or read in time"
+    if found:
+        remote = dataclasses.replace(here.reading(deps.remote(alias)), deadline=deadline)
+        infos = [info for info, _owner in found]
+        try:
+            seen = activity.read(remote, infos, {info.id for info in infos})
+        except (RemoteError, TranscriptError) as exc:   # the listing is still an answer
+            failed = str(exc)
+    records = watcher._tracked(deps.hermes.state, alias)
+    rows = []
+    for info, owner in found:
+        act, record = seen.get(info.id), records.get(info.id) or {}
+        rows.append({
+            "host": alias, "id": info.id, "name": info.name, "entry": owner or (record.get("entry") or {}).get("name"),
+            "tracking": watcher.tracking(deps.hermes.state, alias, info.id), "state": info.state,
+            "status": info.status, "waiting_for": info.waiting_for, "phase": act and act.phase,
+            "last_line_s": act and act.age_s,
+            "last_tool": {**act.last_tool, "running": act.last_running} if act and act.last_tool else None,
+            "tools_running": act and act.tools_running, "errors": act and act.errors,
+            "check_in": watcher.check_in_view(record), **({} if act else {"error": failed})})
+    return rows
+
+
+def _sessions_status(args: dict, deps: Deps) -> dict:
+    """How sessions stand (architecture 6.13): the listing and the end of their transcripts, read only. Without
+    arguments the sessions Hermes started or follows, else those of the entry, the host, or the one named. All hosts
+    are asked together; one that does not answer in STATUS_DEADLINE_S is in `unreachable`."""
+    if args.get("path"):
+        raise _rejected("status takes entry, host or session, no path; host alone shows every session there")
+    entry, alias, wanted = (_text(args, key, required=False) for key in ("entry", "host", "session"))
+    watcher.resume(deps.hermes, deps.remote)
+    reg = registry.load(deps.registry_path)
+    tracked: dict[str, set[str]] | None = None
+    if entry is not None:
+        if entry not in reg.entries:
+            raise _not_found("Entry %s is not known (claude_hosts list)" % entry)
+        aliases = [reg.entries[entry].host]
+    elif alias is not None:
+        aliases = [_known_host(reg, alias).alias]
+    elif wanted is not None:
+        aliases = list(reg.hosts)
+    else:
+        tracked = {a: set(watcher._tracked(deps.hermes.state, a)) for a in reg.hosts}
+        aliases = [a for a in reg.hosts if tracked[a]]
+    deadline = time.monotonic() + STATUS_DEADLINE_S
+    answers: dict[str, list[dict] | str] = {}   # rows, or why there are none
+    asking = []
+    for name in aliases:
+        done = threading.Event()
+
+        def ask(name=name, done=done) -> None:
+            try:
+                answers[name] = _status_rows(deps, name, entry, wanted, tracked and tracked[name], deadline)
+            except Exception as exc:   # one host must not hide the others
+                answers[name] = str(exc) or type(exc).__name__
+            finally:
+                done.set()
+
+        overview._daemon(ask, "claude_code_sessions-status-%s" % name)   # keeps the caller's context
+        asking.append(done)
+    for done in asking:
+        done.wait(max(0.0, deadline - time.monotonic()))
+    got = {name: answers.get(name, "no answer within %g s" % STATUS_DEADLINE_S) for name in aliases}
+    rows = [row for answer in got.values() if isinstance(answer, list) for row in answer]
+    failed = [{"host": name, "error": answer} for name, answer in got.items() if isinstance(answer, str)]
+    extra = {"unreachable": failed} if failed else {}
+    if wanted is not None and not rows:
+        raise _not_found("no session %r on %s" % (wanted, "the hosts that answered" if failed else
+                                                  ", ".join(aliases) or "any host"), **extra)
+    out = {"status": "ok", "sessions": rows, **extra}
+    if not rows and not failed:
+        out["note"] = ("No session that Hermes started or follows is listed; claude_sessions list shows all."
+                       if tracked is not None else "No session is listed there.")
+    return out
+
+
+def _check_in_args(args: dict, *, cancel: bool = False) -> tuple[int | None, bool]:
+    """`check_in` (minutes; 0 only with `cancel`; None: not given) and `check_in_repeat`."""
+    minutes, repeat = args.get("check_in"), args.get("check_in_repeat")
+    low, high = watcher.CHECK_IN_MINUTES
+    if minutes is not None and (isinstance(minutes, bool) or not isinstance(minutes, int)
+                                or not (low <= minutes <= high or cancel and minutes == 0)):
+        raise _rejected("check_in must be a whole number of minutes from %d to %d%s, not %r"
+                        % (low, high, ", or 0 to end it" if cancel else "", minutes))
+    if repeat is not None and not isinstance(repeat, bool):
+        raise _rejected("check_in_repeat must be true or false, not %r" % (repeat,))
+    if repeat and not minutes:
+        raise _rejected("check_in_repeat needs check_in, the minutes between two reports")
+    return minutes, bool(repeat)
+
+
+def _check_in(deps: Deps, host: Host, short_id: str, minutes: int, repeat: bool) -> dict:
+    """Set the check-in of a tracked session for this conversation: `check_in` and the note about it."""
+    view = watcher.set_check_in(deps.hermes.state, host.alias, short_id, minutes=minutes, repeat=repeat,
+                                origin=deps.hermes.current_session_key())
+    if view is None:
+        return {"check_in": None, "note": "No check-in is set: Hermes no longer tracks this session."}
+    return {"check_in": view, "note": "How it stands is reported here %s %d min%s, until it finishes."
+                                      % ("every" if repeat else "in", minutes, " for 12 h" if repeat else "")}
+
+
 def _norm(path: str) -> str:
     """One spelling per folder: `.`, `..`, doubled and trailing slashes resolved as text
     (posixpath.normpath), a leading `//` taken as `/` (k68)."""
@@ -590,6 +704,7 @@ def _start_description(host: str, folder: str, command: str, model: str | None, 
 
 def _sessions_start(args: dict, deps: Deps, approved: str | None = None) -> dict:
     prompt = _text(args, "prompt")
+    minutes, repeat = _check_in_args(args)
     # Only for this start, never saved (k72); the entry field's rule, checked before anything runs.
     model = _text(args, "model", required=False)
     if model is not None and (model.startswith("-") or not registry._MODEL.fullmatch(model)):
@@ -701,9 +816,10 @@ def _sessions_start(args: dict, deps: Deps, approved: str | None = None) -> dict
     # 600 s (k46), and a session that has finished by now is still reported.
     watcher.track(deps.hermes.state, host.alias, short_id, entry=entry, task=prompt,
                   origin=deps.hermes.current_session_key())
+    check_in = _check_in(deps, host, short_id, minutes, repeat) if minutes else {}
     watcher.ensure(deps.hermes, remote)
     out = {"status": "ok", "id": short_id, "name": name, "host": host.alias, "path": entry.path,
-           "command": command, "permission_mode": mode, "model": entry.model}
+           "command": command, "permission_mode": mode, "model": entry.model, **check_in}
     # A dialog drawn later than the logs were read is reported by the watcher (architecture 6.1).
     if sessions.not_logged_in(logs):
         out["warning"] = NOT_LOGGED_IN_WARNING % host.alias
@@ -957,29 +1073,43 @@ def _follow_entry(args: dict, reg: registry.Registry, host: Host, info: sessions
 def _sessions_follow(args: dict, deps: Deps) -> dict:
     """Follow a session Hermes did not start: its finish, questions and hangs are reported to this
     conversation; its permissions stay with its starter (architecture 6.8). No yes needed: nothing on
-    the session changes."""
+    the session changes. `check_in` also works on one Hermes started, which stays its own; 0 only ends it (k137)."""
+    minutes, repeat = _check_in_args(args, cancel=True)
     host, remote, short_id, info = _managed(args, deps, look_up=True)
     if info is None:
         raise _not_found("no session %r on %s" % (short_id, host.alias))
     state = deps.hermes.state
     where = {"host": host.alias, "id": info.id, "name": info.name}
-    if watcher.tracking(state, host.alias, info.id) == "own":
+    if minutes == 0:
+        ended = watcher.cancel_check_in(state, host.alias, info.id)
+        return {"status": "ok", **where, "tracking": watcher.tracking(state, host.alias, info.id),
+                "note": "No more check-ins; its other reports go on." if ended else
+                        "This session had no check-in; nothing changed."}
+    own = watcher.tracking(state, host.alias, info.id) == "own"
+    if own and not minutes:
         return {"status": "ok", **where, "tracking": "own",
                 "note": "This Hermes started this session: its finish, its questions and its permission requests "
                         "already come here. Nothing changed."}
     if watcher._finished(info):
         raise _rejected("Session %s on %s has already finished (%s): no report would come any more. Read its last "
                         "replies with claude_sessions result." % (info.id, host.alias, info.state or info.status))
+    if own:
+        check_in = _check_in(deps, host, info.id, minutes, repeat)
+        watcher.ensure(deps.hermes, remote)
+        return {"status": "ok", **where, "tracking": "own", **check_in}
     entry = _follow_entry(args, registry.load(deps.registry_path), host, info)
     how = watcher.follow(state, host.alias, info.id, entry=entry, session_id=info.session_id,
                          origin=deps.hermes.current_session_key())
     if how == "own":  # started by this Hermes meanwhile
         return {"status": "ok", **where, "tracking": "own", "note": "This Hermes started this session."}
+    check_in = _check_in(deps, host, info.id, minutes, repeat) if minutes else {}
     watcher.ensure(deps.hermes, remote)
     note = ("Was already followed; its reports go to this conversation from now on." if how == "updated" else
             "Followed: its finish, a question in plain text and a hang come to this conversation (otherwise to "
             "claude_inbox list). Its permission requests stay with whoever started it; Hermes does not answer them.")
-    return {"status": "ok", **where, "tracking": "followed", "note": note}
+    if check_in:
+        note = "%s %s" % (note, check_in.pop("note"))
+    return {"status": "ok", **where, "tracking": "followed", **check_in, "note": note}
 
 
 def _sessions_unfollow(args: dict, deps: Deps) -> dict:
@@ -1126,9 +1256,10 @@ _CHANGES_LISTING = {("claude_hosts", "add"), ("claude_hosts", "accept_entries"),
 _ACTIONS: dict[str, dict[str, Callable[..., dict]]] = {
     "claude_hosts": {"list": _hosts_list, "add": _hosts_add, "scan": _hosts_scan,
                      "accept_entries": _hosts_accept},
-    "claude_sessions": {"list": _sessions_list, "start": _sessions_start, "send": _sessions_send,
-                        "result": _sessions_result, "stop": _sessions_stop, "remove": _sessions_remove,
-                        "open": _sessions_open, "follow": _sessions_follow, "unfollow": _sessions_unfollow},
+    "claude_sessions": {"list": _sessions_list, "status": _sessions_status, "start": _sessions_start,
+                        "send": _sessions_send, "result": _sessions_result, "stop": _sessions_stop,
+                        "remove": _sessions_remove, "open": _sessions_open, "follow": _sessions_follow,
+                        "unfollow": _sessions_unfollow},
     "claude_inbox": {"list": _inbox_list, "permissions": _inbox_permissions, "answer": _inbox_answer},
 }
 
@@ -1296,6 +1427,8 @@ SCHEMAS: dict[str, dict] = {
     "claude_sessions": _schema(
         "claude_sessions",
         "Claude Code sessions on the known hosts. list: running sessions per host and entry. "
+        "status: how they stand now (time since the last line, last tool call, errors), by default those Hermes "
+        "started or follows. "
         "start: start a session in an entry (or host+path) with a prompt; a folder Claude Code does not "
         "trust yet or with project MCP servers waiting for approval needs confirm. send: send a message "
         "with its basis to the session running there and wait briefly for its reply; starts nothing "
@@ -1308,7 +1441,7 @@ SCHEMAS: dict[str, dict] = {
         "the user asks; its permissions stay with its starter. unfollow: stop those reports. list says "
         "per session tracking own, followed or foreign. Several sessions in one folder: pass session "
         "(id or name).",
-        ["list", "start", "send", "result", "stop", "remove", "open", "follow", "unfollow"],
+        ["list", "status", "start", "send", "result", "stop", "remove", "open", "follow", "unfollow"],
         {**_PLACE,
          "session": {"type": "string", "description": "session id (preferred) or name"},
          "prompt": {"type": "string", "description": "start: the task for the new session"},
@@ -1327,6 +1460,10 @@ SCHEMAS: dict[str, dict] = {
                  "description": "start: the folder's project MCP servers that wait for approval: enable "
                                 "(default) or disable; used with confirm"},
          "project": {"type": "string", "description": "open: folder name"},
+         "check_in": {"type": "integer", "description": "start, follow (own sessions too): report here how it stands "
+                                                        "in this many minutes (%d to %d), only when the user asks; "
+                                                        "follow with 0 ends it" % watcher.CHECK_IN_MINUTES},
+         "check_in_repeat": {"type": "boolean", "description": "with check_in: every that many minutes, for 12 h"},
          "grep": {"type": "string", "description": "result: Python regex, any case, over the messages' text; hits "
                                                    "come with the messages around them"},
          "kind": {"type": "string", "enum": list(transcript.SEARCH_KINDS),
@@ -1340,9 +1477,9 @@ SCHEMAS: dict[str, dict] = {
          "confirm": _CONFIRM}),
     "claude_inbox": _schema(
         "claude_inbox",
-        "Open events of the Claude Code sessions Hermes started or follows: finished sessions, late replies "
-        "and permission requests waiting for the user. list: read them (call at the start of a "
-        "conversation; only open permission requests stay). permissions: the protocol of permission "
+        "Open events of the Claude Code sessions Hermes started or follows: finished or stalled sessions, "
+        "check-ins, late replies and permission requests waiting for the user. list: read them (call at the "
+        "start of a conversation; only open permission requests stay). permissions: the protocol of permission "
         "decisions. answer: allow or deny a waiting permission request, only on the user's word, "
         "with its basis.",
         ["list", "permissions", "answer"],

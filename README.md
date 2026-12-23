@@ -85,6 +85,9 @@ Talk to Hermes in your own words; these sentences are examples.
 
    > How is the session in webshop doing?
 
+   Hermes says how long ago the session last wrote something, what it is doing and how many errors it has had.
+   You can also ask for reports: "tell me every 30 minutes how it stands" (they end after 12 hours).
+
 5. **Look something up in its conversation.**
 
    > Which test was red in the webshop session, and did it push?
@@ -103,7 +106,8 @@ Talk to Hermes in your own words; these sentences are examples.
 
    > Stop the session in webshop.
 
-Finished sessions, late replies and open questions wait in an inbox until you ask. Hermes can also
+Finished sessions, late replies, open questions and sessions that have gone quiet and may hang wait in an inbox
+until you ask. Hermes can also
 [bring them up by itself](docs/guide/install.md#let-sessions-wake-the-conversation).
 
 ## What you get
@@ -111,7 +115,7 @@ Finished sessions, late replies and open questions wait in an inbox until you as
 | | |
 |---|---|
 | `claude_hosts` | Tool: the machines and the projects on them |
-| `claude_sessions` | Tool: list, start, message, read, stop, remove and follow sessions |
+| `claude_sessions` | Tool: list, start, message, read, stop, remove and follow sessions, and say how they stand |
 | `claude_inbox` | Tool: what came back meanwhile, and permission requests waiting for you |
 | **Claude Code Sessions** | Page in Hermes Desktop and the Webapp: all sessions on all hosts; open one, read along, write to it, stop it. Switch it on once under **Capabilities → Plugins** ([more](docs/guide/sessions-page.md)) |
 | **Claude Code** column | Beside the chat in Hermes Desktop and the Webapp: the sessions that wait for you, with **Allow…** and **Deny** for those Hermes started, and the working ones. The number of waiting sessions is in the status bar; a click there brings the column back after you hid it |

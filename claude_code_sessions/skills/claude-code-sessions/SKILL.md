@@ -10,9 +10,9 @@ notes). Three tools, each with a required `action`: `claude_hosts`, `claude_sess
 your tool list: search `tool_search` for "claude sessions", call each by its exact name through `tool_call`.
 
 ## At the start of a conversation
-Call `claude_inbox` `list` at the start of every conversation and tell the user what waits:
-finished sessions, late replies, messages without a reply, permission requests. Reading clears all
-but open permission requests: report the rest once; say those still wait, not that they are new.
+Call `claude_inbox` `list` at the start of every conversation and tell the user what waits: finished sessions, replies
+late or missing, `check_in` (how one stands), `stalled` (it may hang or still work: never stop or write to it unasked).
+Reading clears all but open permission requests: report the rest once; say those still wait, not that they are new.
 
 ## Where the work goes
 - An entry is a workplace: host + folder + description (`claude_hosts` `list`). Pick the entry
@@ -45,12 +45,15 @@ but open permission requests: report the rest once; say those still wait, not th
   ("tell me when X on Y is done", "keep an eye on X"), never on your own; its finish, a question or
   a hang then reach this conversation. Its permissions stay with whoever started it: never answer
   them; a hang goes to the user as `claude attach <id>`. "Stop reporting": `claude_sessions` `unfollow`.
-- Several sessions in one folder or its worktrees: `ambiguous` with the list; ask the user, pass its `id` as `session`.
-  It may list a single session; a message or `stop` meant for an ended session never goes to a later one.
+- "Tell me every 30 minutes how it stands": `check_in: 30`, `check_in_repeat: true` (without it once) on `start` or
+  `follow` (also for one you started), only when the user asks. `follow` with `check_in: 0` ends it.
+- `ambiguous` (several sessions in a folder or its worktrees, or one of another conversation): ask the user, pass its
+  `id` as `session`; a message or `stop` meant for an ended session never goes to a later one.
 
-The user asks how things stand: call `claude_sessions` `result` first, never `send` or `start`;
-`no_session`: tell the user no session is listed there (any more). They give a task and `send`
-answers `no_session`: nothing runs there; ask whether to start one, or start one with it as `prompt`.
+The user asks how things stand: call `claude_sessions` `status` first, never `send` or `start`; no arguments: all you
+started or follow, else `entry` or `host` + `session`. `last_line_s`: seconds since its last sign of life; `phase`: `model`
+(Claude's turn), `tool` (a call runs), `ended` (turn over). What it said: `result`. Name hosts in `unreachable`. None listed
+(`no_session`): say so. A task, and `send` answers `no_session`: ask whether to start one, or start one with it as `prompt`.
 
 ## Only through Hermes' approval dialog
 These actions need a yes. Call without `confirm` first: `confirm_needed` brings a `description`; show

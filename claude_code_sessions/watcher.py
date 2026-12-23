@@ -33,6 +33,11 @@ A session stopped or removed through the plugin during a pass is not reported by
 asks, doubt; k138), and its open doubts, stuck and asks events leave the inbox; started again under the same id
 it is reported by later passes. For a stop outside the plugin, a stuck or asks report whose listing is older than
 `FRESH_S` lists once more and is dropped unless the session still shows it; if that listing fails, it goes out.
+A session at work whose transcript gets no new line for longer than its phase takes (`activity.LIMIT_S`; seen
+twice in a row) is reported once as `stalled`, again only after a newer line (`stalled` in its record). A session
+can have a check-in (`set_check_in`): once, or every so many minutes, the state of things goes to the conversation
+that asked, for at most CHECK_INS_S; one that is due takes a stall in. The transcripts are read in the listing's own
+call, at most once per `sessions_s`; after a call that timed out they are left out for UNREAD_S (k137).
 Whatever cannot wake its conversation goes into the open events (`inbox`, `drain`, `discard`).
 A listing that shows a tracked session finished clears its answered marker (k64, `mark_answered`).
 
@@ -73,7 +78,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from . import judge as _judge
-from . import here, permissions, sessions, transcript
+from . import activity, here, permissions, sessions, transcript
 from .hermes_host import PLUGIN_ID, process_wide
 from .registry import Entry
 from .remote import Remote, RemoteError, Together
@@ -92,7 +97,12 @@ FRESH_S = 5   # a listing older than this is checked before a stuck or asks repo
 # within seconds.
 IDLE_LISTINGS = 4
 
-MAX_EVENTS = 200          # open events kept (oldest drop): Hermes' state has a 10 MB quota
+UNREAD_S = 600            # the transcripts are left out this long after a call with them timed out (k137)
+CHECK_IN_MINUTES = (5, 720)   # the shortest and longest time to a check-in
+CHECK_INS_S = 12 * 3600   # repeated check-ins end after this long
+_wall = time.time         # the clock of the check-ins: they outlive the process
+
+MAX_EVENTS = 200          # open events kept (`_add_event` drops): Hermes' state has a 10 MB quota
 MAX_TEXT = 8000           # characters of an event text (a safeguard; the texts are bounded below)
 MAX_QUOTE = 2000          # characters of session text quoted into a conversation
 MAX_NAME = 80             # characters of a name or id inside a header line
@@ -185,6 +195,11 @@ def _blocked_at_prompt(info: sessions.SessionInfo, record: dict) -> bool:
     return not _asks(info) if record.get("followed") else info.waiting_for == "permission prompt"
 
 
+def _at_work(info: sessions.SessionInfo) -> bool:
+    """The listing shows the session in the middle of its work: only then a quiet transcript is a stall (k137)."""
+    return info.state in ("working", None) and info.status in ("busy", None)
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -246,6 +261,53 @@ def _marked(header: str, quoted: str = "") -> str:
     return head + ("\n" + quoted if quoted else "")
 
 
+def _subject(host: str, short_id: str, record: dict) -> str:
+    return "%s on %s (entry %s)%s" % (_one_line(short_id, 20), _one_line(host), _one_line(_entry(record).name),
+                                      _FOLLOWED if record.get("followed") else "")
+
+
+def _name_and_call(info: sessions.SessionInfo, tool: dict | None) -> tuple[str, str]:
+    """What the header line says about the quoted lines below it, and those lines."""
+    name = _quote(_one_line(info.name or ""))
+    call = _quote(_one_line("%s: %s" % (tool["name"], tool["summary"]) if tool["summary"] else tool["name"], 300)
+                  ) if tool else ""
+    follows = {(True, True): " Its name and a tool call follow.", (True, False): " Its name follows.",
+               (False, True): " A tool call follows."}.get((bool(name), bool(call)), "")
+    return follows, "\n".join(q for q in (name, call) if q)
+
+
+# W2 header cap (600): host and entry at MAX_NAME leave some 200 characters for the words of a report below.
+_STALLED = {
+    "model": " has no new transcript line for %d min although Claude owes the next step: it may hang.",
+    "tool": " still runs a tool call, with no new transcript line for %d min: that may be normal work, or it hangs.",
+    "ended": " ended its turn %d min ago but still counts as working: background work may still run, or it hangs."}
+
+
+def _stalled_text(host: str, short_id: str, record: dict, info: sessions.SessionInfo,
+                  seen: activity.Activity) -> str:
+    follows, quoted = _name_and_call(info, seen.open_tool if seen.phase == "tool" else None)
+    return _marked("Session %s%s Tell the user.%s" % (_subject(host, short_id, record),
+                                                     _STALLED[seen.phase] % (seen.age_s // 60), follows), quoted)
+
+
+def _check_in_text(host: str, short_id: str, record: dict, info: sessions.SessionInfo,
+                   seen: activity.Activity | None, stalled: bool, coming: str) -> str:
+    parts = [_one_line(info.state or info.status or "?", 20)]
+    if info.waiting_for:
+        parts.append("waits (%s)" % _one_line(info.waiting_for, 20))
+    if seen is None:
+        parts.append("transcript not read")
+    else:
+        parts.append("last line %d min ago%s" % (seen.age_s // 60, ", it may hang" if stalled else ""))
+        parts.append({"model": "Claude's turn", "ended": "turn ended"}.get(seen.phase) or
+                     "%d tool call%s running" % (seen.tools_running, "" if seen.tools_running == 1 else "s"))
+        if seen.errors is not None:
+            parts.append("errors: %d" % seen.errors)
+    follows, quoted = _name_and_call(info, seen and (seen.open_tool or seen.last_tool))
+    return _marked("Check-in: %s: %s. %s%s" % (_subject(host, short_id, record).rstrip(","), "; ".join(parts), coming,
+                                                       follows), quoted)
+
+
 # --- the state ---------------------------------------------------------------------------------
 
 
@@ -274,6 +336,8 @@ def follow(state, host: str, short_id: str, *, entry: Entry, session_id: str | N
         if record is not None:
             records[short_id] = {**record, "origin": origin or "", "working": True,
                                  "session_id": record.get("session_id") or session_id}
+            if record.get("check_in"):
+                records[short_id]["check_in"] = {**record["check_in"], "origin": origin or ""}
             _set_tracked(state, host, records)
             return "updated"
         records[short_id] = {"entry": dataclasses.asdict(entry), "task": "", "origin": origin or "",
@@ -295,6 +359,54 @@ def unfollow(state, host: str, short_id: str) -> str:
         del records[short_id]
         _set_tracked(state, host, records)
         return "unfollowed"
+
+
+# A check-in (k137) lives in the session's record: `check_in: {next, every, until, origin}`, times in epoch seconds
+# by `_wall`, `every` 0 for a single one. The watcher sends those that are due; they end with the session's finish,
+# stop, removal or unfollow, and at `until`.
+
+
+def set_check_in(state, host: str, short_id: str, *, minutes: int, repeat: bool, origin: str) -> dict | None:
+    """Report how a tracked session stands in `minutes`, with `repeat` every `minutes`, to the conversation
+    `origin`; it replaces an earlier one. Its `check_in_view`; None without a record. The caller has seen the
+    session unfinished: it counts as working (an own one may have been resumed since its finish)."""
+    with _lock:
+        records = _tracked(state, host)
+        record = records.get(short_id)
+        if record is None:
+            return None
+        now = _wall()
+        record = {**record, "check_in": {"next": now + minutes * 60, "every": minutes * 60 if repeat else 0,
+                                         "until": now + CHECK_INS_S, "origin": origin or ""}}
+        if not record.get("stuck"):
+            record["working"] = True
+        records[short_id] = record
+        _set_tracked(state, host, records)
+        return check_in_view(record)
+
+
+def cancel_check_in(state, host: str, short_id: str) -> bool:
+    """Whether there was one."""
+    with _lock:
+        records = _tracked(state, host)
+        if not (records.get(short_id) or {}).get("check_in"):
+            return False
+        records[short_id] = {k: v for k, v in records[short_id].items() if k != "check_in"}
+        _set_tracked(state, host, records)
+        return True
+
+
+def check_in_view(record: dict) -> dict | None:
+    """The check-in of a session's record as the tools show it; None without one."""
+    check = record.get("check_in")
+    if not check:
+        return None
+    view = {"next": _iso(check["next"])}
+    return {**view, "every_min": int(check["every"] // 60), "until": _iso(check["until"])} if check["every"] else view
+
+
+def _iso(seconds: float) -> str:
+    return datetime.fromtimestamp(seconds, timezone.utc).isoformat(timespec="seconds")
 
 
 def tracking(state, host: str, short_id: str) -> str:
@@ -382,13 +494,21 @@ def clear_answered(state, host: str, short_ids) -> None:
         state.set(_ANSWERED_KEY, answered)
 
 
+_PROGRESS = ("stalled", "check_in")   # how a session stands: only the newest unread one of a session is kept (k137)
+
+
 def _add_event(state, kind: str, host: str, session: str, text: str, **extra) -> dict:
     event = {"id": secrets.token_hex(6), "kind": kind, "host": host, "session": session,
              "text": _bounded(text), "at": _now(), **extra}
     with _lock:
         events = list(state.get(_INBOX_KEY, None) or [])
+        if kind in _PROGRESS:
+            events = [ev for ev in events if not (ev.get("kind") in _PROGRESS and ev.get("host") == host
+                                                  and ev.get("session") == session)]
         events.append(event)
-        state.set(_INBOX_KEY, events[-MAX_EVENTS:])
+        while len(events) > MAX_EVENTS:   # progress first, even the new one: it never costs a doubt (k137)
+            events.pop(next((i for i, ev in enumerate(events) if ev.get("kind") in _PROGRESS), 0))
+        state.set(_INBOX_KEY, events)
     return event
 
 
@@ -424,21 +544,22 @@ def drain(state) -> list[dict]:
 
 
 def _forget_reported(state, host: str, short_id: str) -> None:
-    """Take back the marks "reported as asking" and "reported as stuck" of a session's record, so that a later
-    pass reports it again if it still or again shows that (k138)."""
+    """Take back the marks "reported as asking", "as stuck" and "as stalled" of a session's record, so that a
+    later pass reports it again if it still or again shows that (k138)."""
     with _lock:
         records = _tracked(state, host)
         record = records.get(short_id) or {}
-        if record.get("asked") or record.get("stuck"):
-            kept = {k: v for k, v in record.items() if k not in ("asked", "stuck")}
+        if record.get("asked") or record.get("stuck") or record.get("stalled"):
+            kept = {k: v for k, v in record.items() if k not in ("asked", "stuck", "stalled")}
             records[short_id] = {**kept, "working": True} if record.get("stuck") else kept
             _set_tracked(state, host, records)
 
 
 def discard_doubts(state, host: str, short_id: str) -> None:
-    """Remove the open doubts, stuck and asks events of one session that was stopped or removed: nothing waits
-    for them (k81, k138); its other events stay. A doubt being judged or a report being made right now reaches
-    nobody either (k146, k138); a later pass judges the session's requests and reports it as ever.
+    """Remove the open doubts, stuck, asks, stalled and check_in events of one session that was stopped or removed:
+    nothing waits for them (k81, k138); its other events stay, its check-in ends (k137). A doubt being judged or a
+    report being made right now reaches nobody either (k146, k138); a later pass judges the session's requests and
+    reports it as ever.
     The messengers waiting for its reply are marked: the watcher closes them on its next pass and reports only
     a reply that closing still finds (k63). May be called again for the same stop."""
     with _passes_lock:
@@ -449,9 +570,10 @@ def discard_doubts(state, host: str, short_id: str) -> None:
             if target == (host, short_id):
                 stopped.set()
     with _lock:
-        discard(state, [ev.get("id") for ev in inbox(state) if ev.get("kind") in ("doubt", "stuck", "asks")
+        discard(state, [ev.get("id") for ev in inbox(state) if ev.get("kind") in ("doubt", "stuck", "asks", *_PROGRESS)
                         and ev.get("host") == host and ev.get("session") == short_id])
         _forget_reported(state, host, short_id)
+        cancel_check_in(state, host, short_id)
 
 
 def discard(state, ids) -> None:
@@ -542,6 +664,11 @@ class Watcher:
         self._prompt_checked = True            # the spool was read since that listing
         self._sightings: dict[str, int] = {}   # short id -> consecutive listings at the prompt, spool empty
         self._hang_reported: set[str] = set()  # reported, until the session leaves that state
+        # what the sessions do (k137): see _activity_command, _take_activity and _overdue
+        self._asked: tuple[list[str] | None, list[sessions.SessionInfo]] | None = None  # for this listing
+        self._asked_at = float("-inf")     # when the transcripts' turn was last
+        self._unread_until = float("-inf")
+        self._quiet: dict[str, str] = {}   # short id -> the last line's time, too old when last seen
         # the log of failures (k87): see _failed and _worked
         self._said: dict[tuple, float] = {}    # (scope, kind of failure) -> when it was last logged
         self._failing: set[str] = set()        # "listing", "requests": failed at their last try
@@ -562,7 +689,7 @@ class Watcher:
                         if self._listing is None or time.monotonic() - self._listed_at >= interval:
                             if self._watched():
                                 self._together = Together(sessions.LIST_ARGV, permissions.PENDING_ARGV,
-                                                          fresh_s=FRESH_S)
+                                                          *self._activity_command(), fresh_s=FRESH_S)
                             listed = await self._list()
                             if self._end_if_idle():
                                 return
@@ -684,13 +811,18 @@ class Watcher:
         with _lock:  # only these may be dropped for missing: a start during the listing is not in it
             known = set(_tracked(self.hermes.state, self.host))
             wanted = known | {m["target"] for m in self._open_messengers()}
+        asked, self._asked = self._asked, None
         try:
             remote = self._reading()
             listing = await asyncio.to_thread(sessions.list_sessions, remote)
+            seen = self._take_activity(asked)
             if remote.local is not None:
                 listing = await self._confirmed(listing, wanted)
         except Exception as exc:
             self._failed("listing", "listing the sessions on %s" % self.host, exc)
+            if asked is not None and asked[0] and isinstance(exc, RemoteError) and exc.reason == "timeout":
+                self._unread_until = time.monotonic() + UNREAD_S   # a transcript may be what hung (k137)
+                self._listed_at = float("-inf")                    # so list again without them at once
             return False
         self._worked("listing")
         self._listing, self._listing_at = listing, started
@@ -698,6 +830,11 @@ class Watcher:
         finished = self._observe(listing, known)
         self._note_prompts(listing)
         for short_id, record, info in finished:
+            if info is None:
+                text = _marked("Session %s is no longer listed: it was stopped or removed elsewhere. No more check-ins."
+                               % _subject(self.host, short_id, record))
+                await self._report("check_in", {**record, "origin": record["check_in"]["origin"]}, short_id, text)
+                continue
             entry = _entry(record)
             # A `failed` session's only trace of why is its last reply (an unknown model, k72).
             replies = []
@@ -709,6 +846,8 @@ class Watcher:
             name, reply = _quote(info.name or ""), _quote(replies[-1]) if replies else ""
             follows = {(True, True): " Its name follows, then its last reply.", (True, False): " Its name follows.",
                        (False, True): " Its last reply follows."}.get((bool(name), bool(reply)), "")  # k99
+            if record.get("check_in"):
+                follows = " No more check-ins." + follows
             text = _marked("Session %s on %s (entry %s)%s has finished (%s).%s"
                            % (_one_line(short_id), _one_line(self.host), _one_line(entry.name),
                               _FOLLOWED if record.get("followed") else "",
@@ -748,7 +887,85 @@ class Watcher:
                               "" if replies else " (question unread)"),
                            _quote(replies[-1], tail=True) if replies else "")
             await self._report("asks", record, short_id, text, _asks)
+        for kind, short_id, record, text in self._overdue(listing, seen):
+            await self._report(kind, record, short_id, text, _at_work if kind == "stalled" else None)
         return True
+
+    # --- what the sessions do (k137) -----------------------------------------------------------
+
+    def _activity_command(self) -> list[list[str]]:
+        """The command that reads the transcripts of the tracked sessions the last listing showed unfinished, for
+        the call of the next listing; none when it is not their turn or they are left out after a timeout."""
+        self._asked = None
+        now = time.monotonic()
+        if self._listing is None or now - self._asked_at < self.sessions_s:
+            return []
+        records = _tracked(self.hermes.state, self.host)
+        infos = [info for info in self._listing if info.id in records and not _finished(info)]
+        due = {sid for sid, r in records.items() if r.get("check_in") and _wall() >= r["check_in"]["next"]}
+        self._asked_at = now
+        command = activity.argv(infos, due) if now >= self._unread_until else None
+        self._asked = (command, infos)
+        return [command] if command else []
+
+    def _take_activity(self, asked) -> dict[str, activity.Activity] | None:
+        """What came with the listing, by short id; None when it was not the transcripts' turn."""
+        if asked is None:
+            return None
+        command, infos = asked
+        done = self._together.answered(command) if command and self._together else None
+        if done is None:
+            return {}
+        try:
+            return activity.answer(self.remote, done, infos)
+        except transcript.TranscriptError as exc:
+            self._say("activity", "reading the transcripts on %s" % self.host, exc)
+            return {}
+
+    def _overdue(self, listing: list[sessions.SessionInfo], seen: dict[str, activity.Activity] | None
+                 ) -> list[tuple[str, str, dict, str]]:
+        """The stalls and due check-ins of the tracked sessions, as (kind, short id, record, text), marked in
+        their records. A stall counts from its second look on, and once per last line."""
+        if seen is None:
+            return []
+        by_id = {info.id: info for info in listing}
+        reports, quiet, now = [], {}, _wall()
+        with _lock:
+            records = _tracked(self.hermes.state, self.host)
+            for short_id, record in list(records.items()):
+                info, act = by_id.get(short_id), seen.get(short_id)
+                if info is None or _finished(info):
+                    continue
+                stalled = (act is not None and act.quiet and _at_work(info) and act.last != record.get("stalled")
+                           and not (record.get("stuck") or record.get("asked")))
+                if stalled:
+                    quiet[short_id] = act.last
+                    stalled = self._quiet.get(short_id) == act.last
+                check = record.get("check_in")
+                due = bool(check) and now >= check["next"]
+                if not stalled and not due:
+                    continue
+                kept = {k: v for k, v in record.items() if k != "check_in" or not due}
+                if stalled:
+                    kept["stalled"] = act.last
+                if not due:
+                    reports.append(("stalled", short_id, kept,
+                                    _stalled_text(self.host, short_id, kept, info, act)))
+                else:
+                    coming = "This was the only check-in."
+                    if check["every"]:   # those missed while Hermes was down are this one
+                        due_next = check["next"] + ((now - check["next"]) // check["every"] + 1) * check["every"]
+                        coming = "Last check-in: they end after 12 h."
+                        if due_next <= check["until"]:
+                            kept["check_in"] = {**check, "next": due_next}
+                            coming = "Next check-in in %d min." % max(1, round((due_next - now) / 60))
+                    reports.append(("check_in", short_id, {**kept, "origin": check["origin"]},
+                                    _check_in_text(self.host, short_id, kept, info, act, stalled, coming)))
+                records[short_id] = kept
+            if reports:
+                _set_tracked(self.hermes.state, self.host, records)
+        self._quiet = quiet
+        return reports
 
     async def _confirmed(self, listing: list[sessions.SessionInfo], wanted: set[str]) -> list[sessions.SessionInfo]:
         """A listing made without ssh, or the one over ssh when it lacks a session of `wanted`: nothing counts as
@@ -843,7 +1060,8 @@ class Watcher:
         return stuck
 
     def _observe(self, listing: list[sessions.SessionInfo], known: set[str]) -> list[tuple[str, dict, Any]]:
-        """Update the tracked records of this host from a listing; returns the finished ones.
+        """Update the tracked records of this host from a listing; returns the finished ones, and with None
+        for the listing's info those with a check-in that are gone.
 
         A record missing from the listing is dropped only if it is in `known`, the ids tracked when
         the listing began."""
@@ -859,6 +1077,8 @@ class Watcher:
                 info = by_id.get(short_id)
                 if info is None:
                     if short_id in known:  # the host no longer lists it
+                        if records[short_id].get("check_in"):   # somebody waits to hear of it (k137)
+                            finished.append((short_id, records[short_id], None))
                         del records[short_id]
                         changed = True
                     continue
@@ -866,10 +1086,11 @@ class Watcher:
                 if info.session_id and record.get("session_id") != info.session_id:
                     record["session_id"] = info.session_id
                 if _finished(info):
+                    check = record.pop("check_in", None)
                     if record.get("working") or record.get("stuck"):
                         record["working"] = False
                         record.pop("stuck", None)
-                        finished.append((short_id, record, info))
+                        finished.append((short_id, {**record, "check_in": check} if check else record, info))
                 elif record.get("stuck") and info.state == "blocked":
                     record["working"] = False  # still on the dialog: out of the working ones
                 else:  # working, or a stuck one that left `blocked` and works again (k30)
@@ -1173,6 +1394,7 @@ class Watcher:
                     return
         self._hang_reported.discard(short_id)
         self._sightings.pop(short_id, None)
+        self._quiet.pop(short_id, None)
         _forget_reported(self.hermes.state, self.host, short_id)
 
     async def _still(self, short_id: str, holds) -> bool:

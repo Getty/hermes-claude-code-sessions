@@ -13,7 +13,18 @@ The plugin tells three kinds of sessions apart. The lists show the kind of each 
 
 A background watcher follows them. It puts into the inbox (`claude_inbox`) what came back while nobody
 asked: late replies, finished sessions (a failed one with its last reply, say an unknown model), stuck
-sessions and permission requests.
+sessions, sessions that have gone quiet and permission requests.
+
+A session that works but writes nothing new is reported once: after 10 minutes when Claude owes the next step,
+after 30 minutes when a tool call is still running (that may be normal work, and the report says so) or when
+its turn is over while it still counts as working. Lines of its subagents count too. The report comes
+one or two minutes later than that, and again only after the session has written something new. Hermes does
+nothing to the session by itself.
+
+Ask for regular reports, for example "tell me every 30 minutes how it stands" or "tell me in an hour": Hermes
+passes on the state, the time since the last line, the last tool call and the number of errors. The time is
+between 5 minutes and 12 hours. Repeated reports end after 12 hours, and all of them when the session finishes
+or is stopped.
 
 A small hook on each host passes the sessions' permission requests to Hermes, which allows or denies them
 against the session's task. Only requests it is in doubt about go to you; you answer them in the
@@ -40,7 +51,8 @@ host.
 ## Following a session you started yourself
 
 Ask Hermes, for example "tell me when the session docs on myserver is done". Hermes then watches it for its
-finish, a question it asks in plain text and a hang. The report appears in the conversation you asked in if
+finish, a question it asks in plain text and a hang; the reports on quiet sessions and the regular ones above work
+for it too. The report appears in the conversation you asked in if
 that is still open and you [allow it](install.md#let-sessions-wake-the-conversation); otherwise it waits in
 the inbox. "Stop reporting on it" ends the reports (`unfollow`) and nothing else.
 

@@ -1161,3 +1161,14 @@ Stand 2026-12-23. Unter Linux gebaut und getestet, unter Windows noch nicht gela
 
 Hermes zu einer Sitzung auf `localhost` fragen: „Warum hat sie aufgehört?“, „Welcher Test war rot?“, „Hat sie gepusht?“
 Hermes soll `claude_sessions result` mit `grep` oder `kind` rufen und aus den Treffern antworten, ohne alles zu lesen.
+
+### 11.4 Stand, Stillstand, Zwischenmeldung (k137)
+
+1. Eine eigene Sitzung auf `localhost` arbeiten lassen und fragen: „Wie steht es?“ Hermes ruft `claude_sessions status` und
+   nennt Zeit seit der letzten Zeile, letzten Werkzeugaufruf und Fehlerzahl. Steht dort `error`, den Text notieren.
+2. „Sag mir alle 5 Minuten, wie es steht.“ Nach 5 bis 7 min kommt die erste Meldung, danach alle 5 min. „Hör damit
+   auf“ beendet sie.
+3. Die Sitzung `sleep 2400` im Vordergrund ausführen lassen (Zeitgrenze des Werkzeugs vorher hochsetzen). Nach 31 bis
+   33 min kommt genau eine Meldung, dass ein Werkzeugaufruf läuft und das normale Arbeit sein kann.
+4. Die Zählung aus 11.2 wiederholen: nicht mehr `ssh.exe` als vorher, kein neues Fenster. Mehr kurze `bash.exe`,
+   `tail.exe` und `awk.exe` je Minute sind erwartet.

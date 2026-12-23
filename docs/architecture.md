@@ -907,6 +907,35 @@ ein eigenes X, dessen Wahl gemerkt wird. Statuszeile oder Befehlspalette holen s
 `placement: 'main'` rechts am Chat statt in der rechten Seitenleiste (`'right'`), weil die alle ihre Panes gemeinsam
 ausblendet. Belege: `docs/hermes-interfaces.md` 8f.9.
 
+### 6.13 Stand, Stillstand und Zwischenmeldungen [Vorschlag, k137]
+
+`claude agents --json` meldet `working` auch, wenn nichts mehr geschieht. Das Ende des Transkripts sagt mehr: wann die
+letzte Zeile kam, wer am Zug ist und welche Werkzeugaufrufe offen sind. Ein festes Skript (`activity.py`) liest das für
+alle Sitzungen eines Rechners in einem Aufruf; Zeilen der Unteragenten zählen als Lebenszeichen, die Uhr ist die des
+Rechners.
+
+| Phase | Bedeutung | still ab |
+|---|---|---|
+| `model` | Claude ist am Zug | 10 min |
+| `tool` | ein Werkzeugaufruf ist offen, kann normale Arbeit sein | 30 min |
+| `ended` | der Zug ist zu Ende, die Sitzung gilt noch als arbeitend | 30 min |
+
+Die Grenzen stammen aus 1490 lokalen Transkripten: Wartet Claude auf sich selbst, liegen 99,9 % der Pausen unter
+140 s; in offenen Werkzeugaufrufen dauerten außer Fragen an den Nutzer nur 6 von 51 288 länger als 30 min.
+
+Der Watcher liest die Transkripte im selben Aufruf wie die Liste, höchstens einmal je 60 s und ohne zusätzlichen Start.
+Läuft dieser Aufruf in die Zeitgrenze, bleiben sie 10 min weg, damit Liste und Freigaben weitergehen. Ein Stillstand
+wird beim zweiten Sehen gemeldet (`stalled`), einmal je letzter Zeile, auch über einen Neustart hinweg.
+
+`check_in` (5 bis 720 min) bei `start` und `follow` meldet den Stand einmal, mit `check_in_repeat` wiederholt, höchstens
+12 h lang. Es endet mit Fertigwerden, Stopp, Entfernen oder `unfollow`; `follow` mit `check_in: 0` beendet es. Verpasste
+Meldungen werden zu einer, ein fälliger Stillstand geht in ihr auf. Beide wecken die Unterhaltung wie `stuck`, sonst
+liegen sie im Eingang, dort nur die neueste je Sitzung. Sie sind Auskunft für den Nutzer, nie Anweisung.
+
+`claude_sessions status` gibt denselben Stand auf Nachfrage, ohne Angaben für alle eigenen und verfolgten Sitzungen. Alle
+Rechner werden zugleich gefragt, zusammen höchstens 30 s; wer nicht antwortet, steht in `unreachable`. Nicht gebaut:
+Kartenwechsel auf dem Board und „letzter Commit“ (das Feld fehlt bei den meisten Commits).
+
 ## 7 Rechner aufnehmen
 
 1. Der Maintainer sagt „nimm Rechner X auf". Das Plugin prüft per ssh (ohne Rückfragen, z. B.

@@ -35,7 +35,7 @@ TOOLSET = "claude_code_sessions"
 KEY = "agent:main:local:dm:4f1c"
 ACTIONS = {
     "claude_hosts": {"list", "add", "scan", "accept_entries"},
-    "claude_sessions": {"list", "start", "send", "result", "stop", "remove", "open", "follow", "unfollow"},
+    "claude_sessions": {"list", "status", "start", "send", "result", "stop", "remove", "open", "follow", "unfollow"},
     "claude_inbox": {"list", "permissions", "answer"},
 }
 

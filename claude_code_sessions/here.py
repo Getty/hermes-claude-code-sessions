@@ -4,7 +4,7 @@ On Windows every ssh start can flash a console window, and a machine that is its
 over ssh all day. `reading(remote)` gives the Remote for a recurring read (the listing, the spool, a transcript,
 the home, the real folders, `claude logs`): without ssh once it is proven that ssh ends on this machine, as this
 user, with the same Claude Code; else the Remote as it came. Whatever changes something uses the Remote as it
-came: `reading` is asked for by the watcher, the overview and the page's transcript only.
+came: `reading` is asked for by the watcher, the overview, `claude_sessions status` and the page's transcript only.
 
 The name proves nothing: `localhost` can be a container's port, another user or a tunnel by the ssh
 configuration. So the same script runs both ways and its facts are compared (`_FACTS`, `_differs`): a random file

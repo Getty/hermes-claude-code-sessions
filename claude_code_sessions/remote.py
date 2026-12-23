@@ -552,6 +552,14 @@ class Together:
             raise found[1]
         return found[1]
 
+    def answered(self, argv: list[str]) -> Completed | None:
+        """The answer to `argv` if the call was made and it is fresh, else None: asks nothing (k137)."""
+        if self._answers is None:
+            return None
+        found = next((a[1] for a in self._answers if a[0] == argv), None)
+        fresh = time.monotonic() - self._at < self._fresh_s
+        return found if fresh and isinstance(found, Completed) else None
+
     def _ask(self, remote: Remote, argv: list[str], timeout: float) -> list:
         mark = _new_marker()
         words = [w for c in self._waiting for w in (str(len(c)), *c)]
