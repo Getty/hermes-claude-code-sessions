@@ -1,0 +1,58 @@
+---
+claimed_at: 2026-12-23T18:11:06Z
+claimed_by: hccs-main
+class: standard
+completed: 2026-12-23T18:11:12Z
+created: 2026-12-20T17:02:55Z
+id: 127
+priority: medium
+started: 2026-12-23T18:11:12Z
+status: done
+tags:
+- windows
+- tests
+title: 'Windows suite at 5f5d43f: §10 misses .dev/test-homes, 63 failures left in
+  fakes and test assumptions'
+updated: 2026-12-23T18:11:12Z
+---
+
+Windows run of the unit and contract suite after k107, by WindowsAgent on 2026-12-20, following docs/windows-acceptance.md §10. Fresh clone at 5f5d43ff0a3df859cc46a13302acc8dba981873e. Windows 11, venv on Python 3.14.9 with pytest 9.2.0 only, Hermes v1.0.7 (364f6582025d) checkout and its venv read-only through PYTHONPATH, throwaway HERMES_HOME. Git Bash was found without HCCS_TEST_BASH. The raw output stays on the Windows machine.
+
+Run 1, exactly as §10 says: 2230 passed, 61 failed, 144 errors, 98 skipped (360 s). All 144 errors are FileNotFoundError [WinError 3] on mkdir of <clone>\.dev\test-homes. The contract fixtures create .dev/test-homes/<name> without parents; on Linux `make` has made .dev already. §10 lacks that step, or the fixture should create the parents.
+
+Run 2, same plus `New-Item -ItemType Directory <clone>\.dev\test-homes`: 2372 passed, 63 failed, 0 errors, 98 skipped (416 s).
+
+What §10 expects, checked:
+- No [WinError 193] and no [WinError 2] when the fakes start: met.
+- No "refusing to run against" in contract setup: met once .dev/test-homes exists.
+- No CRLF compare in test_registry.py: met.
+- Skips: all 98 carry a reason. 40 "the fake Windows host keeps drive C: as a folder named `C:`", 32 "the hook runs under dash and bash ...", 6 "Unix mode bits and umask", 4 "the backend's process group is POSIX", 3 "runs /bin/sh", 3 "the locked folder is a Unix mode (chmod 0o500)", 2 "Unix mode bits: a Windows file has no 0o600 or 0o640", 2 "a symlink named ssh to the shebang script", 1 "runs /bin/sh and bash", 1 "execute bits are Unix mode bits", 1 "a real symlink needs a privilege on Windows", 1 "Unix mode bits: ... 0o644", 1 "Unix mode bits: ... 0o700", 1 "the posix check needs a case-sensitive file system".
+
+The 63 failures by file: test_windows_paths 23, test_remote 9, test_claude_exe 7, test_windows_scan_k84 7, test_discovery 6, test_detect_os 2, test_login_shell 2, test_permission_hook 2, contract/test_hermes_host 2, test_claude_config 1, test_sessions 1, contract/test_windows_host_guide_served 1.
+
+Grouped by cause as far as the output shows it. None of them points clearly at the plugin; B and F are not settled.
+A. The fake Windows host does not take FAKE_WIN_HOME on a Windows test machine; remote_home gives the pytest tmp home. Example: test_windows_paths.py::test_remote_home_of_a_windows_host_is_the_profile_as_c_colon_slash[/c/Users/jo]: 'C:/Users/<tmp>/home' == 'C:/Users/jo'. The scans built on it then find nothing: test_scan_of_a_windows_host_gives_the_profile_roots_back_as_c_colon_slash (assert [] == [...]), test_windows_scan_k84.py backslash-tilde and UNC tests ("the slash spelling finds nothing; the test is broken"), test_k84_a_scan_without_a_unc_root_reports_no_skipped_roots.
+B. The hook script gets HOME in Windows form: "writing ~/.local/state/hermes-claude-code-sessions/permission-hook.sh on win1 failed (exit 1): HOME is not an absolute path: C:\...\home". test_claude_exe.py k85 tests, test_windows_paths.py trust tests (ConfigError locking/reading ~/.claude.json). Probably the fake: a real Git Bash turns a Windows HOME into /c/... at start. Not checked against a real Windows host.
+C. Expectations of POSIX or /c/ paths against Git Bash, which answers /tmp/... or C:\...: test_remote.py test_cwd_is_quoted_as_one_path, test_cwd_tilde_expands, test_cwd_tilde_rest_is_still_quoted, test_run_with_banner_and_cwd_keeps_the_commands_output; test_sessions.py test_remote_home_runs_no_printenv_and_returns_the_hosts_home; test_windows_paths.py test_remote_home_of_a_posix_host_is_still_what_bash_says; test_discovery.py test_scan_finds_claude_md, test_scan_respects_max_depth, test_scan_several_roots_and_missing_root, test_find_project_ambiguous_returns_all; test_permission_hook.py test_install_puts_files_under_the_machine_home, test_install_writes_absolute_script_path_into_settings (FileNotFoundError on '\tmp\...').
+D. A fake POSIX host answers like a Windows host: test_detect_os.py test_linux_host_is_posix_with_one_plain_probe, test_linux_host_checks_no_file_and_reads_no_key: "ssh to win1 failed: unreachable (bash: line 1: powershell: command not found; no end line from the Windows bootstrap (ssh exit 127))".
+E. LoginShellError "Die Anmeldeshell verändert die Befehlszeile": test_login_shell.py test_probe_goes_through_the_normal_command_builder, test_identical_echo_passes; test_claude_exe.py test_k85_a_posix_host_is_not_asked_for_claude_exe. Suspect MSYS argument conversion in Git Bash rewriting the echo probe.
+F. CRLF doubled: test_remote.py test_run_marker_line_ending_in_crlf_is_still_found and test_spawn_marker_line_ending_in_crlf_is_still_found[iterate|readline|read|readlines]: 'real\n\n' == 'real\n'. Suspect the fake writes text mode on Windows (\r\n becomes \r\r\n). Whether the plugin reads a real Windows OpenSSH stream right, this run does not show.
+G. The real PATH reaches the fake: test_discovery.py test_discover_commands_without_claude: ['claude', 'claude_with_a'] == ['claude_with_a'] (Claude Code is installed on the test machine). test_probe_messenger_runs_haiku_prompt: FileNotFoundError on <tmp>\args, the fake claude wrote no args file.
+H. Separators in assertions: contract/test_hermes_host.py test_background_work_keeps_the_profile_of_construction, test_background_work_does_not_run_as_plugin_load_worker (startswith(profile + '/') against a backslash path); contract/test_windows_host_guide_served.py test_skill_view_lists_the_guide_as_a_linked_file (Hermes v1.0.7 on Windows lists 'references\\windows-host.md').
+I. A file name Windows forbids: test_claude_config.py test_record_mcp_choice_takes_values_as_data_never_as_shell (WinError 123 on a folder named "it's; touch C:\...").
+
+Next on the Windows side: the desktop acceptance §1–§9 with Getty against 5f5d43f, result on k100.
+
+2026-12-23 04:48 Linux-provable groups fixed (test-homes, A, B, D, F, G, H, I); C and E need Windows (docs/windows-acceptance.md section 10); next: review
+
+2026-12-23 06:13 Committed 4a4429b: test-homes, groups A, B, D, F, G, H, I. Open, needs Windows: groups C and E, see docs/windows-acceptance.md section 10
+
+2026-12-23 16:43 Windows 11 VM, suite at 9c0a541, Hermes v1.0.7 (364f6582), four parallel parts: 3239 passed, 74 failed, 0 errors, 524 skipped. Group E settled: Git-Bash turns \\ into \ when it reads its own command line, the plugin is not at fault. Group C: %TEMP% is mounted as /tmp in Git-Bash, but a base folder outside it cures only 3 tests; the rest compares C:\ with /c/ or gives a posix stand-in a drive path. Current step: hccs-test-writer repairs the tests
+
+2026-12-23 16:59 test-writer: test repairs in the tree (tests/ only) and the k161 test; k161 red on Linux and Windows against 9c0a541, green on Linux with the worker's change; Windows run of the touched files in progress
+
+2026-12-23 17:31 test-writer done: all 74 repaired in tests/ only, plus tests/unit/test_k161_ssh_stderr.py (red on 9c0a541 on Linux and Windows 11 VM, green with the worker's change). Linux touched files: 1191 passed. Windows 11 VM touched files green across the runs; full suite there not run yet. One new POSIX-only skip: a messenger killed before its first event (on Windows a killed ssh has an ordinary exit code, so the plugin reports not_sent there, not unknown).
+
+Tests repaired, touched files green on Linux and on the Windows VM; full Windows run is going. To review
+
+2026-12-23 18:11 Committed b8792ca (tests, README, acceptance doc). Windows 11 VM, Hermes v1.0.7 (364f6582), exact reviewed candidate: 3316 passed, 0 failed, 525 skipped. Linux: 3897 pytest, 431 node passed. The desktop acceptance stays with k24.
