@@ -1,0 +1,15 @@
+---
+class: standard
+created: 2026-12-23T21:42:11Z
+id: 163
+priority: medium
+status: backlog
+tags:
+- docs
+- skill
+title: 'Skill claude-code-sessions: point to the skill claude-sessions-windows-host
+  for a Windows host'
+updated: 2026-12-23T21:42:11Z
+---
+
+The skill claude-sessions-windows-host is on main in Getty/skills. The bundled skill (claude_code_sessions/skills/claude-code-sessions/SKILL.md) does not name it yet. Replace the line "Windows as a host, or `add` fails there: ..." with: "Windows host: also use skill `claude-sessions-windows-host`. Setup or failed `add`: `references/windows-host.md` (`skill_view`)." One line for one line: the skill is at its limit of 120 lines.
