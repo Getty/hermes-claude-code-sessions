@@ -14,12 +14,11 @@ import json
 import os
 import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 
 import pytest
 
-from fakes import hermes_cwd, hermes_missing_reason, hermes_python
+from fakes import hermes_cwd, hermes_missing_reason, hermes_python, new_test_home
 from ruamel.yaml import YAML
 
 REPO = Path(__file__).resolve().parents[2]
@@ -42,8 +41,7 @@ def test_description_is_not_cut_in_the_skill_index():
     if reason:
         pytest.fail(reason)
     frontmatter = YAML(typ="safe", pure=True).load(SKILL_MD.read_text(encoding="utf-8").split("---", 2)[1])
-    (DEV / "test-homes").mkdir(exist_ok=True)
-    home = Path(tempfile.mkdtemp(prefix="hermes-skill-desc-", dir=DEV / "test-homes"))
+    home = new_test_home(DEV, "hermes-skill-desc-")
     try:
         run = subprocess.run([str(VENV_PYTHON), "-c", CODE], input=json.dumps(frontmatter), text=True,
                              env={**os.environ, "HERMES_HOME": str(home)}, cwd=hermes_cwd(),

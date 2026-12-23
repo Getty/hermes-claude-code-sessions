@@ -14,10 +14,11 @@ Decisions made here (not requirements of the maintainer):
   max_depth=1; a project one level down is in at the default).
 """
 import os
+import shlex
 
 import pytest
 
-from fakes import FAKE_SSH_WORDS, profile_path_line, write_lf, write_script
+from fakes import FAKE_SSH_WORDS, msys_path, only_the_tests_claude_line, profile_path_line, write_lf, write_script
 
 
 def disc():
@@ -53,7 +54,7 @@ def bindir(tmp_path, fake_home):
     """A directory on the login shell's PATH (via the throwaway ~/.profile)."""
     d = tmp_path / "bin"
     d.mkdir()
-    write_lf(fake_home / ".profile", profile_path_line(d))
+    write_lf(fake_home / ".profile", only_the_tests_claude_line() + profile_path_line(d))
     return d
 
 
@@ -135,6 +136,20 @@ def test_discover_commands_via_compgen(bindir):
 
 
 def test_discover_commands_without_claude(bindir):
+    script(bindir, "claude_with_a")
+
+    assert disc().discover_commands(remote_of()) == ["claude_with_a"]
+
+
+def test_a_claude_on_the_machines_own_path_does_not_reach_the_fake_machine(bindir, fake_home, tmp_path):
+    # Git-Bash's login shell keeps the PATH of the Windows machine, where Claude Code may be installed
+    # (k127); here the profile puts such a folder on the PATH before the test's own lines.
+    machine = tmp_path / "machine"
+    machine.mkdir()
+    script(machine, "claude")
+    script(machine, "claude_with_machine")
+    profile = fake_home / ".profile"
+    write_lf(profile, 'export PATH="%s:$PATH"\n' % msys_path(machine) + profile.read_text())
     script(bindir, "claude_with_a")
 
     assert disc().discover_commands(remote_of()) == ["claude_with_a"]
@@ -231,7 +246,7 @@ def test_find_project_no_match(fake_home):
 def test_probe_messenger_runs_haiku_prompt(bindir, tmp_path):
     seen = tmp_path / "args"
     script(bindir, "claude_with_ok",
-           'for a in "$@"; do printf "%%s\\n" "$a"; done > %s' % seen)
+           'for a in "$@"; do printf "%%s\\n" "$a"; done > %s' % shlex.quote(msys_path(seen)))
 
     assert disc().probe_messenger(remote_of(), "claude_with_ok") is True
     assert seen.read_text().splitlines() == ["-p", "--model", "haiku", "answer only OK"]

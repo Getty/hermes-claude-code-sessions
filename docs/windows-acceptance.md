@@ -1076,6 +1076,21 @@ Set-Location "$T\src"
 & "$T\venv\Scripts\python.exe" -m pytest -q -rs 2>&1 | Tee-Object "$T\run.txt"
 ```
 
+Danach ein zweiter Lauf mit `--basetemp="$T\pt"` (frischer Ordner außerhalb von `%TEMP%`; pytest leert ihn). Vermutung
+(k127, Gruppe C): Git-Bash nennt Ordner unter `%TEMP%` `/tmp/…`. Verschwinden damit Fehler mit `/tmp/…`, ist sie
+bestätigt. Beide Schlusszeilen festhalten, dazu die Ausgabe von `& "<Git>\bin\bash.exe" -c 'mount'`.
+
+Für Gruppe E (Anmeldeshell) dies als `$T\e.py` speichern und mit dem Python des venv aus `$T\src` starten. Zwei
+verschiedene Zeilen heißen: Git-Bash verändert die Befehlszeile, nicht das Plugin.
+
+```python
+import shlex, subprocess, sys
+sys.path.insert(0, "tests"); import fakes
+sent = "a\\\\b 'q' $x !y\nz"
+out = subprocess.run([fakes.git_bash(), "-c", "printf %s " + shlex.quote(sent)], capture_output=True).stdout
+print(repr(sent)); print(repr(out.decode()))
+```
+
 Festhalten und zurückmelden (in die Karte, nicht in dieses Repository): die letzte Zeile (passed, failed,
 errors, skipped), die Skip-Gründe aus `-rs` gezählt je Grund, und je Fehlergruppe ein Beispiel mit
 Test-Name und letzter Traceback-Zeile.
@@ -1085,6 +1100,8 @@ Erwartet:
 - Kein `[WinError 193]` und kein `[WinError 2]` mehr beim Start der Fakes.
 - Kein Fehler im Setup der Contract-Tests („refusing to run against …“).
 - Kein CRLF-Vergleich in `test_registry.py`.
+- Kein `FileNotFoundError` zu `.dev\test-homes`: Die Contract-Tests legen den Ordner samt Eltern selbst an (k127).
+- Ein installiertes Claude Code auf dem Testrechner stört `test_discovery.py` nicht (k127).
 - Skips mit einem Grund, der mit „POSIX only:“ beginnt: Unix-Modusbits, Ordner namens `C:` für das
   Laufwerk des falschen Windows-Rechners, `dash`, Prozessgruppen, ein Symlink als `ssh` im `PATH`,
   ein echter Symlink, `/bin/sh` und bash in `test_attach_command.py`. Dazu ein Skip „the posix check needs a case-sensitive file system“

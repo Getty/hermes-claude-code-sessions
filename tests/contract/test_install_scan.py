@@ -13,12 +13,11 @@ import json
 import os
 import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 
 import pytest
 
-from fakes import hermes_cwd, hermes_missing_reason, hermes_python
+from fakes import hermes_cwd, hermes_missing_reason, hermes_python, new_test_home
 
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = REPO / "claude_code_sessions"
@@ -32,8 +31,7 @@ def scan():
     reason = hermes_missing_reason()
     if reason:
         pytest.fail(reason)
-    (DEV / "test-homes").mkdir(exist_ok=True)
-    home = Path(tempfile.mkdtemp(prefix="scan-", dir=DEV / "test-homes"))
+    home = new_test_home(DEV, "scan-")
     try:
         result_file = home / "result.json"
         env = {**os.environ, "HERMES_HOME": str(home)}

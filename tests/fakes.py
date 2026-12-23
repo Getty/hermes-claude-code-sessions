@@ -34,6 +34,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 TESTS = Path(__file__).resolve().parent
@@ -179,6 +180,14 @@ def profile_path_line(bindir):
     return 'export PATH="%s:$PATH"\n' % msys_path(bindir)
 
 
+def only_the_tests_claude_line():
+    """The login-profile line that takes every folder with a `claude` or a `claude_with_*` off the PATH.
+    Git-Bash's login shell keeps the PATH of the Windows machine, so an installed Claude Code would be
+    part of the fake machine (k127); a test adds its own programs after this line."""
+    return ('p=; o=$IFS; IFS=:; for d in $PATH; do c=; for f in "$d"/claude "$d"/claude.exe "$d"/claude_with_*; do '
+            '[ -e "$f" ] && c=1; done; [ "$c" ] || p="$p${p:+:}$d"; done; IFS=$o; PATH=$p\n')
+
+
 def write_lf(path, text):
     """Write `text` with LF line ends whatever the platform: shells and byte-compared files read LF."""
     path = Path(path)
@@ -208,6 +217,14 @@ def write_script(path, text):
 
 
 # ---- the contract tests: the pinned Hermes ----------------------------------------------------------
+
+
+def new_test_home(dev, prefix):
+    """A new throwaway HERMES_HOME under `<dev>/test-homes/`, the parents made: a fresh clone that was
+    never set up by `make` has no `.dev` (k127)."""
+    homes = Path(dev) / "test-homes"
+    homes.mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix=prefix, dir=homes))
 
 
 def hermes_python():

@@ -37,12 +37,11 @@ import json
 import os
 import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 
 import pytest
 
-from fakes import PLUGINS_ENABLED, PLUGINS_ENTRY, PLUGIN_ID, hermes_cwd, hermes_missing_reason, hermes_python, link_package
+from fakes import PLUGINS_ENABLED, PLUGINS_ENTRY, PLUGIN_ID, hermes_cwd, hermes_missing_reason, hermes_python, link_package, new_test_home
 
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = REPO / "claude_code_sessions"
@@ -60,8 +59,7 @@ def probe():
     reason = hermes_missing_reason()
     if reason:
         pytest.fail(reason)
-    (DEV / "test-homes").mkdir(exist_ok=True)
-    home = Path(tempfile.mkdtemp(prefix="hermes-host-", dir=DEV / "test-homes"))
+    home = new_test_home(DEV, "hermes-host-")
     try:
         (home / "plugins").mkdir()
         link_package(home / "plugins" / PLUGIN_ID, PACKAGE)
@@ -150,10 +148,10 @@ def test_hermes_unload_stops_thread(probe):
 def test_background_work_keeps_the_profile_of_construction(probe):
     seen = value(probe, "profile_state")
     profile = seen["profile"]
-    assert seen["caller"].startswith(profile + "/"), f"the override did not bind the profile: {seen}"
+    assert Path(profile) in Path(seen["caller"]).parents, f"the override did not bind the profile: {seen}"
     assert seen["loop"] == seen["caller"], f"the plugin loop resolves state elsewhere: {seen['loop']}"
     assert seen["executor"] == seen["caller"], f"a to_thread call resolves state elsewhere: {seen['executor']}"
-    assert [w.startswith(profile + "/") for w in seen["written"]] == [True], \
+    assert [Path(profile) in Path(w).parents for w in seen["written"]] == [True], \
         f"state written outside the profile: {seen['written']}"
 
 
@@ -161,7 +159,7 @@ def test_background_work_does_not_run_as_plugin_load_worker(probe):
     seen = value(probe, "load_worker")
     profile = seen["profile"]
     assert seen["construct_marked"] is True, f"the probe did not build the host inside Hermes' load worker: {seen}"
-    assert seen["caller"].startswith(profile + "/"), f"the override did not bind the profile: {seen}"
+    assert Path(profile) in Path(seen["caller"]).parents, f"the override did not bind the profile: {seen}"
     assert [seen["loop"][0], seen["executor"][0]] == [False, False], \
         f"background work runs as Hermes' plugin load worker (loop, to_thread): {seen}"
     assert [seen["loop"][1], seen["executor"][1]] == [seen["caller"]] * 2, \

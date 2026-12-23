@@ -695,7 +695,7 @@ def test_spawn_stdout_interactive_readline_sees_lines_as_they_come(login_profile
 CRLF_SSH = """#!{python}
 import subprocess, sys
 p = subprocess.run([*{fake!r}, *sys.argv[1:]], stdout=subprocess.PIPE)
-sys.stdout.buffer.write(p.stdout.replace(b"\\n", b"\\r\\n"))
+sys.stdout.buffer.write(p.stdout.replace(b"\\r\\n", b"\\n").replace(b"\\n", b"\\r\\n"))
 sys.exit(p.returncode)
 """
 
@@ -726,6 +726,16 @@ def test_spawn_marker_line_ending_in_crlf_is_still_found(login_profile, crlf_rem
     assert rc == 0
     assert text.replace("\r", "") == "real\n"
     assert "Welcome" not in text
+
+
+def test_the_crlf_ssh_does_not_double_a_line_end_that_is_crlf_already(login_profile, crlf_remote):
+    # a program of a Windows test machine writes "\\r\\n" itself (k127)
+    login_profile("printf 'Welcome to box1\\n'")
+
+    done = remote_mod().run(crlf_remote, ["printf", "real\\r\\n"])
+
+    assert done.rc == 0, done.err
+    assert done.out.replace("\r", "") == "real\n"
 
 
 # --- no console window under Hermes Desktop on Windows (k35) ---------------------------------

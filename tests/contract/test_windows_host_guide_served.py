@@ -10,12 +10,11 @@ import json
 import os
 import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 
 import pytest
 
-from fakes import hermes_cwd, hermes_missing_reason, hermes_python, link_package, PLUGIN_ID, PLUGINS_ENABLED
+from fakes import hermes_cwd, hermes_missing_reason, hermes_python, link_package, PLUGIN_ID, PLUGINS_ENABLED, new_test_home
 
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = REPO / "claude_code_sessions"
@@ -30,8 +29,7 @@ def views():
     reason = hermes_missing_reason()
     if reason:
         pytest.fail(reason)
-    (DEV / "test-homes").mkdir(exist_ok=True)
-    home = Path(tempfile.mkdtemp(prefix="skill-view-", dir=DEV / "test-homes"))
+    home = new_test_home(DEV, "skill-view-")
     try:
         (home / "plugins").mkdir()
         link_package(home / "plugins" / PLUGIN_ID, PACKAGE)
@@ -53,5 +51,6 @@ def test_hermes_serves_the_windows_host_guide_through_skill_view(views):
 
 
 def test_skill_view_lists_the_guide_as_a_linked_file(views):
-    linked = (views["plain"].get("linked_files") or {}).get("references", [])
+    # Hermes on Windows lists them with its own separator, `references\\windows-host.md` (k127)
+    linked = [p.replace("\\", "/") for p in (views["plain"].get("linked_files") or {}).get("references", [])]
     assert GUIDE in linked, f"linked_files of the skill do not list {GUIDE}: {linked}"

@@ -18,12 +18,11 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 import pytest
 
-from fakes import hermes_missing_reason, hermes_python, posix_only, PLUGIN_ID
+from fakes import hermes_missing_reason, hermes_python, posix_only, PLUGIN_ID, new_test_home
 
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = REPO / "claude_code_sessions"
@@ -42,8 +41,7 @@ def serve():
         pytest.fail(reason)
     if not (HERMES / "tests" / "fakes" / "fake_llm_provider.py").exists():
         pytest.fail("the pinned Hermes lacks tests/fakes/fake_llm_provider.py: the pin moved?")
-    (DEV / "test-homes").mkdir(exist_ok=True)
-    root = Path(tempfile.mkdtemp(prefix="serve-", dir=DEV / "test-homes"))
+    root = new_test_home(DEV, "serve-")
     try:
         result_file = root / "result.json"
         env = {k: v for k, v in os.environ.items()

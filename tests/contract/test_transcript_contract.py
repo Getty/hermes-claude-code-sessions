@@ -35,7 +35,6 @@ import json
 import os
 import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 
 import pytest
@@ -54,6 +53,7 @@ from fakes import (
     ssh_command_setting,
     write_lf,
     write_script,
+    new_test_home,
 )
 
 REPO = Path(__file__).resolve().parents[2]
@@ -142,8 +142,7 @@ def probe():
     reason = hermes_missing_reason()
     if reason:
         pytest.fail(reason)
-    (DEV / "test-homes").mkdir(exist_ok=True)
-    home = Path(tempfile.mkdtemp(prefix="transcript-", dir=DEV / "test-homes"))
+    home = new_test_home(DEV, "transcript-")
     try:
         (home / "plugins").mkdir()
         link_package(home / "plugins" / PLUGIN_ID, PACKAGE)

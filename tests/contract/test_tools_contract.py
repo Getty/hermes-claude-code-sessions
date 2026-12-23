@@ -20,12 +20,11 @@ import json
 import os
 import shutil
 import subprocess
-import tempfile
 from pathlib import Path
 
 import pytest
 
-from fakes import hermes_cwd, hermes_missing_reason, hermes_python, link_package, PLUGIN_ID, PLUGINS_ENABLED
+from fakes import hermes_cwd, hermes_missing_reason, hermes_python, link_package, PLUGIN_ID, PLUGINS_ENABLED, new_test_home
 
 REPO = Path(__file__).resolve().parents[2]
 PACKAGE = REPO / "claude_code_sessions"
@@ -46,8 +45,7 @@ def probe():
     reason = hermes_missing_reason()
     if reason:
         pytest.fail(reason)
-    (DEV / "test-homes").mkdir(exist_ok=True)
-    home = Path(tempfile.mkdtemp(prefix="tools-", dir=DEV / "test-homes"))
+    home = new_test_home(DEV, "tools-")
     try:
         (home / "plugins").mkdir()
         link_package(home / "plugins" / PLUGIN_ID, PACKAGE)

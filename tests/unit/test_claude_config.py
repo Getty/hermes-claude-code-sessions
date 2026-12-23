@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pytest
 
-from fakes import FAKE_SSH_WORDS, posix_only, profile_path_line, write_lf, write_script
+from fakes import FAKE_SSH_WORDS, msys_path, posix_only, profile_path_line, write_lf, write_script
 
 HERE = Path(__file__).resolve().parent
 HOST = "box1"
@@ -603,13 +603,15 @@ def test_record_mcp_choice_never_overwrites_a_broken_file(host, work):
 
 
 def test_record_mcp_choice_takes_values_as_data_never_as_shell(host, tmp_path):
-    odd = host / "dev" / ("it's; touch %s;PWNED" % tmp_path).replace("/", "_")
+    # no separator and no drive colon in the folder's name: Windows file names hold neither (k127)
+    odd = host / "dev" / re.sub(r"[/\\:]", "_", "it's; touch %s;PWNED" % tmp_path)
     odd.mkdir()
+    value = "a'; touch %s/PWNED; '" % msys_path(tmp_path)  # a path a shell would follow on either platform
 
-    cfg().record_mcp_choice(make_remote(), str(odd), ["a'; touch %s/PWNED; '" % tmp_path], [])
+    cfg().record_mcp_choice(make_remote(), str(odd), [value], [])
 
     data = json.loads(settings_file(odd).read_text(encoding="utf-8"))
-    assert data["enabledMcpjsonServers"] == ["a'; touch %s/PWNED; '" % tmp_path]
+    assert data["enabledMcpjsonServers"] == [value]
     assert not (tmp_path / "PWNED").exists(), "a value was run as shell"
 
 

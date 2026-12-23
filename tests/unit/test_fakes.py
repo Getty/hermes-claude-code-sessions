@@ -6,8 +6,10 @@ tmp_path standing for the install of Git for Windows. A test that touches the re
 way (execute bits, a real symlink) carries `posix_only`. What a real Windows machine does with them is the
 Windows run's to show.
 """
+import base64
 import os
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -322,3 +324,34 @@ def test_off_windows_a_failing_symlink_is_not_papered_over(linux, monkeypatch, t
     monkeypatch.setattr(Path, "symlink_to", no_symlink)
     with pytest.raises(OSError):
         fakes.link_package(tmp_path / "link", tmp_path)
+
+
+# ---- what the Windows run of card k127 showed, played here ------------------------------------------
+
+
+def test_a_test_home_is_made_in_a_clone_without_dev(tmp_path):
+    home = fakes.new_test_home(tmp_path / ".dev", "scan-")
+
+    assert home.is_dir() and home.parent == tmp_path / ".dev" / "test-homes" and home.name.startswith("scan-")
+
+
+# The fake Windows host, run as on Windows: HOME is `C:\\...` there (on this machine a folder of that very
+# name). Git-Bash's `cygpath -u` answers in `/c/...` form, so its stand-in must too.
+AS_WINDOWS = ("import os, runpy, shutil, subprocess, sys; sys.platform = 'win32'; "
+              "sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')")
+
+
+@fakes.colon_names()
+def test_cygpath_of_the_fake_windows_host_answers_in_posix_form_for_a_windows_home(tmp_path):
+    home = "C:\\t\\home"
+    (tmp_path / home).mkdir()
+    env = dict(os.environ, HOME=home, HCCS_TEST_BASH=shutil.which("bash"), FAKE_WIN_SHELL="cmd")
+    b64 = lambda text: base64.b64encode(text.encode()).decode()
+    args = subprocess.list2cmdline(["-c", 'cygpath -u "$USERPROFILE"'])
+    header = "%s %s - hccs-%s\n" % (b64("/bin/bash"), b64(args), "0" * 32)
+
+    done = subprocess.run([sys.executable, "-c", AS_WINDOWS, str(fakes.FAKE_SSH_WINDOWS), "win1", "--",
+                           "powershell -NoProfile -NonInteractive -EncodedCommand AAAA"],
+                          input=header, capture_output=True, text=True, cwd=tmp_path, env=env, timeout=60)
+
+    assert "\n/c/t/home\n" in done.stdout, (done.stdout, done.stderr)

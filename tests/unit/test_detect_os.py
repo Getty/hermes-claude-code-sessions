@@ -16,6 +16,7 @@ Names fixed by these tests (the worker takes them):
 - ssh failures (auth, unreachable, timeout) stay `remote.RemoteError`.
 """
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -99,6 +100,18 @@ def test_linux_host_is_posix_with_one_plain_probe(monkeypatch, tmp_path):
     info = discovery.detect_os(probe_remote())
     assert (info.os, info.bash) == ("posix", None)
     assert sent_commands(tmp_path) == [discovery.PROBE_COMMAND]
+
+
+def test_the_fake_linux_host_is_linux_whatever_this_machines_uname_says(monkeypatch, tmp_path):
+    # on a Windows test machine the fake's shell is Git-Bash, whose uname says MINGW (k127)
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    write_script(bindir / "uname", "#!/bin/sh\necho MINGW64_NT-10.0-26200\n")
+    monkeypatch.setenv("PATH", str(bindir) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("FAKE_WIN_SHELL", "linux")
+    discovery, _ = mods()
+
+    assert discovery.detect_os(probe_remote()).os == "posix"
 
 
 @pytest.mark.parametrize("shell", SHELLS)

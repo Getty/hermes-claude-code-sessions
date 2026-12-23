@@ -15,7 +15,7 @@ Windows side by what the command is:
   FAKE_GIT_HKLM / FAKE_GIT_WOW (HKLM\\SOFTWARE\\WOW6432Node\\GitForWindows) / FAKE_GIT_HKCU (value unset: key not found, rc 1), in reg.exe's output format
   (value type REG_SZ, or the one in FAKE_GIT_<key>_TYPE).
 * any other command (the OS probe): answered by the DefaultShell in FAKE_WIN_SHELL:
-  "linux" (default; really run with `sh -c`), "gitbash" (prints the MINGW uname), "busybox" (prints `Windows_NT`, rc 0),
+  "linux" (default; really run with `sh -c`, `uname` answering Linux), "gitbash" (prints the MINGW uname), "busybox" (prints `Windows_NT`, rc 0),
   "cmd" and "powershell" (the command is not a program there: their "not recognized" error, rc 1).
 
 Switches (environment):
@@ -29,7 +29,7 @@ Switches (environment):
 
 The program's environment is that of a Windows host (k77): the bootstrap adds nothing to it. Windows
 puts the profile in USERPROFILE as `C:\\Users\\jo` (here the fixed text PROFILE_WIN, which the exported
-function `cygpath` of the program maps with `-u` to this machine's profile, the fake's own HOME), and a
+function `cygpath` of the program maps with `-u` to this machine's profile, the fake's own HOME, in `/c/...` form on Windows), and a
 user may have set HOME to somewhere else: FAKE_USER_HOME, if set, is the HOME of the program. Without it
 HOME stays what it is. So a script run through Git-Bash sees the profile as HOME only if the reader sets
 it (`HOME=$(cygpath -u "$USERPROFILE")` or the like), and a native program sees FAKE_USER_HOME untouched.
@@ -154,7 +154,7 @@ def bootstrap():
     elif cwd.startswith("~/"):
         cwd = os.path.join(home, cwd[2:])
     env = dict(os.environ)
-    env.update(USERPROFILE=PROFILE_WIN, FAKE_PROFILE_WIN=PROFILE_WIN, FAKE_PROFILE_REAL=home)
+    env.update(USERPROFILE=PROFILE_WIN, FAKE_PROFILE_WIN=PROFILE_WIN, FAKE_PROFILE_REAL=fakes.msys_path(home))
     env["BASH_FUNC_cygpath%%"] = CYGPATH
     if "FAKE_USER_HOME" in env:
         env["HOME"] = env["FAKE_USER_HOME"]
@@ -175,13 +175,15 @@ def bootstrap():
 def probe():
     shell = os.environ.get("FAKE_WIN_SHELL", "linux")
     if shell == "linux":
+        # this machine's shell plays the Linux host; its `uname` must not (Git-Bash's says MINGW, k127)
+        linux = "uname() { echo Linux; }; " + command
         if sys.platform == "win32":  # no exec on Windows: a child, with Git for Windows' bash
             try:
-                finish(subprocess.run(fakes.shell_words(command)).returncode)
+                finish(subprocess.run(fakes.shell_words(linux)).returncode)
             except RuntimeError as exc:
                 sys.stderr.write("fake_ssh_windows: %s\n" % exc)
                 sys.exit(127)
-        os.execvp("sh", ["sh", "-c", command])
+        os.execvp("sh", ["sh", "-c", linux])
     word = command.split(" ")[0]
     if shell == "gitbash":
         out("MINGW64_NT-10.0-20348\n")
