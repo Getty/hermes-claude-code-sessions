@@ -1,0 +1,38 @@
+---
+claimed_at: 2026-12-23T19:31:19Z
+claimed_by: agent-developer
+class: standard
+created: 2026-12-21T17:43:16Z
+id: 138
+priority: high
+status: review
+tags:
+- windows
+- bug
+title: 'Windows: ssh-Polling des Plugins oeffnet Konsolenfenster; start ohne confirm_needed
+  bei Hubs mit MCP-Dialog'
+updated: 2026-12-23T19:31:19Z
+---
+
+Zwei Fehler, von Getty gemeldet bzw. von Hermes gemessen (Windows 11, Hermes Desktop).
+1. Fenster-Popups: Getty sieht immer wieder 7-8 Konsolenfenster aufblitzen. Ein Prozess-Watcher (80 s) zeigte conhost.exe-Starts mit Eltern ssh.exe -T -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=5 ... (das Polling der Hosts des Plugins), daneben python.exe von Hermes selbst. CREATE_NO_WINDOW allein hat bei ssh nicht verlaesslich geholfen. Pruefen: wie oft und mit welchem Starter das Plugin ssh ruft; persistente Verbindung (ControlMaster geht unter Windows-OpenSSH nicht, also ein langlebiger ssh-Prozess oder ein Batch pro Poll), DETACHED_PROCESS plus CREATE_NO_WINDOW, Polling-Intervall senken, Ergebnisse cachen. Done: ein Poll-Zyklus ueber alle Hosts zeigt unter Windows kein Fenster (Watcher: kein neues conhost.exe mit sichtbarem Fenster).
+2. claude_sessions start auf einem Hub mit Projekt-MCP-Servern (agent-developer auf reuben, 7 Server): Session haengt im Dialog new MCP servers found in this project, das Plugin gibt kein confirm_needed aus; mcp: disable umgeht den Dialog nicht; start mit confirm antwortet confirm ohne passende Vorschau. Workaround war claude --bg ... --strict-mcp-config --mcp-config mit leerem mcpServers ueber ssh, Prompt nach --. Erwartet: erster start liefert confirm_needed mit der Server-Liste, confirm: true gibt sie frei. Zusaetzlich: Stuck-Meldungen fuer schon gestoppte Sessions werden verspaetet zugestellt, vor dem Melden pruefen, ob die Session noch laeuft.
+Skill-Hinweise zu Windows liegen als Karte auf dem Board von agent-developer (k43).
+
+2026-12-21 19:26 KORREKTUR/Messung (12 min, Baseline ohne vorhandene Prozesse, Windows): die erste Messung in der Karte war wertlos. Gemessen: 176 neue ssh.exe (C:/Windows/System32/OpenSSH/ssh.exe -o BatchMode=yes -o ConnectTimeout=10 localhost -- ...) mit Eltern python.exe (Hermes-Python, -I -c) = rund 15 pro Minute, alle 2-3 s einer, dazu 82 conhost.exe mit Eltern ssh.exe. Das ist das Host-Polling des Plugins gegen den Host localhost (der Windows-PC selbst ueber sshd). Jeder Aufruf allokiert eine Konsole -> Fenster-Aufblitzen. git.exe kam kaum vor (10 Starts, nicht vom Plugin). Unabhaengig davon: asus_framework.exe startet alle 30 s ein powershell.exe (ASUS Armoury Crate, nicht unser Code; als weiterer moeglicher Popup-Verursacher notieren). Anforderung: Polling-Takt drastisch senken (Sekunden -> Minuten, nur auf Abruf/bei offener Seite), ein ssh-Aufruf pro Zyklus statt mehrerer, kein Polling von localhost per ssh sondern lokal ohne ssh (direkt claude agents --json), und Prozess-Start ohne Konsole (CREATE_NO_WINDOW auf ssh.exe-Start pruefen, es gab trotzdem conhost). Done: Watcher ueber 10 min zeigt hoechstens wenige ssh-Starts pro Minute und kein neues sichtbares conhost.
+
+2026-12-22 12:12 2026-12-22 (Linux run, k139 ff.): (2) the missing confirm_needed is its own card now (k148 or next id: .mcp.json in a parent folder). (1) stays here: it needs a Windows machine to measure and a decision. From the code: per host with a working session one ssh every 5 s for the permission requests (watcher.POLL_S) plus one listing per minute; with the Sessions page open one listing every 10 s. CREATE_NO_WINDOW is set on every start. Slower polling makes a permission request wait longer; running localhost without ssh would remove most starts on a Windows machine that is its own host. README names it as a known problem. The delayed report for a session already stopped is still open here as well.
+
+2026-12-23 03:01 Run 4: item 1 (console windows). Step 1: read-only design of the local path for localhost and of one call per tick (hccs-worker)
+
+2026-12-23 04:00 Late reports for stopped sessions fixed, followed-only hosts read the spool once per listing; in review. Next: localhost without ssh, one call per tick
+
+2026-12-23 04:10 Part 1 committed fa5a7b7: no late reports for stopped sessions; followed-only hosts 12 -> 1 spool reads per minute. Step 3: localhost without ssh behind a proof, listing and requests in one call
+
+2026-12-23 04:48 Step 3 built: reads on localhost without ssh behind a proof (here.py), listing and requests in one call. Next: tests, review
+
+2026-12-23 06:13 Committed fa5a7b7 and 8a992f4 (local, not pushed); review passed. ssh starts per minute, Linux, counted with fakes at the real intervals: localhost with one working session 13 -> about 1 per hour (plus 12 local starts), with page and conversation open 33 -> same (29-33 local starts), other host 13 -> 12, messenger open 22 -> 12, only followed sessions 13 -> 1. The proof held on a real localhost here after 4 s. Recommendation on the 5 s interval: keep it. localhost no longer pays for it in ssh; for another host 10 s would halve 12 to about 6 starts per minute and let a request wait up to 5 s longer. Open: measure visible windows on Windows, docs/windows-acceptance.md 11.2.
+
+2026-12-23 18:12 Windows 11 VM, 9c0a541, Hermes v1.0.7, no Desktop: plugin in a throwaway home, real Claude Code in a throwaway profile, stand-ins for the model and for the ssh login (the VM cannot log in to itself over ssh, and nothing was changed there for it). The proof 'read without ssh' held 8 s after the start. One own working session, page open, 60 s: 0 ssh starts to localhost, 15 local bash.exe calls (each about a dozen short processes more). A second host on the same page: 5 ssh starts per minute, 6 with a followed session there. Not measured: visible windows. A login over ssh has no desktop, even the control with its own console showed no window there. Open: docs/windows-acceptance.md 11.2 points 3 and 4 on a logged-in Desktop, and the proof over a real sshd. Found on the way and fixed: k161
+
+2026-12-23 19:31 Desktop measurement 2026-12-23 (b8792ca, Windows 11 VM, visible session): no visible console window from the start on, 65 s with a stand-in ssh and 65 s with the real ssh.exe (11 starts, every login refused). Limits: the control saw only one of two very short consoles; a successful ssh run, start and send were not watched.
