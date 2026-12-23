@@ -1,0 +1,42 @@
+---
+class: standard
+created: 2026-12-23T07:05:24Z
+id: 160
+priority: low
+status: backlog
+tags:
+- leftovers
+title: Small leftovers from the reviews of k159, k138, k136, k137, k127
+updated: 2026-12-23T07:05:24Z
+---
+
+Found in run 4 (2026-12-23); none blocked a commit.
+
+k159 (column beside the chat)
+- Deny is not held for 500 ms when only the height of a row above changes (a longer name, an error line). The session page does the same.
+- An unreachable host whose error text differs on every poll may keep the 10 s pace (by reading).
+- An interactive session that waits at its own terminal has no state, only status waiting: neither page nor column counts it.
+- Narrow window: at 800 px a wide column leaves the chat about 215 px.
+- With an unreadable plugin state the overview poll still logs a traceback on every poll.
+
+k138 (localhost without ssh, late reports)
+- A test that only watcher, overview, plugin_api and the status action call here.reading: a Remote from it runs any command without stdin or folder locally.
+- A session that starts between the local and the ssh listing can void the proof until Hermes restarts (safe, but ssh starts come back).
+- claude agents failing only on the local path shows an error until the next proof, up to an hour; no fallback to ssh.
+- An empty session list counts as proof on Linux and macOS, not on Windows.
+- A CLAUDE_* variable in the environment of one side only (Hermes started from within Claude Code) should make the proof fail and ssh stay: not tested.
+- A hang already reported, then stopped and restarted under the same id with no listing between, is not reported again.
+
+k136 (transcript search)
+- Search subagent transcripts too; today the answer says they were not searched.
+- The Sessions page and result without filters raise RecursionError on a transcript line nested about 1000 levels deep (by reading).
+
+k137 (status, stall, check-in)
+- The finish goes to the conversation that started the session, not to another one that asked for the check-in (reproduced).
+- After the host slept, the time asleep counts as silence: possible false "may hang" (by reading).
+- A hanging transcript read on localhost sends reads back to ssh for at least 5 minutes.
+- set_check_in on a session that has already finished reports the finish a second time; check whether follow with check_in can reach it.
+- An open tool call more than 1 MB before the end of the transcript is not seen as open.
+
+k127
+- fakes.only_the_tests_claude_line drops a whole PATH folder that holds claude; installed in /usr/bin the system tools go with it.
