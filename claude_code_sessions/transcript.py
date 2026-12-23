@@ -20,12 +20,18 @@ bash text and notices are cut to TEXT_CAP, user, assistant and peer text to TALK
 tool names, tool ids, peer senders and the interrupt notice to SUMMARY_CAP; a line over LINE_CAP bytes is cut
 on the host before ssh; and every answer stays within ANSWER_BUDGET bytes of JSON, its oldest messages dropped
 (a read from the mark that would exceed it is a reset).
+
+`search` (card k136) answers a question about the whole conversation instead: the same messages, a call and its
+results as one, filtered here and not on the host, so that a model's pattern never reaches a remote shell.
 """
 from __future__ import annotations
 
 import json
 import re
+import subprocess
+import sys
 import uuid
+from datetime import datetime, timezone
 
 from . import remote as _remote
 from .registry import Entry
@@ -294,7 +300,7 @@ def _cut_line_notice(number: int, size: str) -> dict:
 def _task_notice(number: int, text: str) -> dict:
     summary = " ".join((_tag("summary", text) or "").split()) or "Task notification"
     status = " ".join((_tag("status", text) or "").split())
-    return {"line": number, "kind": "notice", "text": _cut("%s (%s)" % (summary, status) if status else summary)}
+    return {"line": number, "kind": "notice", "text": "%s (%s)" % (summary, status) if status else summary}
 
 
 def _peer(number: int, text: str) -> dict | None:
@@ -303,7 +309,7 @@ def _peer(number: int, text: str) -> dict | None:
         return None
     attrs = dict(_ATTR.findall(found.group(1)))
     return {"line": number, "kind": "peer", "from": _short(attrs.get("from-name") or attrs.get("from") or ""),
-            "text": _cut(_shown(found.group(2)).strip(), TALK_CAP)}
+            "text": _shown(found.group(2)).strip()}
 
 
 def _results(number: int, content: list) -> list[dict]:
@@ -312,7 +318,7 @@ def _results(number: int, content: list) -> list[dict]:
         if isinstance(block, dict) and block.get("type") == "tool_result":
             tid = block.get("tool_use_id")
             out.append({"line": number, "kind": "result", "toolUseId": _short(tid) if isinstance(tid, str) else "",
-                        "text": _cut(_shown(_blocks_text(block.get("content")) or "")),
+                        "text": _shown(_blocks_text(block.get("content")) or ""),
                         "isError": block.get("is_error") is True})
     return out
 
@@ -337,21 +343,21 @@ def _user_items(item: dict, number: int) -> list[dict]:
     name = _tag("command-name", text)
     if name is not None:
         return [{"line": number, "kind": "command", "name": _short(name.strip()),
-                 "args": _cut(_tag("command-args", text) or "")}]
+                 "args": _tag("command-args", text) or ""}]
     if "<local-command-stdout>" in text:
-        return [{"line": number, "kind": "_stdout", "text": _cut(_output(_tag("local-command-stdout", text)))}]
+        return [{"line": number, "kind": "_stdout", "text": _output(_tag("local-command-stdout", text))}]
     command = _tag("bash-input", text)
     if command is not None:
-        return [{"line": number, "kind": "bash", "command": _cut(command)}]
+        return [{"line": number, "kind": "bash", "command": command}]
     if "<bash-stdout>" in text or "<bash-stderr>" in text:
         parts = [_output(_tag("bash-stdout", text)), _output(_tag("bash-stderr", text))]
-        return [{"line": number, "kind": "_bash_out", "text": _cut("\n".join(p for p in parts if p))}]
+        return [{"line": number, "kind": "_bash_out", "text": "\n".join(p for p in parts if p)}]
     shown = _shown(text)
     if not shown.strip():
         return []
     if _INTERRUPT.fullmatch(shown.strip()):
         return [{"line": number, "kind": "notice", "text": _short(shown.strip())}]
-    return [{"line": number, "kind": "user", "text": _cut(shown, TALK_CAP)}]
+    return [{"line": number, "kind": "user", "text": shown}]
 
 
 def _assistant_items(item: dict, number: int) -> list[dict]:
@@ -366,12 +372,12 @@ def _assistant_items(item: dict, number: int) -> list[dict]:
         if block.get("type") == "text" and isinstance(block.get("text"), str):
             shown = _shown(block["text"])
             if shown.strip():
-                out.append({"line": number, "kind": "assistant", "text": _cut(shown, TALK_CAP)})
+                out.append({"line": number, "kind": "assistant", "text": shown})
         elif block.get("type") == "tool_use" and isinstance(block.get("name"), str):
             tid, value = block.get("id"), block.get("input")
             out.append({"line": number, "kind": "tool", "id": _short(tid) if isinstance(tid, str) else "",
                         "name": _short(block["name"]), "summary": _summary(block["name"], value),
-                        "input": _cut(_input_text(value))})
+                        "input": _input_text(value)})
     return out
 
 
@@ -383,12 +389,12 @@ def _queued_prompt(item: dict, number: int) -> list[dict]:
         return []
     text = _blocks_text(att.get("prompt"))
     shown = _shown(text) if text is not None else ""
-    return [{"line": number, "kind": "user", "text": _cut(shown, TALK_CAP)}] if shown.strip() else []
+    return [{"line": number, "kind": "user", "text": shown}] if shown.strip() else []
 
 
 def _line_items(raw: str, number: int) -> list[dict]:
-    """The entries of one transcript line; `_stdout` and `_bash_out` are the output of the command or bash
-    line before them, joined to it by `_entries`."""
+    """The entries of one transcript line, their texts uncut; `_stdout` and `_bash_out` are the output of the
+    command or bash line before them, joined to it by `_whole_entries`."""
     if raw.startswith(_CUT_LINE):
         return [_cut_line_notice(number, raw[len(_CUT_LINE):].strip())]
     try:
@@ -407,17 +413,18 @@ def _line_items(raw: str, number: int) -> list[dict]:
     if kind == "system" and item.get("subtype") == "compact_boundary":
         content = item.get("content")
         text = content.strip() if isinstance(content, str) and content.strip() else "Conversation compacted"
-        return [{"line": number, "kind": "notice", "text": _cut(text)}]
+        return [{"line": number, "kind": "notice", "text": text}]
     return []
 
 
-def _entries(lines: list[str], start: int) -> list[dict]:
-    """The entries of consecutive lines, the first of them line `start`. An output line goes to the command
-    (or bash) entry before it when only hidden lines lie between; else it is a notice of its own."""
+def _whole_entries(numbered, items=_line_items) -> list[dict]:
+    """The entries of `(line number, line)` pairs in file order, their texts uncut. An output line goes to the
+    command (or bash) entry before it when only hidden lines lie between; else it is a notice of its own.
+    `items` reads one line."""
     out: list[dict] = []
     waiting = None   # the last entry, when it is a command or bash line without its output yet
-    for i, raw in enumerate(lines):
-        for item in _line_items(raw, start + i):
+    for number, raw in numbered:
+        for item in items(raw, number):
             kind = item["kind"]
             if kind in ("_stdout", "_bash_out"):
                 if waiting is not None and waiting["kind"] == ("command" if kind == "_stdout" else "bash"):
@@ -430,6 +437,22 @@ def _entries(lines: list[str], start: int) -> list[dict]:
             out.append(item)
             waiting = item if kind in ("command", "bash") else None
     return out
+
+
+# The texts of an entry the page gets cut, by kind; the search (k136) looks through them whole.
+_CAPS = {"user": {"text": TALK_CAP}, "assistant": {"text": TALK_CAP}, "peer": {"text": TALK_CAP},
+         "notice": {"text": TEXT_CAP}, "result": {"text": TEXT_CAP}, "tool": {"input": TEXT_CAP},
+         "command": {"args": TEXT_CAP, "output": TEXT_CAP}, "bash": {"command": TEXT_CAP, "output": TEXT_CAP}}
+
+
+def _entries(lines: list[str], start: int) -> list[dict]:
+    """The entries of consecutive lines, the first of them line `start`, their texts cut."""
+    entries = _whole_entries(enumerate(lines, start))
+    for entry in entries:
+        for field, cap in _CAPS[entry["kind"]].items():
+            if field in entry:
+                entry[field] = _cut(entry[field], cap)
+    return entries
 
 
 # --- the window -------------------------------------------------------------------------------
@@ -592,6 +615,281 @@ def read_entries(remote: Remote, session: SessionInfo, after: int | None = None,
     # From here on the script sent the tail.
     mark, entries, omitted, more = _first_read(remote, session, path, read, messages)
     return _answer(entries, mark, after is not None, omitted, more)
+
+
+# --- the search (card k136) --------------------------------------------------------------------
+
+SEARCH_KINDS = {"tool_call": ("tool_call",), "assistant": ("assistant",),
+                "user": ("user", "command", "bash", "peer"),   # all that was sent to the session
+                "error": None}                                 # a failed call, an API error of Claude Code
+SEARCH_HITS = 20                    # hits of one answer
+SEARCH_CONTEXT = 2                  # messages shown before and after a hit of a pattern
+SEARCH_BYTES = 8 * 1024 * 1024      # bytes of conversation lines sent and searched, the last ones of the file
+SEARCH_READ_S = 90                  # seconds the host may take to send them
+HIT_CAP = 800                       # characters shown of a hit
+CONTEXT_CAP = 240                   # characters shown of a message around it
+SEARCH_BUDGET = 24000               # characters of an answer's passages as JSON; fewer hits rather than more
+PATTERN_CAP = 500                   # characters of a pattern
+GREP_TIMEOUT_S = 10.0               # seconds for matching, the start of its process included
+_PER_LINE = 1000                    # an offset is <line> * _PER_LINE + <number of the message in that line>
+
+# Only the line types `_line_items` makes entries of leave the host, as "<line number> <line>", an overlong one
+# cut as in _READ_LINES; of all this the last $4 bytes. The two empty lines before them arrive only when nothing
+# was cut off: no line sent is empty, so no cut can look like them. The filter is a constant and may let noise
+# through (`_line_items` decides), never hold a message back. The first line of the answer, outside that limit, is
+# "subagents" when the folder beside the transcript holds conversations of subagents, else empty: they are not read.
+_SEARCH_LINES = _FIND + r'''set -o pipefail
+s=
+for c in "${1%.jsonl}"/subagents/*.jsonl "${1%.jsonl}"/subagents/workflows/*/*.jsonl; do
+  if [ -f "$c" ]; then s=subagents; break; fi
+done
+echo "$s"
+n=$(wc -l < "$1") || exit 3
+{ echo; echo; head -n "$((n))" "$1" |
+  LC_ALL=C awk -v c="$2" -v p="$3" '/"type": ?"(user|assistant)"/ || /"queued_command"/ || /"compact_boundary"/ {
+    if (length($0) > c + 0) print NR " " p length($0); else print NR " " $0 }'
+} | tail -c "$4"
+'''
+
+# Runs in a process of its own: Python's `re` cannot be interrupted and holds the GIL, so a pattern that
+# backtracks without end would stop all of Hermes; a process can be killed. In: [pattern, texts]; out: the
+# start of the first match per text (null: none), or {"error"} for a pattern that does not compile.
+_GREP = r"""
+import json, re, sys
+pattern, texts = json.loads(sys.stdin.buffer.read())
+try:
+    find = re.compile(pattern, re.IGNORECASE | re.MULTILINE).search
+except (re.error, OverflowError, RecursionError) as exc:
+    out = {"error": str(exc)}
+else:
+    out = [m.start() if m else None for m in map(find, texts)]
+sys.stdout.write(json.dumps(out))
+"""
+
+
+class PatternError(ValueError):
+    """The pattern of a search is invalid or takes too long."""
+
+
+def _grep(pattern: str, texts: list[str]) -> list[int | None]:
+    """Where `pattern` first matches in each text, None where it does not."""
+    try:
+        done = subprocess.run([sys.executable, "-I", "-S", "-c", _GREP],
+                              input=json.dumps([pattern, texts]).encode("ascii"), capture_output=True,
+                              timeout=GREP_TIMEOUT_S, creationflags=_remote._no_window())
+    except subprocess.TimeoutExpired:   # run() has killed it
+        raise PatternError("grep took longer than %gs and was stopped; nothing was searched. Use a simpler pattern, "
+                           "without nested repeats such as (a+)+" % GREP_TIMEOUT_S) from None
+    except OSError as exc:
+        raise TranscriptError("cannot start the search: %s" % exc) from None
+    if done.returncode != 0:
+        raise TranscriptError("the search failed: %s" % (done.stderr.decode("utf-8", "replace").strip()[-300:]
+                                                         or "exit %d" % done.returncode))
+    found = json.loads(done.stdout)
+    if isinstance(found, dict):
+        raise PatternError("grep is no valid regex: %s" % found["error"])
+    return found
+
+
+def _time(value) -> datetime | None:
+    try:
+        when = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)   # Claude Code writes UTC
+
+
+def _plain(value) -> str:
+    """A JSON value as it reads, without JSON's escapes: a "key: value" line per field, a line per list item."""
+    if isinstance(value, dict):
+        return "\n".join(["%s: %s" % (k, _plain(v)) for k, v in value.items()])
+    if isinstance(value, list):
+        return "\n".join([_plain(v) for v in value])
+    return value if isinstance(value, str) else json.dumps(value)
+
+
+def _call_text(entry: dict) -> str:
+    """A tool call as text: its name, then its input."""
+    try:
+        value = json.loads(entry["input"])
+    except ValueError:
+        value = None
+    return "%s\n%s" % (entry["name"], _plain(value) if isinstance(value, (dict, list)) else entry["input"])
+
+
+def _searchable(numbered: list[tuple[int, str]]) -> tuple[list[dict], int]:
+    """The messages of the lines, texts whole: `line`, `time`, `kind`, `text`, `at` (its offset), `when` (the
+    datetime of its last part), and `tool`, `from`, `error` where they apply. A call and its results are one
+    message, at the call's line; a result whose call was not read is a tool_call of its own. And how many lines
+    are missing because they are nested too deeply to read."""
+    facts = {}
+    too_deep = 0
+
+    def items(raw: str, number: int) -> list[dict]:
+        nonlocal too_deep
+        try:
+            found = _line_items(raw, number)
+            for entry in found:
+                if entry["kind"] == "tool":
+                    entry["input"] = _call_text(entry)
+            if found and not raw.startswith(_CUT_LINE):
+                item = json.loads(raw)
+                facts[number] = (item.get("timestamp"), item.get("isApiErrorMessage") is True)
+        except RecursionError:   # one line must not end the search (as in k95)
+            too_deep += 1
+            return []
+        return found
+
+    out: list[dict] = []
+    calls: dict[str, dict] = {}
+    line = count = 0
+    for entry in _whole_entries(numbered, items):
+        kind, number = entry["kind"], entry["line"]
+        stamp, api_error = facts.get(number, (None, False))
+        when = _time(stamp)
+        if kind == "result":
+            text = "---\n" + entry["text"]   # no word of ours: a pattern would match it
+            call = calls.get(entry["toolUseId"])
+            if call is not None:
+                call["text"] += "\n" + text
+                call["when"] = when or call["when"]
+                if entry["isError"]:
+                    call["error"] = True
+                continue
+        elif kind == "tool":
+            text = entry["input"]   # name and input, from `items`
+        elif kind == "command":
+            text = "\n".join(t for t in (("%s %s" % (entry["name"], entry["args"])).rstrip(), entry.get("output")) if t)
+        elif kind == "bash":
+            text = "\n".join(t for t in ("! " + entry["command"], entry.get("output")) if t)
+        else:
+            text = entry["text"]
+        count = count + 1 if number == line else 0
+        line = number
+        message = {"line": number, "time": stamp if when else None,
+                   "kind": "tool_call" if kind in ("tool", "result") else kind, "text": text,
+                   "at": number * _PER_LINE + min(count, _PER_LINE - 1), "when": when}
+        if kind == "tool":
+            message["tool"] = "%s: %s" % (entry["name"], entry["summary"]) if entry["summary"] else entry["name"]
+            if entry["id"]:
+                calls[entry["id"]] = message
+        elif kind == "peer":
+            message["from"] = entry["from"]
+        if api_error or entry.get("isError"):
+            message["error"] = True
+        out.append(message)
+    return out, too_deep
+
+
+def _excerpt(text: str, cap: int, at: int | None = None) -> str:
+    """At most `cap` characters of the text and notes of what was left out: those around `at` (a match), or its
+    beginning and its end."""
+    if len(text) <= cap:
+        return text
+    if at is None:
+        half = cap // 2
+        return "%s\n[%d characters left out]\n%s" % (text[:half], len(text) - 2 * half, text[-half:])
+    begin = min(max(0, at - cap // 3), len(text) - cap)
+    after = len(text) - cap - begin
+    return (("[%d characters left out]\n" % begin if begin else "") + text[begin:begin + cap]
+            + ("\n[%d characters left out]" % after if after else ""))
+
+
+def _passages(messages: list[dict], hits: dict[int, int | None], context: int) -> list[list[dict]]:
+    """The hits (index -> where the pattern matched) with the messages around them, oldest first, as runs of
+    neighbours: contexts that meet are one run."""
+    shown = sorted({j for i in hits for j in range(max(0, i - context), min(len(messages), i + context + 1))})
+    runs: list[list[dict]] = []
+    last = None
+    for i in shown:
+        message = messages[i]
+        view = {k: message[k] for k in ("line", "time", "kind", "tool", "from", "error") if k in message}
+        if i in hits:
+            view["hit"] = True
+        view["text"] = _excerpt(message["text"], HIT_CAP if i in hits else CONTEXT_CAP, hits.get(i))
+        if last is None or i != last + 1:
+            runs.append([])
+        runs[-1].append(view)
+        last = i
+    return runs
+
+
+def search(remote: Remote, session: SessionInfo, *, grep: str | None = None, kind: str | None = None,
+           limit: int = SEARCH_HITS, since: datetime | None = None, offset: int | None = None) -> dict:
+    """The messages of the session's conversation that match all of `grep` (a Python regex, any case, ^ and $ at
+    line ends), `kind` (SEARCH_KINDS) and `since` (aware; a message with a part at or after it).
+
+    `{"matched", "passages", "searched": {"messages", "from", "complete"}, "next_offset"?, "note"?}`: the newest
+    `limit` hits (at most SEARCH_HITS, fewer when SEARCH_BUDGET is full), oldest first, with SEARCH_CONTEXT
+    messages around each when there is a pattern. `next_offset` is there when older hits exist; passed as `offset`
+    it gives those. It is a position in the file, so it stays right while the session writes on. `matched` counts
+    all hits, whatever `offset` says. `complete` is False, and `note` says why, when something in the range was
+    not searched; the steps of subagents never are, so any there are count, whatever `since` says. PatternError for
+    the pattern, TranscriptError when the transcript cannot be read."""
+    if grep is not None and len(grep) > PATTERN_CAP:
+        raise PatternError("grep is longer than %d characters" % PATTERN_CAP)
+    path = _transcript_path(session)
+    done = _remote.run(remote, ["bash", "-c", _SEARCH_LINES, "hccs", path, str(LINE_CAP), _CUT_LINE,
+                                str(SEARCH_BYTES)], cwd="~", timeout=SEARCH_READ_S)
+    if done.rc != 0:
+        raise TranscriptError("cannot read transcript of session %s on %s: %s"
+                              % (session.id, remote.host, done.err.strip() or "read failed"))
+    subagents, _, sent = done.out.partition("\n")
+    whole = sent.startswith("\n\n")
+    body = sent.partition("\n")[2]   # the first line may be the rest of one that was cut in two
+    numbered = []
+    for row in body.split("\n"):
+        number, _, raw = row.partition(" ")
+        if number.isdigit():
+            numbered.append((int(number), raw))
+    messages, too_deep = _searchable(numbered)
+    begins = next((m["when"] for m in messages if m["when"]), None)
+    kinds = SEARCH_KINDS[kind] if kind else None
+
+    def wanted(message: dict) -> bool:
+        if since is not None and message["when"] is not None and message["when"] < since:
+            return False
+        return message.get("error", False) if kind == "error" else kinds is None or message["kind"] in kinds
+
+    picked = [i for i, m in enumerate(messages) if wanted(m)]
+    found: dict[int, int | None] = dict.fromkeys(picked)
+    if grep is not None:
+        places = _grep(grep, [messages[i]["text"] for i in picked])
+        found = {i: at for i, at in zip(picked, places) if at is not None}
+    page = [i for i in found if offset is None or messages[i]["at"] < offset]
+    older = len(page)
+    page = page[-min(limit, SEARCH_HITS):]
+    while True:
+        passages = _passages(messages, {i: found[i] for i in page}, SEARCH_CONTEXT if grep is not None else 0)
+        if len(page) <= 1 or len(json.dumps(passages, ensure_ascii=False)) <= SEARCH_BUDGET:
+            break
+        page = page[1:]
+    notes = []
+    if not whole and (since is None or begins is None or begins >= since):
+        notes.append("Only the last %d MB of the conversation were searched%s; what is older was not searched and may "
+                     "hold matches." % (SEARCH_BYTES // (1024 * 1024),
+                                        ", from %s on" % begins.isoformat() if begins else ""))
+    unread = sum(1 for _number, raw in numbered if raw.startswith(_CUT_LINE))
+    if unread:
+        notes.append("%d transcript line%s over %d KB not read, so not searched."
+                     % (unread, " was" if unread == 1 else "s were", LINE_CAP // 1024))
+    if too_deep:
+        notes.append("%d transcript line%s nested too deeply to read, so not searched."
+                     % (too_deep, " was" if too_deep == 1 else "s were"))
+    if subagents:
+        notes.append("The steps of this session's subagents were not searched; only what they reported back is in the "
+                     "conversation.")
+    complete = not notes
+    if offset is not None and not page and found:
+        notes.append("No match lies before this offset.")
+    result = {"matched": len(found), "passages": passages,
+              "searched": {"messages": len(messages), "from": begins.isoformat() if begins else None,
+                           "complete": complete}}
+    if page and older > len(page):
+        result["next_offset"] = messages[page[0]]["at"]
+    if notes:
+        result["note"] = " ".join(notes)
+    return result
 
 
 def pick_target(entry: Entry, sessions: list[SessionInfo],

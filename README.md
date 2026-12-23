@@ -85,11 +85,19 @@ Talk to Hermes in your own words; these sentences are examples.
 
    > How is the session in webshop doing?
 
-5. **Send it a message.**
+5. **Look something up in its conversation.**
+
+   > Which test was red in the webshop session, and did it push?
+
+   Hermes searches the conversation instead of reading all of it: the last 8 MB, without the steps of
+   subagents, and it says when something was not searched. Tool input and output are shown as they are,
+   including any secret in them; Claude's thinking is never shown.
+
+6. **Send it a message.**
 
    > Tell the session in webshop to leave the database schema alone.
 
-6. **See what came in, and finish.**
+7. **See what came in, and finish.**
 
    > Is there anything new from my Claude Code sessions?
 

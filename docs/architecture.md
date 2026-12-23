@@ -515,6 +515,14 @@ taugt dafür nicht.
 Angesprochen wird die Sitzung wie bei `stop` und `remove`: über den Eintrag, `host` + `path` oder
 `host` + `session` (Kurz-ID, Name oder UUID; k51). Steht sie nicht in der Liste: `not_found`.
 
+**Suchen [Vorschlag, k136].** Mit `grep`, `kind`, `tail`, `since` oder `offset` sucht `result` im gezeigten Text der
+Unterhaltung statt nur die letzten Antworten zu geben: höchstens 20 Treffer, bei `grep` mit je zwei Nachrichten davor
+und danach, die neuesten zuerst. Ein festes `awk` am Rechner wirft Rauschen weg und schickt höchstens die letzten 8 MiB;
+das Muster verlässt Hermes nicht. Es läuft in einem eigenen Python-Prozess mit 10 s Frist, weil sich `re` nicht
+unterbrechen lässt. Was nicht durchsucht wurde, sagt die Antwort, auch wenn neben dem Transkript Unterhaltungen von
+Subagenten liegen: Deren Schritte liest die Suche nicht. Denken wird nie gezeigt; Geheimnisse stehen so offen da wie
+bisher bei `result`.
+
 ### 6.8 Eine fremde Sitzung verfolgen [Vorschlag, k39]
 
 Auftrag: Hub-Karte agent-developer k39 Punkt 2, gebaut auf k102 gegen Hermes v1.0.7 (k101). Eine

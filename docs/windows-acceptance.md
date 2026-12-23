@@ -1156,3 +1156,8 @@ Stand 2026-12-23. Unter Linux gebaut und getestet, unter Windows noch nicht gela
    Zusätzlich hinsehen: Blitzt etwas auf, die Uhrzeit notieren.
 5. Gegenprobe: dieselbe Zählung mit einer Sitzung auf einem anderen Rechner (etwa 12 `ssh.exe` je Minute). Blitzt es
    nur dort, liegt es am ssh-Start.
+
+### 11.3 Im Transkript suchen (k136)
+
+Hermes zu einer Sitzung auf `localhost` fragen: „Warum hat sie aufgehört?“, „Welcher Test war rot?“, „Hat sie gepusht?“
+Hermes soll `claude_sessions result` mit `grep` oder `kind` rufen und aus den Treffern antworten, ohne alles zu lesen.

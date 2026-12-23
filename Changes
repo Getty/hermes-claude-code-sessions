@@ -341,8 +341,12 @@ Revision history for hermes-claude-code-sessions
     says what is missing. claude_sessions open has the same 300 s over all
     hosts together; a host cut off or no longer asked is listed under errors.
     Not exercised on Windows.
-  - claude_sessions result takes host + session, as stop and remove do. Not
-    exercised on Windows.
+  - claude_sessions result takes host + session, as stop and remove do. With
+    grep, kind, tail, since or offset it searches the session's conversation
+    instead: at most 20 hits, newest first, with grep each with two messages
+    before and after. It covers the last 8 MB of the transcript, not the steps
+    of subagents, and the answer says what was not searched. Thinking is never
+    shown; secrets show as they do without a search. Not exercised on Windows.
   - All texts of the plugin are English: the approval dialog, tool errors and
     notes, inbox and wake texts, the permission judge's prompt and reasons,
     and the Sessions page's errors. There is no language setting; the shipped

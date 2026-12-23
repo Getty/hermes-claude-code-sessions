@@ -34,6 +34,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
@@ -796,14 +797,49 @@ def _deliver(args: dict, deps: Deps, settings: registry.Settings, host: Host, re
             handle.close()
 
 
+def _search_args(args: dict) -> dict:
+    """The filters of `result` as `transcript.search` takes them; empty without any (k136)."""
+    found: dict[str, Any] = {}
+    grep, kind, since = (_text(args, key, required=False) for key in ("grep", "kind", "since"))
+    if grep is not None:
+        found["grep"] = grep
+    if kind is not None:
+        if kind not in transcript.SEARCH_KINDS:
+            raise _rejected("kind %r is unknown; use one of %s" % (kind, list(transcript.SEARCH_KINDS)))
+        found["kind"] = kind
+    if since is not None:
+        try:
+            when = datetime.fromisoformat(since)
+        except ValueError:
+            when = None
+        if when is None or when.tzinfo is None:  # no zone: the user's, the host's or UTC? never guessed
+            raise _rejected("since must be an ISO 8601 time with its zone, such as 2026-12-23T10:00:00+01:00 or "
+                            "2026-12-23T09:00:00Z, not %r" % since)
+        found["since"] = when
+    for key, name in (("tail", "limit"), ("offset", "offset")):
+        value = args.get(key)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+            raise _rejected("%s must be a positive number, not %r" % (key, value))
+        found[name] = value
+    return found
+
+
 def _sessions_result(args: dict, deps: Deps) -> dict:
     if not (args.get("entry") or args.get("path") or (args.get("host") and args.get("session"))):
         raise _rejected("give entry, host + path or host + session")
+    search = _search_args(args)
     host, remote, short_id, target = _managed(args, deps, look_up=True)
     if target is None:
         raise _not_found("no session %r on %s" % (short_id, host.alias))
-    replies = transcript.read_result(remote, target)
-    return {"status": "ok", "host": host.alias, "id": target.id, "name": target.name, "replies": replies}
+    found = {"status": "ok", "host": host.alias, "id": target.id, "name": target.name}
+    if not search:
+        return {**found, "replies": transcript.read_result(remote, target)}
+    try:
+        return {**found, **transcript.search(remote, target, **search)}
+    except transcript.PatternError as exc:
+        raise _rejected(str(exc)) from None
 
 
 def _session_line(host: str, short_id: str, name: str | None, cwd: str | None) -> str:
@@ -1264,8 +1300,9 @@ SCHEMAS: dict[str, dict] = {
         "trust yet or with project MCP servers waiting for approval needs confirm. send: send a message "
         "with its basis to the session running there and wait briefly for its reply; starts nothing "
         "(no_session). "
-        "result: the session's last replies. result, stop and remove also take host+session without a "
-        "path. stop: stop it. remove: delete it and its worktree "
+        "result: the session's last replies; with grep, kind, tail, since or offset it searches its whole "
+        "conversation instead (why did it stop, which test failed). result, stop and remove also take "
+        "host+session without a path. stop: stop it. remove: delete it and its worktree "
         "(needs confirm). open: find a project folder by name on all hosts. follow: report a running "
         "session Hermes did not start (its finish, a question, a hang) to this conversation, only when "
         "the user asks; its permissions stay with its starter. unfollow: stop those reports. list says "
@@ -1290,6 +1327,16 @@ SCHEMAS: dict[str, dict] = {
                  "description": "start: the folder's project MCP servers that wait for approval: enable "
                                 "(default) or disable; used with confirm"},
          "project": {"type": "string", "description": "open: folder name"},
+         "grep": {"type": "string", "description": "result: Python regex, any case, over the messages' text; hits "
+                                                   "come with the messages around them"},
+         "kind": {"type": "string", "enum": list(transcript.SEARCH_KINDS),
+                  "description": "result: only these messages (error: failed tool calls, API errors)"},
+         "tail": {"type": "integer", "description": "result: only the newest N matches (at most %d)"
+                                                    % transcript.SEARCH_HITS},
+         "since": {"type": "string", "description": "result: only from this time on, ISO 8601 with zone "
+                                                    "(2026-12-23T09:00:00Z)"},
+         "offset": {"type": "integer", "description": "result: next_offset of the last answer, for older matches; "
+                                                      "same other arguments"},
          "confirm": _CONFIRM}),
     "claude_inbox": _schema(
         "claude_inbox",
