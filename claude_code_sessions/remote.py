@@ -411,10 +411,15 @@ def _time_left(remote: Remote, timeout: float) -> float:
 def _call(remote: Remote, cmd: list[str], data: bytes | None, timeout: float):
     timeout = _time_left(remote, timeout)
     # Binary mode: in text mode Popen on Windows writes every "\n" of the input as "\r\n".
+    # stderr is a file: Windows' own ssh.exe never ends after a failure of its own when it is a pipe (k161).
     try:
-        return subprocess.run(
-            cmd, input=data, capture_output=True, timeout=timeout,
-            stdin=None if data is not None else subprocess.DEVNULL, creationflags=_no_window())
+        with tempfile.TemporaryFile() as err:
+            done = subprocess.run(
+                cmd, input=data, stdout=subprocess.PIPE, stderr=err, timeout=timeout,
+                stdin=None if data is not None else subprocess.DEVNULL, creationflags=_no_window())
+            err.seek(0)
+            done.stderr = err.read()
+            return done
     except subprocess.TimeoutExpired:  # run() has already killed the child
         raise RemoteError(remote.host, "timeout", "no answer within %gs" % round(timeout, 1)) from None
     except OSError as exc:  # missing, not executable, no program for Windows (WinError 193), ... (k126)
@@ -633,6 +638,9 @@ def spawn(remote: Remote, argv: list[str], *, cwd: str | None = None) -> subproc
 
     That holds for iteration, `readline`, `read` and `readlines`. `communicate()` is not
     supported: it reads the raw pipe and would return the login output and the marker.
+
+    `proc.stderr` is a binary temporary file, not a pipe (k161, see `_call`). It shares its position
+    with the process: seek and read it only once the process has ended, then close it.
     """
     marker = _new_marker()
     if remote.os == "windows":
@@ -641,11 +649,17 @@ def spawn(remote: Remote, argv: list[str], *, cwd: str | None = None) -> subproc
     else:
         cmd = _command_line(remote, argv, cwd, marker)
     try:
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True,
-                                encoding="utf-8", errors="replace", creationflags=_no_window())
+        err = tempfile.TemporaryFile()
+        try:
+            proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=err, text=True,
+                                    encoding="utf-8", errors="replace", creationflags=_no_window())
+        except BaseException:
+            err.close()
+            raise
     except OSError as exc:  # missing, not executable, no program for Windows (WinError 193), ... (k126)
         raise _start_failed(remote, exc) from None
+    proc.stderr = err
     proc.stdout = _MarkedStream(proc.stdout, marker)
     if remote.os == "windows":
         proc.stdout = _TrailerStream(proc.stdout, marker)

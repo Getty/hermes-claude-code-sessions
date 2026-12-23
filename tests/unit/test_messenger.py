@@ -26,8 +26,8 @@ Decisions of the test writer (not of the maintainer):
   by hand from fixture events; the failed result's shape (`{"success":false,...}` plus
   `is_error: true`) was not observed.
 - Two tests beyond the brief's list drive start_delivery through tests/fake_ssh with a fake
-  messenger that replays the fixture: stderr must be drained while waiting (k5 review: spawn
-  opens stderr as a pipe), and the handle must close itself after timeout_s with reply None and
+  messenger that replays the fixture: much stderr must not hold the messenger up (k5 review; spawn
+  gives it a file, k161), and the handle must close itself after timeout_s with reply None and
   leave no messenger process behind (Prüf-Schwerpunkt 2).
 
 Fix round 1 (review task-9-review.md M1, M3; the rules are the coordinator's, the test shapes mine):
@@ -317,10 +317,10 @@ def make_remote():
     return remote_mod().Remote(host=HOST, ssh=FAKE_SSH_WORDS)
 
 
-def test_delivery_reads_stderr_while_waiting(fake_bote, monkeypatch):
+def test_much_stderr_does_not_hold_the_delivery_up(fake_bote, monkeypatch):
     m = messenger_mod()
     monkeypatch.setenv("FAKE_BOTE_UPTO", str(len(events())))
-    monkeypatch.setenv("FAKE_BOTE_STDERR_KB", "512")  # far beyond a pipe buffer
+    monkeypatch.setenv("FAKE_BOTE_STDERR_KB", "512")  # far beyond a pipe buffer; stderr is a file (k161)
 
     handle = m.start_delivery(make_remote(), TARGET, MESSAGE, command=fake_bote["command"], timeout_s=30)
     try:
@@ -329,7 +329,7 @@ def test_delivery_reads_stderr_while_waiting(fake_bote, monkeypatch):
         fake_bote["started"].extend(c["pid"] for c in bote_calls(fake_bote["log"]))
         closed = handle.close()
 
-    assert delivery is not None, "no result within 15 s: is stderr read while waiting?"
+    assert delivery is not None, "no result within 15 s: does the messenger block on its stderr?"
     assert delivery.sent is True
     assert delivery.reply == m.Reply(name=TARGET, body="PONG", msg_id=REPLY_MSG_ID)
     assert delivery.error is None

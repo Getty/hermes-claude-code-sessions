@@ -3,8 +3,9 @@
 `start_delivery` starts the messenger on the target's host through the ssh layer
 (`remote.spawn`), writes one instruction to its stdin -- SendMessage to the target with exactly
 the message, then notify_when_idle on the target -- and reads its stream-json output in a thread
-that feeds a `StreamWatch`. A second thread drains stderr, so a chatty messenger or ssh never
-blocks on a full pipe. The handle closes itself on the target's reply, on an idle notice, when
+that feeds a `StreamWatch`. stderr goes to a temporary file, so a chatty messenger or ssh never
+blocks on it; its end is read once the process has ended. The handle closes itself on the
+target's reply, on an idle notice, when
 the messenger's first turn ends (`result`) without a confirmed send (then `sent` is False), when
 the messenger's output ends, or after `timeout_s`. A failed SendMessage alone does not close it:
 the messenger may retry in the same turn. Closing means closing stdin (`claude -p` ends on EOF),
@@ -40,6 +41,7 @@ Known limits:
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import subprocess
 import threading
@@ -59,7 +61,7 @@ CLOSE_WAIT_S = 5.0
 KILL_WAIT_S = 2.0
 # How long close() waits for the exit code of a messenger whose output has ended.
 EXIT_WAIT_S = 1.0
-# How much of the messenger's stderr is kept for an error message.
+# How much of the end of the messenger's stderr, in bytes, is read for an error message.
 STDERR_KEEP = 4000
 
 
@@ -219,11 +221,9 @@ class DeliveryHandle:
         self._events = False              # a stream-json event was read
         self._own_exit: int | None = None  # the exit code when it ended before close() did anything
         self._delivery: Delivery | None = None
-        self._stderr: list[str] = []
-        self._readers = [threading.Thread(target=self._read_stdout, daemon=True),
-                         threading.Thread(target=self._read_stderr, daemon=True)]
-        for t in self._readers:
-            t.start()
+        self._stderr = ""
+        self._reader = threading.Thread(target=self._read_stdout, daemon=True)
+        self._reader.start()
         threading.Thread(target=self._supervise, args=(timeout_s,), daemon=True).start()
 
     def _read_stdout(self):
@@ -250,11 +250,11 @@ class DeliveryHandle:
             self._finish.set()
 
     def _read_stderr(self):
+        """Keep the end of stderr and close it. It is a file (k161, `remote.spawn`): only for an ended process."""
         try:
-            for line in self._proc.stderr:
-                self._stderr.append(line)
-                while sum(map(len, self._stderr)) > STDERR_KEEP and len(self._stderr) > 1:
-                    self._stderr.pop(0)
+            with self._proc.stderr as err:
+                err.seek(max(0, err.seek(0, os.SEEK_END) - STDERR_KEEP))
+                self._stderr = _remote._decode(err.read())
         except (OSError, ValueError):
             pass
 
@@ -295,8 +295,8 @@ class DeliveryHandle:
                 except subprocess.TimeoutExpired:
                     self._proc.kill()
                     self._proc.wait()
-            for t in self._readers:
-                t.join(1.0)
+            self._reader.join(1.0)
+            self._read_stderr()
             with self._feed_lock:
                 self._delivery = self._result()
             self._closed.set()
@@ -321,7 +321,7 @@ class DeliveryHandle:
             rc = self._proc.returncode
             if rc:
                 error += " (exit %d)" % rc
-            err = "".join(self._stderr).strip()
+            err = self._stderr.strip()
             if err:
                 error += ": " + err[-500:]
         if watch.stray:

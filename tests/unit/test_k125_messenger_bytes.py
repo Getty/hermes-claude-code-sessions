@@ -9,6 +9,7 @@ import io
 import json
 import subprocess
 import sys
+import tempfile
 
 CHILD = "import sys; open(sys.argv[1], 'wb').write(sys.stdin.buffer.readline() + sys.stdin.buffer.read(0))"
 
@@ -21,8 +22,10 @@ def test_the_user_line_ends_with_lf_only(tmp_path, monkeypatch):
     started = []
 
     def spawn(remote, argv, **kwargs):
+        err = tempfile.TemporaryFile()   # as `remote.spawn` gives it: stderr is a binary file (k161)
         proc = subprocess.Popen([sys.executable, "-c", CHILD, str(received)], stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
+                                stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8")
+        proc.stderr = err
         proc.stdin = io.TextIOWrapper(proc.stdin.detach(), encoding="utf-8", errors="replace", newline="\r\n")
         started.append(proc)
         return proc

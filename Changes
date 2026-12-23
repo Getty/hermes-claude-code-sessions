@@ -360,3 +360,6 @@ Revision history for hermes-claude-code-sessions
     check_in (5 to 720 minutes) on start or follow reports how it stands, once
     or with check_in_repeat repeatedly, for at most 12 hours. Not exercised on
     Windows.
+  - With Windows' own ssh.exe, a refused login, a refused connection or an
+    unknown host name is reported at once as auth or unreachable, not after
+    the whole wait as a timeout.

@@ -21,6 +21,7 @@ import importlib
 import json
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import replace
 
@@ -181,8 +182,10 @@ def test_the_real_handle_says_when_its_send_is_confirmed():
               "sys.stdout.write(%r)\n"
               "sys.stdout.flush()\n"
               "sys.stdin.read()\n" % "".join(json.dumps(e) + "\n" for e in events_of_a_send))
+    err = tempfile.TemporaryFile()   # as `remote.spawn` gives it: stderr is a binary file (k161)
     proc = subprocess.Popen([sys.executable, "-I", "-c", script], stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                            stdout=subprocess.PIPE, stderr=err, text=True)
+    proc.stderr = err
     handle = messenger.DeliveryHandle(proc, messenger.StreamWatch("beta", "Hallo"), 30)
     try:
         assert not getattr(handle, "sent", False), "confirmed before the messenger did anything"
