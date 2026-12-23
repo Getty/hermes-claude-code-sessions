@@ -878,6 +878,40 @@ des Gateways, und sie erreichen jede Sitzung auf jedem Host. Oder braucht es ein
 Profil, das die Sitzung gestartet hat, oder eine Bestätigung im Dialog? Hermes bietet dafür keine Rechte pro Route
 (gelesen).
 
+### 8f.9 Spalte neben dem Chat und Statuszeile (k159)
+
+Am Pin v1.0.7 (`364f6582`) gelesen; Einrasten, Ziehen, Neuladen, Ausblenden und Wiederholen mit der Webapp des Pins unter
+Linux ausgeführt (neue und klassische Oberfläche, erfundene Daten). Nicht im echten Desktop, nicht unter Windows.
+`S/` = `D/components/pane-shell/tree/`.
+
+- **Bereiche:** `PANES_AREA = 'panes'`, `STATUSBAR_AREAS.right = 'statusBar.right'` (`D/sdk/areas.ts:5-6`),
+  `PALETTE_AREA = 'palette'` (`D/app/command-palette/contrib.ts:13`, Nutzlast `:16-34`).
+- **Ein fehlender SDK-Name bricht das Laden der ganzen Datei:** Der Lader baut aus den vorhandenen SDK-Namen ein
+  ES-Modul (`D/sdk/runtime.ts:43-58`); ein Import, den dieses nicht exportiert, ist ein Fehler beim Binden. Bereiche, die
+  ein älteres Desktop nicht haben muss, stehen deshalb als Zeichenkette im Plugin (ein unbekannter Bereich wird nur
+  nicht gezeichnet), neuere Glieder von `host` werden erst beim Gebrauch gesucht. `Codicon`, `Tip`, `host`, `revealPane`
+  und `uncloseable` gibt es schon in v0.23.6 (mit `git show v0.23.6:…` nachgesehen).
+- **Kennung der Spalte:** `<Plugin-Kennung>:<id>` (`D/contrib/plugin.ts`, `createPluginContext`).
+- **Platz:** `dock: { pane: 'workspace', pos: 'right' }`; eine `width` macht die Spalte fest breit, `minWidth` und
+  `maxWidth` begrenzen das Ziehen (`S/renderer/track-model.ts:43-57`). Aufgenommen wird sie einmal; danach gilt der
+  gespeicherte Baum (`S/store.ts:1355-1376`, `:1481`).
+- **`placement: 'main'`, nicht `'right'`:** `'right'` ist die rechte Seitenleiste der App, die mit allem darin aus- und
+  eingeblendet wird und geschlossen startet. Hermes' eigene Spalte „Scheduled jobs" macht es genauso
+  (`D/plugins/hermes-bots/plugin.tsx:563-598`).
+- **Schließen schaltet das Plugin ab:** „Close" an der einzigen Spalte eines Plugins ruft `setPluginEnabled(id, false)`
+  (`S/store.ts:969-1008`; SDK-Doku „Panes"), damit verschwände auch die Seite. Mit `uncloseable: true` bietet die App kein
+  „Close" an (`S/renderer/tree-group.tsx:879`, `:907`). Das eigene X nimmt den Beitrag zurück (der Disposer von
+  `ctx.register`) und merkt es sich in `ctx.storage`; der Platz bleibt im Baum, so dass die Spalte dort und so breit
+  wiederkommt, wie sie war.
+- **`host.revealPane(id)`** holt sie nach vorn und klappt ihre Zone auf (`D/sdk/index.ts:1226-1235`, `S/store.ts:1179`);
+  nur auf einen Klick. `host.undismissPane` wird nicht gebraucht.
+- **Statuszeile:** ein Beitrag mit `render` besitzt seinen Platz (`D/app/contrib/panes.tsx:190-211`). Die neue Oberfläche
+  zeigt die Leiste nur unter „Advanced" und wenn sie offen ist (`D/app/redesign/portal-status-bar.tsx:184-204`), sonst
+  stehen die Einträge im „System"-Popover; darum gibt es daneben den Eintrag in der Befehlspalette. Die SDK-Doku (`:110`)
+  sagt noch, die neue Oberfläche habe keine Statuszeile; der Code am Pin hat sie.
+- **Socket mit Parameter:** `ctx.socket('/events?…')` reicht die Abfrage durch (`D/api/plugins.ts:138-171`,
+  auch beim nativen Weg `:151`); Hermes' Kanban nutzt es ebenso.
+
 ## 8g. Umbenennung in `claude-code-sessions` (k129, Teil 1 von k128)
 
 Am Pin v1.0.7 (`364f6582`) gelesen; "ausgeführt" heißt hier: die Contract-Tests unter `tests/contract/` liefen mit dem

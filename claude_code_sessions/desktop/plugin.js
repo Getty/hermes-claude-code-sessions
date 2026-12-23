@@ -1,17 +1,20 @@
 // Claude Code Sessions: one page in Hermes Desktop and the Webapp with every Claude Code session on every
 // registered host (cards k106, k141, k142; docs/architecture.md 6.9 and 6.11; SDK at the pin:
-// docs/hermes-interfaces.md 8f.6).
+// docs/hermes-interfaces.md 8f.6), a column beside the chat with those that wait and those that work, and their
+// number in the status bar (card k159; 8f.9).
 //
 // Loaded uncompiled by Desktop's plugin loader: imports only '@hermes/plugin-sdk', 'react' and
 // 'react/jsx-runtime', no JSX syntax. Looks come from Hermes: SDK components, Tailwind classes that Hermes
 // itself ships (a class it does not use is not in its CSS and does nothing) and, for the rest, inline styles
 // on its theme variables. `--portal-*` exist only in the redesigned shell, so each has a fallback.
 //
-// Data. Nothing runs until the page is open: `register` only adds the page and its sidebar entry. The
-// mounted page opens `ctx.socket('/events')` (the backend pushes the whole overview once, then on every
-// change, and repeats the latest one after 10 s without a frame) and asks `ctx.rest('/overview')` at once
-// and then on a 15 s tick whenever no frame came in the last 30 s, because a socket is a no-op on an OAuth
-// remote and can drop for good. Unmounting lets go of the socket and every timer.
+// Data (createFeed). Nothing runs until something is on screen: `register` only adds the parts. Page, column and
+// status bar item share one feed: it opens `ctx.socket('/events')` (the backend pushes the whole overview once,
+// then on every change, and repeats the latest one after 10 s without a frame) and asks `ctx.rest('/overview')`
+// at once and then on a 15 s tick whenever no frame came in the last 30 s, because a socket is a no-op on an OAuth
+// remote and can drop for good. The last one to leave lets go of the socket and every timer. The column and the
+// status bar item are there all day: without the page the feed asks with `?view=standby`, and the backend then
+// asks the hosts less often while nothing changes.
 //
 // Overview (OverviewPage): per host a section with a grid of tiles, one button per session, sorted by what
 // needs the reader first; a filter All / Needs you / Working.
@@ -27,12 +30,21 @@
 // posts, with `confirm: true`; a question of the session (AskUserQuestion) is answered, never allowed (k55);
 // followed and foreign sessions get no answer controls, their requests stay with their starter (k46).
 //
+// The column (Column): the sessions that wait for an approval or an answer, with the same Allow and Deny as in the
+// session view for those this Hermes started, then the working ones. A click opens a session on the page. It never
+// opens itself. Its own X hides it, which is remembered; the status bar item and the command palette bring it back.
+// The app's Close is switched off for it (`uncloseable`), since on a plugin's only pane that switches the whole
+// plugin off (Hermes v1.0.7, components/pane-shell/tree/store.ts:981-1005).
+//
 // Everything a session or a host reports (name, folder, state, errors, the transcript, a reply, a permission
 // request) is content, not markup: React text children or plain string props only, never HTML, Markdown, a
 // link or an image.
+// Every name here must be in the oldest supported Desktop too (v0.23.6): one that is missing keeps the whole file from
+// loading. Newer members of `host` are looked up when they are used, area ids that need not be there are literals.
 import {
   Badge,
   Button,
+  Codicon,
   ConfirmDialog,
   DisclosureCaret,
   EmptyState,
@@ -46,7 +58,9 @@ import {
   SegmentedControl,
   Skeleton,
   StatusDot,
-  Textarea
+  Textarea,
+  Tip,
+  host as app
 } from '@hermes/plugin-sdk'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
@@ -56,6 +70,10 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 // (pinned Hermes apps/desktop/src/api/plugins.ts:115, plugins-store.ts:49,76-80).
 const ID = 'claude-code-sessions'
 const PATH = '/claude-sessions'
+const NAME = 'Claude Code Sessions'
+const ICON = 'server-process'
+const COLUMN = 'column' // the pane's id; Hermes puts the plugin's before it
+const HIDDEN_KEY = 'columnHidden' // in ctx.storage: the reader has hidden the column
 const POLL_MS = 15000 // the fallback's tick
 const QUIET_MS = 30000 // no frame for longer than this: the socket is gone, the fallback asks
 const AGE_TICK_MS = 30000 // the ages move on between frames, which come only on a change
@@ -105,7 +123,7 @@ const QUIET = 'text-xs text-muted-foreground'
 const FAILURE = 'whitespace-pre-wrap break-words text-sm text-destructive'
 const PAGE_TOP = 'var(--portal-page-top, 1rem)'
 // The session view's column, centred in the page; the conversation scrolls over the page's whole width.
-const COLUMN = {
+const MIDDLE = {
   boxSizing: 'border-box',
   width: '100%',
   maxWidth: 'calc(50rem + 2 * var(--page-content-inset, 1rem))',
@@ -209,6 +227,125 @@ function signature(session) {
   if (!session) return ''
   const { ageS: _age, ...shown } = session
   return JSON.stringify(shown)
+}
+
+/** The open permission requests of a session, or of a host, that can be answered here ({ request_id, host, session,
+ *  tool_name }); none from a backend that does not send them. */
+function requestsOf(data, host, id) {
+  if (!data || !Array.isArray(data.requests)) return []
+  return data.requests.filter(p => isRequest(p) && p.host === host && (id === undefined || p.session === id))
+}
+const stampOf = requests => requests.map(p => p.request_id).join('\n')
+
+/** What the page needs to open a session. */
+const toOpen = (host, s) => ({ host, id: text(s.id), name: text(s.name), folder: text(s.folder) })
+
+const NOTHING_YET = { data: null, error: null, skew: Infinity }
+
+/** The one source of the page, the column and the status bar item. `join(isPage, onChange)` returns what leaves again:
+ *  the socket and the timers run while somebody is in, as a page's while one of them is the page. `view()` is what
+ *  came last, there at once for who joins later. */
+function createFeed(ctx) {
+  const members = new Set()
+  let view = NOTHING_YET
+  let running = null // { isPage, stop }
+  let stopped = false
+  let wanted = null // the session the page is to open (toOpen)
+
+  const tell = () => [...members].forEach(m => m.onChange())
+  const show = next => {
+    view = next
+    tell()
+  }
+
+  const start = isPage => {
+    const as = isPage ? '' : '?view=standby'
+    let gone = false
+    let frames = 0 // valid frames so far
+    let lastFrame = 0 // Date.now() of the last valid frame
+    const take = data => {
+      if (gone || !isOverview(data)) return false
+      // `skew`: this clock minus the backend's, at the least delay seen. Ages count from `generatedAt` with it, so a
+      // frame that repeats older data, or arrives late, never turns them back (k112).
+      show({ data, error: null, skew: Math.min(view.skew, Date.now() - data.generatedAt) })
+      return true
+    }
+    const poll = () => {
+      if (frames && Date.now() - lastFrame <= QUIET_MS) return // the socket carries the data
+      const seen = frames
+      ctx.rest(`/overview${as}`).then(
+        data => {
+          if (frames === seen) take(data) // a frame since is newer
+        },
+        err => {
+          if (!gone && frames === seen) show({ ...view, error: errorText(err) })
+        }
+      )
+    }
+    const stopPolling = ctx.setInterval(poll, POLL_MS)
+    const closeSocket = ctx.socket(`/events${as}`, data => {
+      if (take(data)) {
+        frames += 1
+        lastFrame = Date.now()
+      }
+    })
+    const stopTick = ctx.setInterval(tell, AGE_TICK_MS)
+    poll()
+    return {
+      isPage,
+      stop: () => {
+        gone = true
+        closeSocket()
+        stopPolling()
+        stopTick()
+      }
+    }
+  }
+
+  const adjust = () => {
+    const isPage = [...members].some(m => m.isPage)
+    if (running && members.size && !stopped && running.isPage === isPage) return
+    running?.stop()
+    running = null
+    if (members.size && !stopped) running = start(isPage)
+    else view = NOTHING_YET // nobody keeps it up to date
+  }
+
+  return {
+    view: () => view,
+    join: (isPage, onChange) => {
+      const member = { isPage, onChange }
+      members.add(member)
+      adjust()
+      return () => {
+        members.delete(member)
+        adjust()
+      }
+    },
+    /** The plugin unloads. */
+    stop: () => {
+      stopped = true
+      adjust()
+    },
+    wanted: () => wanted,
+    want: session => {
+      wanted = session
+      if (session) tell()
+    }
+  }
+}
+
+/** The feed's view for a component, with `since`: the seconds since the backend made it. */
+function useFeed(feed, isPage) {
+  const [, draw] = useState(0)
+  useEffect(() => {
+    const again = () => draw(n => n + 1)
+    const leave = feed.join(isPage, again)
+    again() // what came between the first render and now
+    return leave
+  }, [feed, isPage])
+  const { data, error, skew } = feed.view()
+  return { data, error, since: data ? Math.max(0, (Date.now() - skew - data.generatedAt) / 1000) : 0 }
 }
 
 const isText = v => typeof v === 'string'
@@ -876,7 +1013,7 @@ function Conversation({ ctx, host, id, session }) {
     style: { ...GUTTER, minHeight: '7.5rem' },
     children: jsxs('div', {
       className: 'flex min-w-0 flex-col gap-6 py-6',
-      style: COLUMN,
+      style: MIDDLE,
       children: [
         !loaded && !error ? jsx(Loader, { className: 'size-12 self-center', label: 'Reading the conversation' }) : null,
         next
@@ -1263,36 +1400,49 @@ function answered(data) {
   throw new Error(said || 'This request is no longer waiting.')
 }
 
-/** The open permission requests of an own session, with Allow (asks first) and Deny. */
-function Requests({ ctx, host, id, session }) {
+/** The hold on Deny and Answer after something moved: `moved()` starts it, `isHeld()` says whether it is on. */
+function useHold(ctx) {
+  const movedAt = useRef(null) // when something moved last, until the hold is over
+  const endHold = useRef(() => {}) // cancels the timer that ends it
+  const [, draw] = useState(0)
+  useEffect(() => () => endHold.current(), [])
+  return {
+    isHeld: () => {
+      const passed = movedAt.current === null ? MOVED_MS : Date.now() - movedAt.current
+      return passed >= 0 && passed < MOVED_MS // below 0: the clock was set back
+    },
+    moved: () => {
+      movedAt.current = Date.now()
+      endHold.current()
+      endHold.current = ctx.setTimeout(() => {
+        movedAt.current = null
+        draw(n => n + 1)
+      }, MOVED_MS)
+      draw(n => n + 1)
+    }
+  }
+}
+
+/** The open permission requests of an own session, with Allow (asks first) and Deny. `stamp` changes when the backend
+ *  knows of another request, so the list is read again. `shared`: the hold of a view with several of these lists,
+ *  where each one that changes moves the others. */
+function Requests({ ctx, host, id, session, stamp = '', shared = null }) {
   const [list, setList] = useState([])
   const [readError, setReadError] = useState(null) // of the last read: gone with the next good one
   const [error, setError] = useState(null) // of the last answer: stays until the next action
   const [allowing, setAllowing] = useState(null) // the request the Allow dialog is for
   const [answering, setAnswering] = useState(null) // request_id of a Deny in flight
   const reader = useRef(null)
-  const sig = signature(session)
+  const sig = signature(session) + stamp
   const seen = useRef(sig)
   const ids = useRef(null) // the requests shown, in order; null before the first answer
-  const movedAt = useRef(null) // when that list changed last, until the hold on Deny is over
-  const endHold = useRef(() => {}) // cancels the timer that ends it
-  const [, setHolds] = useState(0)
-  const isHeld = () => {
-    const passed = movedAt.current === null ? MOVED_MS : Date.now() - movedAt.current
-    return passed >= 0 && passed < MOVED_MS // below 0: the clock was set back
-  }
+  const own = useHold(ctx)
+  const { isHeld, moved } = shared ?? own
   const show = next => {
     const now = next.map(p => p.request_id)
     const before = ids.current
     ids.current = now
-    if (before !== null && (before.length !== now.length || before.some((v, i) => v !== now[i]))) {
-      movedAt.current = Date.now()
-      endHold.current()
-      endHold.current = ctx.setTimeout(() => {
-        movedAt.current = null
-        setHolds(n => n + 1)
-      }, MOVED_MS)
-    }
+    if (before === null ? shared && now.length : before.length !== now.length || before.some((v, i) => v !== now[i])) moved()
     setList(next)
   }
 
@@ -1332,7 +1482,6 @@ function Requests({ ctx, host, id, session }) {
     return () => {
       r.gone = true
       reader.current = null
-      endHold.current()
     }
   }, [ctx, host, id])
 
@@ -1546,12 +1695,12 @@ function Band({ className, children }) {
   return jsx('div', {
     className: 'shrink-0 overflow-hidden',
     style: GUTTER,
-    children: jsxs('div', { className, style: COLUMN, children })
+    children: jsxs('div', { className, style: MIDDLE, children })
   })
 }
 
 /** One session: header and message box stay, the conversation between them scrolls. */
-function SessionPage({ ctx, open, session, since, onBack }) {
+function SessionPage({ ctx, open, session, stamp, since, onBack }) {
   const back = useRef(null)
   useEffect(() => back.current.focus(), []) // the row that held the focus is gone
   const shown = session || open
@@ -1577,7 +1726,7 @@ function SessionPage({ ctx, open, session, since, onBack }) {
         children: jsx(AttachCommand, { ...at, session })
       })
     : session && session.tracking === 'own'
-      ? jsx(Requests, { ...at, session })
+      ? jsx(Requests, { ...at, session, stamp })
       : null
   return jsxs(Surface, {
     className: 'flex flex-col overflow-y-auto',
@@ -1613,55 +1762,19 @@ function SessionPage({ ctx, open, session, since, onBack }) {
   })
 }
 
-function SessionsPage({ ctx }) {
-  // `skew`: this clock minus the backend's, at the least delay seen. Ages count from `generatedAt` with it, so a
-  // frame that repeats older data, or arrives late, never turns them back (k112).
-  const [view, setView] = useState({ data: null, error: null, skew: Infinity })
-  const [, setTick] = useState(0)
+function SessionsPage({ ctx, feed }) {
+  const { data, error, since } = useFeed(feed, true)
   const [filter, setFilter] = useState('all')
-  const [open, setOpen] = useState(null) // { host, id, name, folder } of the session shown, or null
+  const [open, setOpen] = useState(feed.wanted) // { host, id, name, folder } of the session shown, or null
   const [cameFrom, setCameFrom] = useState(null) // `open` of the session shown before
-
+  // A session chosen in the column, also while the page is already there.
   useEffect(() => {
-    let gone = false
-    let frames = 0 // valid frames so far
-    let lastFrame = 0 // Date.now() of the last valid frame
-    const take = data => {
-      if (gone || !isOverview(data)) return false
-      setView(v => ({ data, error: null, skew: Math.min(v.skew, Date.now() - data.generatedAt) }))
-      return true
-    }
-    const poll = () => {
-      if (frames && Date.now() - lastFrame <= QUIET_MS) return // the socket carries the page
-      const seen = frames
-      ctx.rest('/overview').then(
-        data => {
-          if (frames === seen) take(data) // a frame since is newer
-        },
-        err => {
-          if (!gone && frames === seen) setView(v => ({ ...v, error: errorText(err) }))
-        }
-      )
-    }
-    const stopPolling = ctx.setInterval(poll, POLL_MS)
-    const closeSocket = ctx.socket('/events', data => {
-      if (take(data)) {
-        frames += 1
-        lastFrame = Date.now()
-      }
-    })
-    const stopTick = ctx.setInterval(() => setTick(n => n + 1), AGE_TICK_MS)
-    poll()
-    return () => {
-      gone = true
-      closeSocket()
-      stopPolling()
-      stopTick()
-    }
-  }, [ctx])
+    const wanted = feed.wanted()
+    if (!wanted) return
+    feed.want(null)
+    setOpen(wanted)
+  })
 
-  const { data, error, skew } = view
-  const since = data ? Math.max(0, (Date.now() - skew - data.generatedAt) / 1000) : 0
   if (open) {
     return jsx(
       SessionPage,
@@ -1669,6 +1782,7 @@ function SessionsPage({ ctx }) {
         ctx,
         open,
         session: findSession(data, open.host, open.id),
+        stamp: stampOf(requestsOf(data, open.host, open.id)),
         since,
         onBack: () => {
           setCameFrom(open)
@@ -1685,17 +1799,229 @@ function SessionsPage({ ctx }) {
     filter,
     cameFrom,
     onFilter: setFilter,
-    onOpen: (host, s) => setOpen({ host, id: text(s.id), name: text(s.name), folder: text(s.folder) })
+    onOpen: (host, s) => setOpen(toOpen(host, s))
   })
+}
+
+// --- beside the chat ---------------------------------------------------------------------------
+
+/** What the column shows, `{ host, session, state, requests }` each: who waits for an approval or an answer, what
+ *  needs the reader first, and who works. An open request counts before the host's listing, which can be a minute old;
+ *  one of a session the listing lacks stands for the session. */
+function toWatch(data) {
+  const waiting = []
+  const working = []
+  for (const row of data ? data.hosts : []) {
+    const sessions = sessionsOf(row)
+    const unlisted = requestsOf(data, row.host).filter(p => !sessions.some(s => s.id === p.session))
+    for (const id of new Set(unlisted.map(p => p.session))) sessions.push({ id, tracking: 'own' })
+    for (const session of sessions) {
+      const requests = requestsOf(data, row.host, session.id)
+      const asks = requests.every(p => p.tool_name === ASK_TOOL) ? WAITS_FOR_ANSWER : WAITS_FOR_APPROVAL
+      const state = stateOf(requests.length ? { ...session, state: 'blocked', waitingFor: asks[0] } : session)
+      const item = { host: row.host, session, state, requests }
+      if (state.needs && (requests.length || session.state !== 'failed')) waiting.push(item)
+      else if (isWorking(session)) working.push(item)
+    }
+  }
+  return { waiting: waiting.sort((a, b) => a.state.rank - b.state.rank), working }
+}
+
+/** One session of the column: the button that opens it and, for one this Hermes started, its open requests. */
+function WatchedSession({ ctx, item, waits, since, hold, onOpen }) {
+  const { host, session, state, requests } = item
+  // Once shown they stay, so that an open dialog or an error outlasts the request.
+  const answerable = useRef(false)
+  if (waits && session.tracking === 'own') answerable.current = true
+  const place = `${waits && session.tracking !== 'own' ? `${ownerOf(session)} · ` : ''}${host}`
+  return jsxs('div', {
+    className: 'flex min-w-0 flex-col gap-2',
+    children: [
+      jsxs(RowButton, {
+        className: `flex w-full min-w-0 cursor-pointer flex-col gap-1 px-2 py-2 text-left transition-colors hover:bg-(--ui-row-hover-background) ${FOCUS}`,
+        style: { borderRadius: RADIUS },
+        onClick: onOpen,
+        children: [
+          waits ? jsx(StateMark, { state }) : null,
+          jsxs('span', {
+            className: 'flex w-full min-w-0 items-baseline gap-2',
+            children: [
+              jsx('span', {
+                className: 'min-w-0 flex-1 text-sm font-medium leading-snug',
+                style: { ...clamp(2), overflowWrap: 'anywhere' },
+                children: text(session.name || session.id)
+              }),
+              typeof session.ageS === 'number'
+                ? jsx('span', { className: `shrink-0 ${QUIET}`, children: age(session.ageS + since) })
+                : null
+            ]
+          }),
+          jsx('span', { className: `w-full truncate ${QUIET}`, title: place, children: place })
+        ]
+      }),
+      answerable.current
+        ? jsx(Requests, { ctx, host, id: session.id, session, stamp: stampOf(requests), shared: hold })
+        : null
+    ]
+  })
+}
+
+/** The column beside the chat. */
+function Column({ ctx, feed, onHide }) {
+  const { data, error, since } = useFeed(feed, false)
+  const hold = useHold(ctx)
+  const { waiting, working } = toWatch(data)
+  const keyOf = item => `${item.host}\n${item.session.id}`
+  // Another session on top moves every Deny below it.
+  const order = waiting.map(keyOf).join('\n\n')
+  const seen = useRef(order)
+  useLayoutEffect(() => {
+    if (seen.current === order) return
+    seen.current = order
+    hold.moved()
+  }, [order])
+  const rows = (items, waits) =>
+    items.map(item =>
+      jsx(
+        WatchedSession,
+        {
+          ctx,
+          item,
+          waits,
+          since,
+          hold,
+          onOpen: () => {
+            feed.want(toOpen(item.host, item.session))
+            app.navigate(PATH)
+          }
+        },
+        keyOf(item)
+      )
+    )
+  const silent = data ? data.hosts.filter(row => row.reachable === false) : []
+  return jsxs('section', {
+    'aria-label': NAME,
+    className: 'flex h-full min-h-0 min-w-0 flex-col',
+    style: SURFACES,
+    children: [
+      jsxs('div', {
+        className: 'flex shrink-0 items-start justify-between gap-2 px-4 py-2',
+        children: [
+          jsx('h2', { className: 'min-w-0 text-sm font-semibold', children: summaryOf(data, error, waiting, working) }),
+          jsx(Button, {
+            variant: 'ghost',
+            size: 'icon-xs',
+            className: 'shrink-0',
+            'aria-label': 'Hide this column',
+            title: 'Hide this column. The status bar and the command palette bring it back.',
+            onClick: onHide,
+            children: jsx(Codicon, { name: 'close', size: '0.875rem' })
+          })
+        ]
+      }),
+      jsxs('div', {
+        className: 'flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-4',
+        children: [
+          // One list, so that a session that goes on working keeps its dialog and its error.
+          ...rows(waiting, true),
+          working.length
+            ? jsx('h3', { className: 'px-2 pt-2 text-sm font-semibold', children: `Working ${working.length}` }, 'working')
+            : null,
+          ...rows(working, false),
+          ...silent.map(row =>
+            jsx(
+              'p',
+              { className: `px-2 pt-2 ${QUIET}`, style: { overflowWrap: 'anywhere' }, children: `${text(row.host)} does not answer.` },
+              `silent:${row.host}`
+            )
+          ),
+          error ? jsx('p', { className: `px-2 pt-2 ${FAILURE}`, children: data ? `Not up to date: ${error}` : error }, 'error') : null
+        ]
+      })
+    ]
+  })
+}
+
+/** The column's first line; without anything to show it is the only one. */
+function summaryOf(data, error, waiting, working) {
+  if (!data) return error ? 'The hosts could not be asked.' : 'Asking the hosts…'
+  if (!data.hosts.length) return 'No hosts yet.'
+  if (waiting.length) return `Needs you ${waiting.length}`
+  return working.length ? 'Nothing waits for you.' : 'No session waits or works.'
+}
+
+/** The status bar item: how many sessions wait. It stays without any, as the way back to a hidden column. */
+function StatusItem({ feed, onReveal }) {
+  const { data } = useFeed(feed, false)
+  const count = toWatch(data).waiting.length
+  const label = count ? `${count} Claude Code ${count === 1 ? 'session waits' : 'sessions wait'} for you` : 'No Claude Code session waits for you'
+  return jsx(Tip, {
+    label,
+    children: jsxs('button', {
+      type: 'button',
+      'aria-label': label,
+      className:
+        'inline-flex h-full items-center gap-1 px-1.5 text-[0.6875rem] text-(--ui-text-tertiary) transition-colors hover:bg-(--chrome-action-hover) hover:text-foreground',
+      onClick: onReveal,
+      children: [
+        jsx(Codicon, { name: ICON, size: '0.7rem' }),
+        count ? jsx('span', { className: 'font-medium text-ds-warning', children: `${count} waiting` }) : null
+      ]
+    })
+  })
+}
+
+/** Adds the column unless the reader has hidden it; returns what hides it and what shows it again. Only an explicit
+ *  click runs `reveal`, and nothing here takes back a place or a size the reader gave the column. */
+function addColumn(ctx, feed) {
+  let remove = null
+  const hide = () => {
+    ctx.storage.set(HIDDEN_KEY, true)
+    remove?.()
+    remove = null
+  }
+  const add = () => {
+    remove ??= ctx.register({
+      id: COLUMN,
+      area: 'panes',
+      title: 'Claude Code',
+      data: {
+        // Not 'right': that is the app's right sidebar, which hides all its panes together and starts hidden.
+        placement: 'main',
+        dock: { pane: 'workspace', pos: 'right' },
+        width: '300px',
+        minWidth: '240px',
+        maxWidth: '480px',
+        uncloseable: true
+      },
+      render: () => jsx(Column, { ctx, feed, onHide: hide })
+    })
+  }
+  if (ctx.storage.get(HIDDEN_KEY, false) !== true) add()
+  return () => {
+    ctx.storage.remove(HIDDEN_KEY)
+    add()
+    if (typeof app.revealPane === 'function') app.revealPane(`${ID}:${COLUMN}`)
+    else app.navigate(PATH)
+  }
 }
 
 export default {
   id: ID,
-  name: 'Claude Code Sessions', // what Desktop shows for the plugin (runtime-loader.ts:476)
+  name: NAME, // what Desktop shows for the plugin (runtime-loader.ts:476)
   register(ctx) {
+    const feed = createFeed(ctx)
+    ctx.onDispose(feed.stop)
+    const reveal = addColumn(ctx, feed)
     ctx.registerMany([
-      { id: 'page', area: ROUTES_AREA, data: { path: PATH }, render: () => jsx(SessionsPage, { ctx }) },
-      { id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: PATH, label: 'Claude Code Sessions', codicon: 'server-process' } }
+      { id: 'page', area: ROUTES_AREA, data: { path: PATH }, render: () => jsx(SessionsPage, { ctx, feed }) },
+      { id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: PATH, label: NAME, codicon: ICON } },
+      { id: 'waiting', area: 'statusBar.right', order: 90, render: () => jsx(StatusItem, { feed, onReveal: reveal }) },
+      {
+        id: 'show-column',
+        area: 'palette',
+        data: { id: `${ID}.show-column`, label: 'Show the Claude Code column', keywords: ['claude', 'sessions', 'waiting'], run: reveal }
+      }
     ])
   }
 }

@@ -33,10 +33,13 @@ only the working ones, **All** everything.
 A host that does not answer says so with the time since its last answer; **Details** shows the error. The
 others are not held up.
 
-For this page the hosts are asked only while it is open: every 10 s while it is connected, and for a minute
-after its last request. Apart from the page, Hermes keeps asking a host while a session it started or follows
-there has not finished: every 5 s for permission requests, every 60 s for the list of sessions. While it waits
-for a late reply to a message it sent, it asks for the list every 5 s too.
+While the page is open, the hosts are asked every 10 s, and for a minute after its last request. With only the
+[column](#the-column-beside-the-chat) or its status bar item on screen, each host is asked every 60 s, and every
+10 s for two minutes after something changed. With none of them, nothing is asked for display.
+
+Apart from that, Hermes keeps asking a host while a session it started or follows there has not finished: every
+60 s for the list of sessions, and every 5 s for permission requests if it started one of them, otherwise only
+once after each list. While it waits for a late reply to a message it sent, it asks for the list every 5 s too.
 
 ## Reading a session
 
@@ -92,6 +95,15 @@ When such a session waits, the page shows, above the message box, the command th
 `<ssh_command> -t <host> -- … claude attach <id>`, quoted for the shell of the machine Hermes runs on
 (PowerShell on Windows), with **Copy**. Paste it into the terminal that Ctrl+` opens and answer there. The
 page itself opens no terminal.
+
+## The column beside the chat
+
+The plugin also puts a column, **Claude Code**, to the right of the chat. It shows the sessions that wait for your
+approval or an answer, then the working ones. A click on a session opens it on the page. Open permission
+requests of a session Hermes started have the same **Allow…** and **Deny** as there.
+
+The X hides the column, and it stays hidden. The status bar item, which also shows how many sessions wait, brings
+it back, and so does **Show the Claude Code column** in the command palette (**⌘K**).
 
 ## Who can use it
 

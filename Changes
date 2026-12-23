@@ -293,6 +293,14 @@ Revision history for hermes-claude-code-sessions
     of the machine Hermes runs on; under PowerShell every word but the
     program and its options is in single quotes) with a Copy button and
     the hint that the terminal opens with Ctrl+`. Not exercised on Windows.
+  - A Claude Code column beside the chat in Hermes Desktop and the Webapp shows
+    the sessions that wait for your approval or an answer, with Allow and Deny
+    for those Hermes started, then the working ones; a click opens the session
+    on the page. The status bar shows how many wait. The column's X hides it,
+    and the status bar item or the command palette brings it back. With only
+    the column or the status bar on screen the hosts are asked every 60 s, and
+    every 10 s for two minutes after a change. Not exercised on Windows or in
+    a real Desktop.
   - Switching the plugin off in a profile ends that profile's background
     polling at its next tick, also while a page is still open; other profiles'
     pages go on. An open page keeps getting updates while other calls are

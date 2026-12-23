@@ -22,6 +22,11 @@
   the page can tell a quiet socket from a dead one. A connected socket is a viewer: the poll runs while
   it is open. A reload of the plugin is a new module copy with its own overview, so an open socket looks
   the overview up again every `PUSH_CHECK_S` and moves over (card k121).
+- `?view=standby` on `/overview` and `/events` (card k159): only the column beside the chat or the status bar item
+  looks, so the hosts are asked less often while nothing changes (`overview.STANDBY_S`).
+- Both carry `requests` beside the overview's fields: the open permission requests that can be answered here, as
+  `{request_id, host, session, tool_name}`; what they ask stays in `/permissions`. They are read from the inbox
+  (no ssh) every `PUSH_CHECK_S` of an open socket, so a new one arrives without waiting for the hosts' next turn.
 
 Hermes imports this file as the lone module `hermes_dashboard_plugin_claude-code-sessions` (after
 the manifest name, `web_server_dashboard.py:1518`; no package, so no relative imports, 8f.3). It
@@ -116,21 +121,45 @@ def _tick_s() -> float:
     return importlib.import_module(_package().__name__ + ".overview").TICK_S
 
 
+def _open_requests(found) -> list[dict] | None:
+    """Which permission requests can be answered here, without what they ask; None when they cannot be read."""
+    try:
+        return [{k: p[k] for k in ("request_id", "host", "session", "tool_name")}
+                for p in _do_permissions(found.deps)["permissions"]]
+    except Exception:
+        log.debug("claude_code_sessions: the open requests could not be read", exc_info=True)
+        return None
+
+
+def _with_requests(payload: dict, requests: list[dict] | None) -> dict:
+    return payload if requests is None else {**payload, "requests": requests}
+
+
 def _socket_view():
-    """What an open socket looks up on every tick: the overview and its poll interval."""
-    return _overview(), _tick_s()
-
-
-def _read_overview() -> dict:
+    """What an open socket looks up on every tick: the overview, its poll interval, the open requests."""
     found = _overview()
-    found.touch()
-    return found.snapshot()
+    return found, _tick_s(), _open_requests(found)
+
+
+STANDBY = "standby"   # the value of `view` for a viewer that only stands by
+
+
+def _viewer(view: str | None) -> dict:
+    """What the overview is told about who looks."""
+    return {"standby": True} if view == STANDBY else {}
+
+
+def _read_overview(view: str | None) -> dict:
+    found = _overview()
+    found.touch(**_viewer(view))
+    payload = found.recent() if view == STANDBY else None   # it is content with what the poll left
+    return _with_requests(found.snapshot() if payload is None else payload, _open_requests(found))
 
 
 @router.get("/overview")
-async def get_overview():
+async def get_overview(view: str | None = None):
     try:
-        return await asyncio.to_thread(_read_overview)
+        return await asyncio.to_thread(_read_overview, view)
     except Exception as exc:
         log.warning("claude_code_sessions: the overview failed", exc_info=True)
         raise HTTPException(status_code=500, detail="%s: %s" % (type(exc).__name__, exc)) from None
@@ -353,19 +382,21 @@ async def events(ws: WebSocket):
         await ws.close(code=status.WS_1008_POLICY_VIOLATION)
         return
     await ws.accept()
+    viewer = _viewer(ws.query_params.get("view"))
     try:
-        found, tick_s = await asyncio.to_thread(_socket_view)
+        found, tick_s, requests = await asyncio.to_thread(_socket_view)
     except Exception:
         log.warning("claude_code_sessions: the overview failed", exc_info=True)
         await ws.close(code=status.WS_1011_INTERNAL_ERROR)
         return
     own_thread = concurrent.futures.ThreadPoolExecutor(1, thread_name_prefix="claude_code_sessions-socket")
-    found.viewer_open()
+    found.viewer_open(**viewer)
     try:
-        await asyncio.to_thread(found.snapshot)
+        if not viewer or found.recent() is None:   # a viewer that stands by is content with what the poll left
+            await asyncio.to_thread(found.snapshot)
         sent, payload = found.latest()   # this snapshot, or a newer one
-        await ws.send_json(payload)
-        sent_at = time.monotonic()
+        await ws.send_json(_with_requests(payload, requests))
+        sent_at, sent_requests = time.monotonic(), requests
         lookup_failed = False
         while True:
             try:
@@ -376,14 +407,14 @@ async def events(ws: WebSocket):
                 pass
             try:
                 # the context carries the calling profile's home, as `to_thread` would
-                now, tick_s = await asyncio.get_running_loop().run_in_executor(
+                now, tick_s, requests = await asyncio.get_running_loop().run_in_executor(
                     own_thread, contextvars.copy_context().run, _socket_view)
                 if now is not found:   # the plugin was reloaded: this viewer moves to the new overview
                     old, found, sent = found, now, None   # `found` is the one the `finally` closes
                     try:
-                        found.viewer_open()
+                        found.viewer_open(**viewer)
                     finally:
-                        old.viewer_close()
+                        old.viewer_close(**viewer)
                 else:
                     found.ensure_polling()   # stopped by an unload, allowed again
                 lookup_failed = False
@@ -392,9 +423,14 @@ async def events(ws: WebSocket):
                     log.warning("claude_code_sessions: an open socket could not look up the overview", exc_info=True)
                 lookup_failed = True
             seq, payload = found.latest()
-            if payload is not None and (seq != sent or time.monotonic() - sent_at >= tick_s):
-                await ws.send_json(payload)
-                sent, sent_at = seq, time.monotonic()
+            asked = requests is not None and requests != sent_requests   # None: not readable just now
+            if not asked:
+                requests = sent_requests
+            if payload is not None and (seq != sent or asked or time.monotonic() - sent_at >= tick_s):
+                if asked:
+                    found.expect_change()   # the session's state on its host follows
+                await ws.send_json(_with_requests(payload, requests))
+                sent, sent_at, sent_requests = seq, time.monotonic(), requests
     except (WebSocketDisconnect, asyncio.CancelledError):
         return
     except Exception:
@@ -404,5 +440,5 @@ async def events(ws: WebSocket):
         except Exception:
             pass
     finally:
-        found.viewer_close()
+        found.viewer_close(**viewer)
         own_thread.shutdown(wait=False)

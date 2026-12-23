@@ -106,6 +106,7 @@ Finished sessions, late replies and open questions wait in an inbox until you as
 | `claude_sessions` | Tool: list, start, message, read, stop, remove and follow sessions |
 | `claude_inbox` | Tool: what came back meanwhile, and permission requests waiting for you |
 | **Claude Code Sessions** | Page in Hermes Desktop and the Webapp: all sessions on all hosts; open one, read along, write to it, stop it. Switch it on once under **Capabilities → Plugins** ([more](docs/guide/sessions-page.md)) |
+| **Claude Code** column | Beside the chat in Hermes Desktop and the Webapp: the sessions that wait for you, with **Allow…** and **Deny** for those Hermes started, and the working ones. The number of waiting sessions is in the status bar; a click there brings the column back after you hid it |
 | `/claude-sessions` | Slash command: the same overview as text in a chat |
 
 You do not call the tools yourself; a skill that comes with the plugin tells Hermes how to use them.

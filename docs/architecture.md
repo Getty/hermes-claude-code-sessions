@@ -869,6 +869,23 @@ drückt keinen Knopf.
 dadurch bei jedem Auffrischen (am Pin gesehen, 2026-12-22). Schlüssel sind je Geschwister eindeutig, und die eines
 Eintrags hängen an Zeile, Art und Kennung, nicht an der Stelle (k133).
 
+### 6.12 Spalte neben dem Chat [Vorschlag, k159]
+
+Rechts neben dem Chat stehen die Sitzungen, die auf eine Freigabe oder Antwort warten, darunter die arbeitenden;
+ihre Zahl steht in der Statuszeile. Fertige und gescheiterte bleiben auf der Seite. Seite, Spalte und Statuszeile
+teilen sich einen Datenstrom (ein Socket, ein Rückfall-Abruf). Ohne offene Seite meldet er sich mit
+`?view=standby`: Die Rechner werden dann alle 60 s gefragt, nach einer Änderung zwei Minuten lang wieder alle 10 s.
+Offene Freigaben eigener Sitzungen kommen aus dem Eingang mit jedem Frame, ohne ssh.
+
+Erlauben und Ablehnen folgen den Regeln der Seite, auch die Sperre von 500 ms nach einer Verschiebung; verfolgte und
+fremde Sitzungen zeigen nur, dass sie warten (k46). Ein Klick öffnet die Sitzung auf der Seite.
+
+Die Spalte erscheint beim ersten Laden des Plugins einmal, danach öffnet sie sich nie von selbst. Hermes' eigenes
+Schließen der einzigen Pane eines Plugins schaltet das ganze Plugin ab; deshalb ist sie dort nicht schließbar und hat
+ein eigenes X, dessen Wahl gemerkt wird. Statuszeile oder Befehlspalette holen sie zurück. Sie hängt mit
+`placement: 'main'` rechts am Chat statt in der rechten Seitenleiste (`'right'`), weil die alle ihre Panes gemeinsam
+ausblendet. Belege: `docs/hermes-interfaces.md` 8f.9.
+
 ## 7 Rechner aufnehmen
 
 1. Der Maintainer sagt „nimm Rechner X auf". Das Plugin prüft per ssh (ohne Rückfragen, z. B.

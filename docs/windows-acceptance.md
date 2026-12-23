@@ -1093,3 +1093,16 @@ Erwartet:
   (Pfadschreibweise `/c/…`, `cd`, `$HOME`). Beides gehört als Befund auf die Karte k107, mit Test-Name.
 
 `tests/live` und `tests/desktop` gehören nicht zu diesem Lauf.
+
+## 11 Was nach diesem Stand unter Windows anzusehen ist
+
+Stand 2026-12-23. Unter Linux gebaut und getestet, unter Windows noch nicht gelaufen.
+
+### 11.1 Spalte neben dem Chat (k159)
+
+1. Nach dem Laden steht rechts neben dem Chat „Claude Code“.
+2. Breite und Platz ändern, Desktop neu starten: beides bleibt.
+3. X, Desktop neu starten: Die Spalte bleibt weg, das Plugin bleibt an. Ein Klick in der Statuszeile und „Show the
+   Claude Code column“ in der Befehlspalette holen sie zurück.
+4. Eine eigene Sitzung mit offener Freigabe erscheint in etwa 6 s. „Allow…“ fragt erst nach, „Deny“ wirkt sofort.
+5. Eine fremde wartende Sitzung hat keine Knöpfe. Ein Klick öffnet sie auf der Seite, „All sessions“ führt zurück.
