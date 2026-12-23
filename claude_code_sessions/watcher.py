@@ -3,9 +3,10 @@
 `track` records a session Hermes started (k14 calls it after a start), `ensure` runs the watcher
 of that host on the plugin loop (`HermesHost.spawn`), `adopt` hands it a messenger that is still
 waiting for a reply, `resume` ensures the watcher of every host with a session tracked as working
-or stuck (the list actions call it, so a Hermes restart does not leave those unwatched). Every `POLL_S` the
-watcher reads the pending permission requests of the host and judges each request of a session it
-tracks once: allow/deny are answered at once and logged, nothing reaches the conversation; a doubt
+or stuck (the list actions call it, so a Hermes restart does not leave those unwatched). Every `POLL_S`
+(on a host where only followed sessions are watched: once after each listing, k138) the watcher reads the
+pending permission requests of the host and judges each request of a session it tracks once:
+allow/deny are answered at once and logged, nothing reaches the conversation; a doubt
 goes to the conversation as one line (`notify_doubt`) and always into the open events. AskUserQuestion
 of an own session is denied without the judge, with the request to ask in plain text and end the turn
 (k48). A request belongs to the Hermes that started its session (k46): one of a session this Hermes
@@ -28,13 +29,18 @@ in plain text and ended its turn: reported once as waiting for an answer, with t
 A late reply of an adopted messenger, or its end without one (also because its target
 left the listing, k58), wakes that conversation too; the end without one of a messenger whose target was
 stopped or removed through the plugin wakes nobody (k63).
+A session stopped or removed through the plugin during a pass is not reported by that pass (finished, stuck,
+asks, doubt; k138), and its open doubts, stuck and asks events leave the inbox; started again under the same id
+it is reported by later passes. For a stop outside the plugin, a stuck or asks report whose listing is older than
+`FRESH_S` lists once more and is dropped unless the session still shows it; if that listing fails, it goes out.
 Whatever cannot wake its conversation goes into the open events (`inbox`, `drain`, `discard`).
 A listing that shows a tracked session finished clears its answered marker (k64, `mark_answered`).
 
 `follow` records a session this Hermes did not start (architecture 6.8): it is watched like an own one
 (finish, plain-text question, resume), but it never owns a request in the spool (not judged, marked or
 answered, no relisting for its UUID), its `claude logs` are never read, and any blocked form but a
-question, seen on two listings with no request of it in the spool, is one hang report. `unfollow` drops
+question, seen on two listings with no request of it in the spool, is one hang report. The spool is read for
+it only right after a listing, and before a question of it is reported (k138). `unfollow` drops
 it; `tracking` tells own, followed and foreign sessions apart.
 
 The watcher ends when none of its host's tracked sessions is working (blocked ones included) or
@@ -51,6 +57,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import contextlib
 import dataclasses
 import json
 import logging
@@ -74,6 +81,7 @@ log = logging.getLogger(__name__)
 # every POLL_S, the host's sessions listed every SESSIONS_S (every POLL_S while a messenger is open).
 POLL_S = 5
 SESSIONS_S = 60
+FRESH_S = 5   # a listing older than this is checked before a stuck or asks report goes out (k138)
 
 # After its send is confirmed, a messenger whose target every listing shows finished is closed at this many
 # listings that began after the confirmation (k63): the turn was too short for a listing to show it working.
@@ -128,7 +136,8 @@ _lock = threading.RLock()   # every read-modify-write of the state, and the two 
 _watchers: dict[tuple, tuple["Watcher", concurrent.futures.Future]] = {}
 # (hermes, host) -> adopted messengers, keyed like _watchers (handles do not fit the state)
 _messengers: dict[tuple, list[dict]] = {}
-# The passes that judge requests right now: token -> (host, short ids stopped or removed since the pass began).
+# The watcher passes, and in them the passes over the requests, running right now: token -> (host, short ids
+# stopped or removed since it began).
 # Shared by all module copies: the page's stop can run in another copy than the watcher (k146). The lock is
 # taken before `_lock`, never while holding it.
 _passes: dict[object, tuple[str, set[str]]] = process_wide("watcher_passes", dict)
@@ -136,6 +145,19 @@ _passes_lock = process_wide("watcher_passes_lock", threading.Lock)
 # The adopted messengers' targets: mark, set once the target was stopped or removed -> (host, short id) (k63).
 # Shared like `_passes` and under its lock; an entry goes with its messenger.
 _targets = process_wide("watcher_targets", weakref.WeakKeyDictionary)
+
+
+@contextlib.contextmanager
+def _noting_stops(host: str):
+    """The short ids on `host` that `discard_doubts` names while this is open."""
+    token, gone = object(), set()
+    with _passes_lock:
+        _passes[token] = (host, gone)
+    try:
+        yield gone
+    finally:
+        with _passes_lock:
+            _passes.pop(token, None)
 
 
 def _finished(info: sessions.SessionInfo) -> bool:
@@ -148,6 +170,14 @@ def _finished(info: sessions.SessionInfo) -> bool:
 # minutes and never done, unreported until it is told apart (found in the real Hermes run, k56).
 def _asks(info: sessions.SessionInfo) -> bool:
     return info.state == "blocked" and info.status == "idle" and info.waiting_for is None
+
+
+def _blocked_at_prompt(info: sessions.SessionInfo, record: dict) -> bool:
+    """Blocked at Claude Code's own permission prompt; a followed session: at anything but a plain-text
+    question (6.8)."""
+    if info.state != "blocked":
+        return False
+    return not _asks(info) if record.get("followed") else info.waiting_for == "permission prompt"
 
 
 def _now() -> str:
@@ -366,9 +396,22 @@ def drain(state) -> list[dict]:
         return events
 
 
+def _forget_reported(state, host: str, short_id: str) -> None:
+    """Take back the marks "reported as asking" and "reported as stuck" of a session's record, so that a later
+    pass reports it again if it still or again shows that (k138)."""
+    with _lock:
+        records = _tracked(state, host)
+        record = records.get(short_id) or {}
+        if record.get("asked") or record.get("stuck"):
+            kept = {k: v for k, v in record.items() if k not in ("asked", "stuck")}
+            records[short_id] = {**kept, "working": True} if record.get("stuck") else kept
+            _set_tracked(state, host, records)
+
+
 def discard_doubts(state, host: str, short_id: str) -> None:
-    """Remove the open doubts of one session that was stopped or removed: nothing waits for them (k81). One
-    being judged right now reaches nobody either (k146); a later pass judges the session's requests as ever.
+    """Remove the open doubts, stuck and asks events of one session that was stopped or removed: nothing waits
+    for them (k81, k138); its other events stay. A doubt being judged or a report being made right now reaches
+    nobody either (k146, k138); a later pass judges the session's requests and reports it as ever.
     The messengers waiting for its reply are marked: the watcher closes them on its next pass and reports only
     a reply that closing still finds (k63). May be called again for the same stop."""
     with _passes_lock:
@@ -379,8 +422,9 @@ def discard_doubts(state, host: str, short_id: str) -> None:
             if target == (host, short_id):
                 stopped.set()
     with _lock:
-        discard(state, [ev.get("id") for ev in inbox(state) if ev.get("kind") == "doubt"
+        discard(state, [ev.get("id") for ev in inbox(state) if ev.get("kind") in ("doubt", "stuck", "asks")
                         and ev.get("host") == host and ev.get("session") == short_id])
+        _forget_reported(state, host, short_id)
 
 
 def discard(state, ids) -> None:
@@ -460,6 +504,8 @@ class Watcher:
         self._listing: list[sessions.SessionInfo] | None = None
         self._listing_at = float("-inf")   # when the last successful listing started
         self._listed_at = float("-inf")    # when the last listing attempt started
+        # the newest listing for `_still` and its start: the last one, or one made only for a report (k138)
+        self._newest: tuple[list[sessions.SessionInfo], float] = ([], float("-inf"))
         self._verdicts: dict[str, _judge.Verdict] = {}  # judged, answer not yet delivered
         self._logs_read_at: dict[str, float] = {}  # short id -> when its `claude logs` were last read
         self._pending: set[str] | None = None  # session UUIDs with a pending request, None before a read
@@ -472,6 +518,7 @@ class Watcher:
         self._said: dict[tuple, float] = {}    # (scope, kind of failure) -> when it was last logged
         self._failing: set[str] = set()        # "listing", "requests": failed at their last try
         self._gone: set[str] = set()           # short ids stopped or removed since this pass over the requests began
+        self._stopped: set[str] | None = None  # the same since this watcher pass began, None outside one (k138)
 
     async def run(self) -> None:
         try:
@@ -481,19 +528,35 @@ class Watcher:
                     if self._end_if_idle():
                         return
                     self._take_ssh_command()
-                    interval = self.poll_s if self._open_messengers() else self.sessions_s
-                    if self._listing is None or time.monotonic() - self._listed_at >= interval:
-                        await self._list()
-                        if self._end_if_idle():
-                            return
-                    if self._watched():
-                        await self._requests()
-                    await self._check_messengers()
+                    with self._pass():
+                        interval = self.poll_s if self._open_messengers() else self.sessions_s
+                        listed = False
+                        if self._listing is None or time.monotonic() - self._listed_at >= interval:
+                            listed = await self._list()
+                            if self._end_if_idle():
+                                return
+                        # for followed sessions the spool only serves `_hanging`: once per listing (k138)
+                        if self._own_watched() or (listed and self._watched()):
+                            await self._requests()
+                        await self._check_messengers()
                 except Exception as exc:  # one failed pass (state file, a bug) must not end the watching
                     self._say("pass", "a watcher pass on %s" % self.host, exc)
                 await asyncio.sleep(self.poll_s)
         finally:
             self._unregister()
+
+    @contextlib.contextmanager
+    def _pass(self):
+        """One watcher pass, or a step inside one: `_stopped` holds the sessions stopped or removed through the
+        plugin since it began (k138)."""
+        if self._stopped is not None:
+            yield
+            return
+        with _noting_stops(self.host) as self._stopped:
+            try:
+                yield
+            finally:
+                self._stopped = None
 
     def _take_ssh_command(self) -> None:
         """The Remote with the present `ssh_command`: Hermes saves a changed setting without reloading the
@@ -550,6 +613,11 @@ class Watcher:
         records = _tracked(self.hermes.state, self.host).values()
         return any(r.get("working") or r.get("stuck") for r in records)
 
+    def _own_watched(self) -> bool:
+        """`_watched` by a session this Hermes started: only its requests are answered here (k46, 6.8)."""
+        records = _tracked(self.hermes.state, self.host).values()
+        return any((r.get("working") or r.get("stuck")) and not r.get("followed") for r in records)
+
     def _open_messengers(self) -> list[dict]:
         with _lock:
             return list(_messengers.get((self.hermes, self.host)) or [])
@@ -572,6 +640,10 @@ class Watcher:
 
     async def _list(self) -> bool:
         """List the host's sessions and act on what changed; False when the listing failed."""
+        with self._pass():
+            return await self._list_and_report()
+
+    async def _list_and_report(self) -> bool:
         started = self._listed_at = time.monotonic()
         with _lock:  # only these may be dropped for missing: a start during the listing is not in it
             known = set(_tracked(self.hermes.state, self.host))
@@ -582,6 +654,7 @@ class Watcher:
             return False
         self._worked("listing")
         self._listing, self._listing_at = listing, started
+        self._newest = (listing, started)
         finished = self._observe(listing, known)
         self._note_prompts(listing)
         for short_id, record, info in finished:
@@ -601,7 +674,7 @@ class Watcher:
                               _FOLLOWED if record.get("followed") else "",
                               _one_line(info.state or info.status or ""), follows),
                            "\n".join(q for q in (name, reply) if q))
-            await self._deliver("finished", record.get("origin", ""), short_id, text)
+            await self._report("finished", record, short_id, text)
         for short_id, record in await self._stuck(listing):
             # W2 header cap (600): with host and entry at MAX_NAME, 70 characters are left for the folder.
             text = _marked("Session %s on %s (entry %s) is stuck on Claude Code's dialog \"new MCP servers "
@@ -609,7 +682,8 @@ class Watcher:
                            "start it again: the plugin then asks for the new MCP servers."
                            % (short_id, _one_line(self.host), _one_line(_entry(record).name),
                               _one_line(_entry(record).path, 60, tail=True)))
-            await self._deliver("stuck", record.get("origin", ""), short_id, text)
+            await self._report("stuck", record, short_id, text, lambda info: info.state == "blocked")
+        await self._read_pending_for_followed(listing)
         for short_id, record, info in self._asking(listing):
             try:
                 replies = await asyncio.to_thread(transcript.read_result, self.remote, info)
@@ -622,7 +696,7 @@ class Watcher:
                                % (_one_line(short_id), _one_line(self.host), _one_line(_entry(record).name),
                                   _FOLLOWED, "" if replies else " (question unread)"),
                                _quote(replies[-1], tail=True) if replies else "")
-                await self._deliver("asks", record.get("origin", ""), short_id, text)
+                await self._report("asks", record, short_id, text, _asks)
                 continue
             # W2 header cap (600): host and entry at MAX_NAME fill it to the character; the full rules are
             # in the skill.
@@ -633,8 +707,25 @@ class Watcher:
                            % (short_id, _one_line(self.host), _one_line(_entry(record).name),
                               "" if replies else " (question unread)"),
                            _quote(replies[-1], tail=True) if replies else "")
-            await self._deliver("asks", record.get("origin", ""), short_id, text)
+            await self._report("asks", record, short_id, text, _asks)
         return True
+
+    async def _read_pending_for_followed(self, listing: list[sessions.SessionInfo]) -> None:
+        """Without an own session the last read of the spool is as old as the last listing: read it again
+        when a followed session shows a question not reported yet, so that `_asking` neither holds it back for a
+        request that is gone nor misses one that waits (k138)."""
+        records = _tracked(self.hermes.state, self.host)
+        if self._own_watched() or not any(
+                _asks(info) and records.get(info.id, {}).get("working") and not records[info.id].get("asked")
+                for info in listing):
+            return
+        try:
+            requests = await asyncio.to_thread(permissions.pending, self.remote)
+        except Exception as exc:
+            self._failed("requests", "reading the requests on %s" % self.host, exc)
+            return
+        self._worked("requests")
+        self._pending = {r.session_id for r in requests}
 
     def _asking(self, listing: list[sessions.SessionInfo]) -> list[tuple[str, dict, Any]]:
         """The working tracked sessions that ended their turn with a question (`_asks`) and have no
@@ -744,13 +835,8 @@ class Watcher:
         followed one: blocked at anything but a plain-text question, 6.8); the next read of the spool
         (`_hanging`) decides whether a hook still holds their request."""
         records = _tracked(self.hermes.state, self.host)
-
-        def blocked(info, record) -> bool:
-            if info.state != "blocked" or not record.get("working"):
-                return False
-            return not _asks(info) if record.get("followed") else info.waiting_for == "permission prompt"
-
-        at_prompt = {info.id for info in listing if blocked(info, records.get(info.id) or {})}
+        at_prompt = {info.id for info in listing if (records.get(info.id) or {}).get("working")
+                     and _blocked_at_prompt(info, records[info.id])}
         if not self._prompt_checked:  # the last listing was never held against the spool
             self._sightings = {}
         self._sightings = {sid: n for sid, n in self._sightings.items() if sid in at_prompt}
@@ -787,14 +873,8 @@ class Watcher:
     # --- permission requests -------------------------------------------------------------------
 
     async def _requests(self) -> None:
-        token, self._gone = object(), set()
-        with _passes_lock:
-            _passes[token] = (self.host, self._gone)
-        try:
+        with self._pass(), _noting_stops(self.host) as self._gone:
             await self._judge_pending()
-        finally:
-            with _passes_lock:
-                _passes.pop(token, None)
 
     async def _judge_pending(self) -> None:
         try:
@@ -805,6 +885,9 @@ class Watcher:
         self._worked("requests")
         self._pending = {r.session_id for r in requests}
         for short_id, record in self._hanging(requests):
+            def holds(info, record=record) -> bool:
+                return _blocked_at_prompt(info, record)
+
             if record.get("followed"):  # 6.8: its permissions stay with its starter
                 waiting = next((i.waiting_for for i in self._listing or [] if i.id == short_id), None)
                 # W2 header cap (600): host and entry at MAX_NAME leave 20 characters for each id (a real
@@ -815,7 +898,7 @@ class Watcher:
                                % (_one_line(short_id, 20), _one_line(self.host), _one_line(_entry(record).name),
                                   _FOLLOWED, " (%s)" % _one_line(waiting, 40) if waiting else "",
                                   _one_line(short_id, 20)))
-                await self._deliver("stuck", record.get("origin", ""), short_id, text)
+                await self._report("stuck", record, short_id, text, holds)
                 continue
             text = _marked("Session %s on %s (entry %s) waits at Claude Code's own permission prompt: the "
                            "permission hook no longer holds the request (it gave up after 600 s at most, or "
@@ -823,7 +906,7 @@ class Watcher:
                            "that host."
                            % (_one_line(short_id), _one_line(self.host), _one_line(_entry(record).name),
                               _one_line(short_id)))
-            await self._deliver("stuck", record.get("origin", ""), short_id, text)
+            await self._report("stuck", record, short_id, text, holds)
         judged = self._judged(requests)
         new = [r for r in requests if r.id not in judged]
         if not new:
@@ -1020,6 +1103,39 @@ class Watcher:
         await self._deliver(kind, messenger["origin"], target, text)
 
     # --- delivering an event -------------------------------------------------------------------
+
+    async def _report(self, kind: str, record: dict, short_id: str, text: str, holds=None) -> None:
+        """Deliver what this pass found out about a tracked session, unless the session was stopped or removed
+        through the plugin since the pass began, or `holds(info)` is no longer true for it on the host (k138).
+        A report that is dropped counts as not made."""
+        dropped = holds is not None and not await self._still(short_id, holds)
+        origin = record.get("origin", "")
+        if not dropped and short_id not in self._stopped:
+            if origin and await asyncio.to_thread(self.hermes.wake, origin, text):
+                return
+            with _passes_lock:   # a stop either sees this event in the inbox or is seen here
+                if short_id not in self._stopped:
+                    _add_event(self.hermes.state, kind, self.host, short_id, text)
+                    return
+        self._hang_reported.discard(short_id)
+        self._sightings.pop(short_id, None)
+        _forget_reported(self.hermes.state, self.host, short_id)
+
+    async def _still(self, short_id: str, holds) -> bool:
+        """Whether the host shows the session as `holds` wants it, by a listing at most FRESH_S old; True when
+        that cannot be read. What else a listing made here shows waits for the next regular one."""
+        if short_id in self._stopped:
+            return False
+        if time.monotonic() - self._newest[1] >= FRESH_S:
+            started = time.monotonic()
+            try:
+                listing = await asyncio.to_thread(sessions.list_sessions, self.remote)
+            except Exception as exc:
+                self._failed("listing", "listing the sessions on %s" % self.host, exc)
+                return True
+            self._worked("listing")
+            self._newest = (listing, started)
+        return any(info.id == short_id and holds(info) for info in self._newest[0])
 
     async def _deliver(self, kind: str, origin: str, session: str, text: str) -> None:
         """Wake the conversation the event belongs to; if that does not work, keep it open."""

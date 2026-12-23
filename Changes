@@ -22,12 +22,13 @@ Revision history for hermes-claude-code-sessions
     `claude agents --json` on its own thread, records replies, finished runs,
     missing replies, doubts and errors in an inbox (the last 200), and wakes
     only a conversation that is live or being viewed. The intervals are fixed
-    (5 s for permission requests, 60 s for the session listing); the plugin
-    has no settings for them. A machine that does not answer is one log line
-    per kind of failure and hour (another error text is another kind), and one
-    when it is back; only an unexpected error logs a traceback. The header of
-    a finished report announces only the name and reply that are quoted below
-    it.
+    (5 s for permission requests, 60 s for the session listing; on a machine
+    where only followed sessions are watched, the requests are read once per
+    listing); the plugin has no settings for them. A machine that does not
+    answer is one log line per kind of failure and hour (another error text is
+    another kind), and one when it is back; only an unexpected error logs a
+    traceback. The header of a finished report announces only the name and
+    reply that are quoted below it.
   - Deliver a message to a session over a `claude -p` stream-json run: the
     message sits raw between BEGIN/END hccs-msg-<16hex> marker lines, the
     check that it arrived forgives CRs and trailing line breaks, and stray
@@ -59,11 +60,13 @@ Revision history for hermes-claude-code-sessions
     pending. The hook drops a leftover answer for its id before it files its
     request, and HCCS_HOOK_TIMEOUT counts only as a whole number of seconds
     from 1 to 600, anything else meaning 600. A successful stop or remove also
-    drops that session's waiting requests and open doubts, also a doubt still
-    being judged; the answer of the stop waits at most about 2 s for that
-    cleanup on the host. A request file that cannot be read is skipped and
-    logged once, and the other requests are still judged; an input nested too
-    deeply is shown cut.
+    drops that session's waiting requests and its open doubt, stuck and
+    question events; a doubt still being judged or a report still being made
+    for it reaches nobody. A stuck or question report about a session stopped
+    outside the plugin is checked against the machine before it goes out. The
+    answer of the stop waits at most about 2 s for that cleanup on the host. A
+    request file that cannot be read is skipped and logged once, and the other
+    requests are still judged; an input nested too deeply is shown cut.
   - Start checks, before it starts, whether the folder is trusted by the
     host's Claude Code and whether project MCP servers (.mcp.json, the
     folder's own or a parent folder's) wait for approval. Inside a git

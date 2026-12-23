@@ -2864,19 +2864,29 @@ def test_a_followed_session_beside_an_own_one_gets_only_the_own_request_judged(m
 
 def test_a_followed_session_without_a_known_uuid_causes_no_relisting(machine, loop):
     """k46: `_uuid_missing` counts own working records only. The listing does not carry the UUID, so the
-    record never learns it; a request of an unknown UUID is left alone and nothing is listed again for it
-    (sessions_s is far away: one listing in all)."""
+    record never learns it; a request of an unknown UUID is left alone and nothing is listed again for it.
+    k138: with only followed sessions the spool is read once after each listing, so several passes make one
+    listing and one read (sessions_s is far away)."""
     from claude_code_sessions.watcher import Watcher
     hermes = FakeHermes(loop=loop)
     followed_by_hand(hermes, session_id=None)
     host = machine([[replace(A_WORK, session_id=None)]], requests=[request(session_id=FOREIGN_UUID)])
-    future = asyncio.run_coroutine_threadsafe(Watcher(hermes, REMOTE, poll_s=POLL, sessions_s=10).run(), loop)
+    w = Watcher(hermes, REMOTE, poll_s=POLL, sessions_s=10)
+    passes, check_messengers = [], w._check_messengers
+
+    async def counted():  # the last step of a pass
+        await check_messengers()
+        passes.append(1)
+
+    w._check_messengers = counted
+    future = asyncio.run_coroutine_threadsafe(w.run(), loop)
     try:
-        wait_until(lambda: host.pending_calls >= 6, "several passes over the spool")
+        wait_until(lambda: len(passes) >= 6, "several passes of the watcher")
     finally:
         future.cancel()
     assert host.list_calls == 1, "%d listings: a followed record without UUID made the watcher list again" \
         % host.list_calls
+    assert host.pending_calls == 1, "%d reads of the spool on one listing" % host.pending_calls
     untouched(hermes, host)
 
 
