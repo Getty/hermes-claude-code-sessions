@@ -264,6 +264,8 @@ Revision history for hermes-claude-code-sessions
     `list` action of claude_sessions reads the hosts in parallel from the
     same source. `make test` also runs the Desktop page's tests when node
     (24 or newer) is on PATH and says so when it is not.
+  - Sessions page: the setting page_title names it in the sidebar and in its
+    heading; the default is Claude Code Sessions.
   - Sessions page: a click on a tile opens the session's conversation, read
     from the session's transcript on its host: what you and Claude wrote,
     slash commands, shell lines, messages from other sessions and short

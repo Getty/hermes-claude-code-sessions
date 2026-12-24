@@ -140,6 +140,7 @@ def test_every_schema_key_is_read_by_the_code(home, ctxs):
     claude_code_sessions.register(ctx)
     host = HermesHost(ctx)
     host.ssh_command()
+    host.page_title()
     unread = set(schema()) - set(ctx.read)
     assert not unread, "plugin.yaml shows settings the code never reads: %s" % sorted(unread)
 
@@ -169,6 +170,7 @@ def test_every_setting_the_code_reads_is_declared_in_the_schema(home, ctxs, monk
     claude_code_sessions.register(ctx)
     host = HermesHost(ctx)
     host.ssh_command()
+    host.page_title()
     watcher.ensure(host, Remote(host=HOST)).result(10)
     undeclared = set(ctx.read) - set(schema())
     assert not undeclared, "the code reads settings that plugin.yaml does not declare: %s" % sorted(undeclared)

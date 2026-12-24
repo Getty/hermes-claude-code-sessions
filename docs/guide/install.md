@@ -56,8 +56,7 @@ Restart Hermes afterwards. The Sessions page has a switch of its own, see
 
 ## The ssh command
 
-`ssh_command` is the plugin's only setting in Hermes: the ssh program and its fixed arguments as a list,
-default `["ssh"]`. Change it with:
+`ssh_command` is the ssh program and its fixed arguments as a list, default `["ssh"]`. Change it with:
 
 ```
 hermes plugins config claude-code-sessions
@@ -67,6 +66,12 @@ An example is Windows' own OpenSSH, `["C:/Windows/System32/OpenSSH/ssh.exe"]`.
 
 The plugin uses the keys or the agent from your normal ssh configuration, runs ssh with `BatchMode=yes`
 (ssh never asks for a password) and stores no credentials.
+
+## The page's name
+
+`page_title` names the [Sessions page](sessions-page.md) in the sidebar and in its heading, default
+`Claude Code Sessions`, at most 40 characters. Change it with the same command or in the plugin's settings in
+Hermes Desktop; no restart is needed.
 
 ## Let sessions wake the conversation
 

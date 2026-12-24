@@ -15,3 +15,8 @@ config_schema:
     label: "ssh command"
     description: "The ssh program and its fixed arguments that every connection to a host runs, as a list of words, e.g. [\"C:/Windows/System32/OpenSSH/ssh.exe\"] for Windows' OpenSSH or [\"ssh\", \"-F\", \"<config file>\"]. Default: [\"ssh\"] from PATH."
     default: ["ssh"]
+  page_title:
+    type: string
+    label: "Name in the sidebar"
+    description: "Also the heading of the page in Hermes Desktop and the Webapp. At most 40 characters."
+    default: "Claude Code Sessions"

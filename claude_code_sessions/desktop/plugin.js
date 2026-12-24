@@ -70,10 +70,11 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 // (pinned Hermes apps/desktop/src/api/plugins.ts:115, plugins-store.ts:49,76-80).
 const ID = 'claude-code-sessions'
 const PATH = '/claude-sessions'
-const NAME = 'Claude Code Sessions'
+const NAME = 'Claude Code Sessions' // the page's name too, until the setting `page_title` gives another
 const ICON = 'server-process'
 const COLUMN = 'column' // the pane's id; Hermes puts the plugin's before it
 const HIDDEN_KEY = 'columnHidden' // in ctx.storage: the reader has hidden the column
+const TITLE_KEY = 'title' // in ctx.storage: the page's name as last answered
 const POLL_MS = 15000 // the fallback's tick
 const QUIET_MS = 30000 // no frame for longer than this: the socket is gone, the fallback asks
 const AGE_TICK_MS = 30000 // the ages move on between frames, which come only on a change
@@ -245,7 +246,7 @@ const NOTHING_YET = { data: null, error: null, skew: Infinity }
 /** The one source of the page, the column and the status bar item. `join(isPage, onChange)` returns what leaves again:
  *  the socket and the timers run while somebody is in, as a page's while one of them is the page. `view()` is what
  *  came last, there at once for who joins later. */
-function createFeed(ctx) {
+function createFeed(ctx, onTitle = () => {}) {
   const members = new Set()
   let view = NOTHING_YET
   let running = null // { isPage, stop }
@@ -267,6 +268,7 @@ function createFeed(ctx) {
       if (gone || !isOverview(data)) return false
       // `skew`: this clock minus the backend's, at the least delay seen. Ages count from `generatedAt` with it, so a
       // frame that repeats older data, or arrives late, never turns them back (k112).
+      if (typeof data.title === 'string' && data.title.trim()) onTitle(data.title.trim())
       show({ data, error: null, skew: Math.min(view.skew, Date.now() - data.generatedAt) })
       return true
     }
@@ -590,7 +592,7 @@ const FILTERS = [
 ]
 
 /** `cameFrom`: the session the reader comes back from ({ host, id }), or null. Its tile takes the focus, once. */
-function Overview({ data, error, since, filter, onFilter, onOpen, cameFrom }) {
+function Overview({ title, data, error, since, filter, onFilter, onOpen, cameFrom }) {
   const landing = useRef(null)
   useEffect(() => {
     if (landing.current) landing.current.focus()
@@ -614,7 +616,7 @@ function Overview({ data, error, since, filter, onFilter, onOpen, cameFrom }) {
       style: { paddingBlock: `${PAGE_TOP} 3rem` },
       children: [
         jsx(PanelHeader, {
-          title: 'Claude Code Sessions',
+          title: title,
           actions: hosts.length
             ? jsx(SegmentedControl, {
                 sizing: 'content',
@@ -1762,7 +1764,7 @@ function SessionPage({ ctx, open, session, stamp, since, onBack }) {
   })
 }
 
-function SessionsPage({ ctx, feed }) {
+function SessionsPage({ ctx, feed, title }) {
   const { data, error, since } = useFeed(feed, true)
   const [filter, setFilter] = useState('all')
   const [open, setOpen] = useState(feed.wanted) // { host, id, name, folder } of the session shown, or null
@@ -1793,6 +1795,7 @@ function SessionsPage({ ctx, feed }) {
     )
   }
   return jsx(Overview, {
+    title: title(),
     data,
     error,
     since,
@@ -2010,12 +2013,21 @@ export default {
   id: ID,
   name: NAME, // what Desktop shows for the plugin (runtime-loader.ts:476)
   register(ctx) {
-    const feed = createFeed(ctx)
+    // The page's name comes from the setting with each answer. The last one is kept, so the sidebar has it at the
+    // next start before the backend answers; a new one replaces the sidebar entry (same id, contrib/registry.ts).
+    let name = text(ctx.storage.get(TITLE_KEY, NAME)).trim() || NAME
+    const nav = () => ({ id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: PATH, label: name, codicon: ICON } })
+    const feed = createFeed(ctx, title => {
+      if (title === name) return
+      name = title
+      ctx.storage.set(TITLE_KEY, name)
+      ctx.register(nav())
+    })
     ctx.onDispose(feed.stop)
     const reveal = addColumn(ctx, feed)
     ctx.registerMany([
-      { id: 'page', area: ROUTES_AREA, data: { path: PATH }, render: () => jsx(SessionsPage, { ctx, feed }) },
-      { id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: PATH, label: NAME, codicon: ICON } },
+      { id: 'page', area: ROUTES_AREA, data: { path: PATH }, render: () => jsx(SessionsPage, { ctx, feed, title: () => name }) },
+      nav(),
       { id: 'waiting', area: 'statusBar.right', order: 90, render: () => jsx(StatusItem, { feed, onReveal: reveal }) },
       {
         id: 'show-column',

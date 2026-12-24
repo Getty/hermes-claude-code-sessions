@@ -118,6 +118,35 @@ test('the page heading is the display label', async () => {
   assert.ok(!page.text().includes('Claude sessions'), 'the old heading is still there')
 })
 
+const labels = h => h.contributions.filter(c => c.area === SIDEBAR_NAV_AREA).map(c => c.data.label)
+
+test('page_title names the sidebar entry and the heading, and is kept for the next start', async () => {
+  const { h, plugin } = await boot({ rest: async () => ({ ...OVERVIEW, title: 'Agents' }) })
+  const page = openPage(h)
+  await settle()
+  assert.deepEqual(labels(h), ['Agents'], 'one entry, renamed')
+  assert.ok(page.text().includes('Agents') && !page.text().includes('Claude Code Sessions'), page.text())
+  const next = makeCtx(h.stored)
+  plugin.register(next.ctx)
+  assert.deepEqual(labels(next), ['Agents'])
+  h.activeSockets[0].send({ ...OVERVIEW, title: 'Claude Code Sessions' })
+  await settle()
+  assert.deepEqual(labels(h), ['Claude Code Sessions'])
+  h.activeSockets[0].send(OVERVIEW) // the backend could not read the setting: the name stays
+  assert.deepEqual(labels(h), ['Claude Code Sessions'])
+})
+
+test('a frame after the unload does not bring the sidebar entry back', async () => {
+  const { h } = await boot()
+  openPage(h)
+  await settle()
+  const socket = h.activeSockets[0]
+  h.disposers.forEach(f => f())
+  h.contributions.length = 0
+  socket.send({ ...OVERVIEW, title: 'Agents' })
+  assert.equal(h.contributions.length, 0)
+})
+
 test('the source never reaches for markup, markdown, the network or eval', async () => {
   const { source } = await loadPlugin()
   const code = codeOnly(source)

@@ -267,7 +267,7 @@ export function fakeClock() {
 
 /** A fake `PluginContext`: every member the pin's interface has, recorded. A member the interface does not
  *  have throws. `restHandler(path, opts)` answers `ctx.rest`; `sockets[i].send(data)` is a frame. */
-export function makeCtx() {
+export function makeCtx(stored = {}) {
   const clock = fakeClock()
   const members = ctxMembers()
   const state = {
@@ -277,6 +277,8 @@ export function makeCtx() {
     restHandler: async () => {
       throw new Error('no restHandler set')
     },
+    disposers: [],
+    stored,
     clipboard: [],
     navigations: [],
     clock
@@ -286,6 +288,9 @@ export function makeCtx() {
     { get: (t, k) => (k in t ? t[k] : () => undefined) }
   )
   const add = c => {
+    // like contrib/registry.ts: the same area and id replace the entry
+    const same = state.contributions.findIndex(o => o.area === c.area && o.id === c.id)
+    if (same >= 0) state.contributions.splice(same, 1)
     state.contributions.push(c)
     return () => {
       const i = state.contributions.indexOf(c)
@@ -299,7 +304,7 @@ export function makeCtx() {
       const off = cs.map(add)
       return () => off.forEach(f => f())
     },
-    onDispose: () => {},
+    onDispose: f => state.disposers.push(f),
     setTimeout: clock.setTimeout,
     setInterval: clock.setInterval,
     rest: async (path, opts) => {
@@ -319,7 +324,11 @@ export function makeCtx() {
         return true
       }
     },
-    storage: { get: (_k, fallback) => fallback, set() {}, remove() {} }
+    storage: {
+      get: (k, fallback) => (k in state.stored ? state.stored[k] : fallback),
+      set: (k, v) => void (state.stored[k] = v),
+      remove: k => void delete state.stored[k]
+    }
   }
   for (const name of members) {
     if (!(name in target)) {

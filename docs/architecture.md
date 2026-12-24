@@ -626,7 +626,7 @@ unkompiliertes ESM, nur `@hermes/plugin-sdk` und `react`), `claude_code_sessions
 Dashboard keinen leeren Reiter zeigt) und `dashboard/plugin_api.py` (Routen unter
 `/api/plugins/claude_code_sessions/`). Ordner, `plugin.yaml`-Name, Manifest-Name und `HermesPlugin.id`
 hießen alle `claude_code_sessions` (seit k129 `claude-code-sessions`, 6.10). Seite `/claude-sessions` mit Rail-Knopf (`sidebar.nav`, Bezeichnung
-„Claude sessions", seit k129 „Claude Code Sessions"). Nichts für das abgekündigte Dashboard. Beide Hälften bleiben opt-in wie bei Hermes
+„Claude sessions", seit k129 „Claude Code Sessions", über die Einstellung `page_title` änderbar). Nichts für das abgekündigte Dashboard. Beide Hälften bleiben opt-in wie bei Hermes
 vorgesehen (Desktop-Schalter und `plugins.enabled`).
 
 **Eine Datenquelle.** Ein Modul (`overview`) fragt alle Rechner des Verzeichnisses des aufrufenden

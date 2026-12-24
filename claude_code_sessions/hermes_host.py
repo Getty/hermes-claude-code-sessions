@@ -45,6 +45,8 @@ log = logging.getLogger(__name__)
 JUDGE_TASK = "claude_code_sessions_judge"
 
 SSH_COMMAND_DEFAULT = ("ssh",)
+PAGE_TITLE_DEFAULT = "Claude Code Sessions"
+PAGE_TITLE_MAX = 40   # it stands in the sidebar
 
 # The plugin's id: plugin.yaml `name`, the dashboard manifest's `name`, the Desktop half's `id` (k129).
 # Hermes keys the plugin on it (pinned Hermes v1.0.7 `hermes_cli/plugins_manifest.py:604-605`): config
@@ -234,6 +236,10 @@ class HermesHost:
         self._ssh_refused = refused
         return words
 
+    def page_title(self) -> str:
+        """The page's name in the sidebar and its heading, from the plugin setting `page_title`."""
+        return _title(self._ctx.get_config("page_title", PAGE_TITLE_DEFAULT))
+
     # --- background work -----------------------------------------------------------------------
 
     def spawn(self, coro: Coroutine) -> concurrent.futures.Future:
@@ -363,13 +369,20 @@ def _ssh_words(value, warn: bool = True) -> tuple[str, ...]:
     return tuple(value)
 
 
+def _title(value) -> str:
+    """One line of at most PAGE_TITLE_MAX characters; the default for an empty text (what Hermes' settings form
+    saves for an emptied field) or anything that is no text."""
+    title = " ".join(value.split()) if isinstance(value, str) else ""
+    return title[:PAGE_TITLE_MAX].rstrip() or PAGE_TITLE_DEFAULT
+
+
 class PageHost:
     """Hermes as the overview page's backend (`dashboard/plugin_api.py`) reaches it: there is no
     `ctx` there (docs/hermes-interfaces.md 8f.3). Construct it in the route handler, where Hermes has
     bound the calling profile's home; it keeps that home and reads state and settings in it, also
     from the poll thread: `PluginState` (what `ctx.state` builds) and `load_config_readonly()` (what
     `ctx.get_config` reads) resolve the home on every call. Offers what the overview and
-    `tools.remote_factory` use: `registry_path`, `state`, `ssh_command()`. Its first `state.get` or
+    `tools.remote_factory` use: `registry_path`, `state`, `ssh_command()`, `page_title()`. Its first `state.get` or
     `state.set` takes the old id's state over first, as `HermesHost` does on load (k129, k131): the page
     backend may run in a home the plugin was not loaded in under the new id yet."""
 
@@ -389,6 +402,9 @@ class PageHost:
 
     def ssh_command(self) -> tuple[str, ...]:
         return _ssh_words(self._in_home(_plugin_setting, "ssh_command", list(SSH_COMMAND_DEFAULT)))
+
+    def page_title(self) -> str:
+        return _title(self._in_home(_plugin_setting, "page_title", PAGE_TITLE_DEFAULT))
 
     def _in_home(self, fn, *args):
         """`fn(*args)` in a fresh context with only this home bound (as `HermesHost.spawn` does)."""

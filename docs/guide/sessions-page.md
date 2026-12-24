@@ -1,7 +1,8 @@
 # Sessions page and `/claude-sessions`
 
 Hermes Desktop and the Webapp get a page, **Claude Code Sessions** in the sidebar (route
-`/claude-sessions`), with every Claude Code session on every host of the profile.
+`/claude-sessions`), with every Claude Code session on every host of the profile. The setting
+[`page_title`](install.md#the-pages-name) gives it another name.
 
 ## Switching it on
 

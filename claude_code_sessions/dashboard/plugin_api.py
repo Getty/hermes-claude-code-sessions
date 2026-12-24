@@ -24,7 +24,7 @@
   the overview up again every `PUSH_CHECK_S` and moves over (card k121).
 - `?view=standby` on `/overview` and `/events` (card k159): only the column beside the chat or the status bar item
   looks, so the hosts are asked less often while nothing changes (`overview.STANDBY_S`).
-- Both carry `requests` beside the overview's fields: the open permission requests that can be answered here, as
+- Both carry `title`, the page's configured name (setting `page_title`), and `requests` beside the overview's fields: the open permission requests that can be answered here, as
   `{request_id, host, session, tool_name}`; what they ask stays in `/permissions`. They are read from the inbox
   (no ssh) every `PUSH_CHECK_S` of an open socket, so a new one arrives without waiting for the hosts' next turn.
 
@@ -143,14 +143,26 @@ def _open_requests(found) -> list[dict] | None:
     return requests
 
 
-def _with_requests(payload: dict, requests: list[dict] | None) -> dict:
-    return payload if requests is None else {**payload, "requests": requests}
+def _page_title(found) -> str | None:
+    """The page's configured name; None when the settings cannot be read, then the page keeps the name it has."""
+    try:
+        return found.deps.hermes.page_title()
+    except Exception:
+        log.debug("claude_code_sessions: the page's name cannot be read", exc_info=True)
+        return None
+
+
+def _with_requests(payload: dict, requests: list[dict] | None, title: str | None) -> dict:
+    """The overview's fields with the open requests and the page's name, each left out when it cannot be read."""
+    more = {"requests": requests, "title": title}
+    return {**payload, **{k: v for k, v in more.items() if v is not None}}
 
 
 def _socket_view():
-    """What an open socket looks up on every tick: the overview, its poll interval, the open requests."""
+    """What an open socket looks up on every tick: the overview, its poll interval, the open requests,
+    the page's name."""
     found = _overview()
-    return found, _tick_s(), _open_requests(found)
+    return found, _tick_s(), _open_requests(found), _page_title(found)
 
 
 STANDBY = "standby"   # the value of `view` for a viewer that only stands by
@@ -165,7 +177,8 @@ def _read_overview(view: str | None) -> dict:
     found = _overview()
     found.touch(**_viewer(view))
     payload = found.recent() if view == STANDBY else None   # it is content with what the poll left
-    return _with_requests(found.snapshot() if payload is None else payload, _open_requests(found))
+    return _with_requests(found.snapshot() if payload is None else payload, _open_requests(found),
+                          _page_title(found))
 
 
 @router.get("/overview")
@@ -397,7 +410,7 @@ async def events(ws: WebSocket):
     await ws.accept()
     viewer = _viewer(ws.query_params.get("view"))
     try:
-        found, tick_s, requests = await asyncio.to_thread(_socket_view)
+        found, tick_s, requests, title = await asyncio.to_thread(_socket_view)
     except Exception:
         log.warning("claude_code_sessions: the overview failed", exc_info=True)
         await ws.close(code=status.WS_1011_INTERNAL_ERROR)
@@ -408,8 +421,8 @@ async def events(ws: WebSocket):
         if not viewer or found.recent() is None:   # a viewer that stands by is content with what the poll left
             await asyncio.to_thread(found.snapshot)
         sent, payload = found.latest()   # this snapshot, or a newer one
-        await ws.send_json(_with_requests(payload, requests))
-        sent_at, sent_requests = time.monotonic(), requests
+        await ws.send_json(_with_requests(payload, requests, title))
+        sent_at, sent_requests, sent_title = time.monotonic(), requests, title
         lookup_failed = False
         while True:
             try:
@@ -420,7 +433,7 @@ async def events(ws: WebSocket):
                 pass
             try:
                 # the context carries the calling profile's home, as `to_thread` would
-                now, tick_s, requests = await asyncio.get_running_loop().run_in_executor(
+                now, tick_s, requests, title = await asyncio.get_running_loop().run_in_executor(
                     own_thread, contextvars.copy_context().run, _socket_view)
                 if now is not found:   # the plugin was reloaded: this viewer moves to the new overview
                     old, found, sent = found, now, None   # `found` is the one the `finally` closes
@@ -439,11 +452,12 @@ async def events(ws: WebSocket):
             asked = requests is not None and requests != sent_requests   # None: not readable just now
             if not asked:
                 requests = sent_requests
-            if payload is not None and (seq != sent or asked or time.monotonic() - sent_at >= tick_s):
+            title = sent_title if title is None else title
+            if payload is not None and (seq != sent or asked or title != sent_title or time.monotonic() - sent_at >= tick_s):
                 if asked:
                     found.expect_change()   # the session's state on its host follows
-                await ws.send_json(_with_requests(payload, requests))
-                sent, sent_at, sent_requests = seq, time.monotonic(), requests
+                await ws.send_json(_with_requests(payload, requests, title))
+                sent, sent_at, sent_requests, sent_title = seq, time.monotonic(), requests, title
     except (WebSocketDisconnect, asyncio.CancelledError):
         return
     except Exception:
