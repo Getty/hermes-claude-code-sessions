@@ -2,6 +2,9 @@ name: claude-code-sessions
 label: Claude Code Sessions
 version: 0.1.0
 description: "Start, list, address and stop Claude Code sessions from Hermes, here or over ssh."
+author: Torsten Raudssus
+license: Artistic-2.0
+homepage: https://github.com/Getty/hermes-claude-code-sessions
 kind: standalone
 requires_hermes: ">=0.23.6"
 provides_tools: [claude_hosts, claude_sessions, claude_inbox]
