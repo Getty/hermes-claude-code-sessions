@@ -1,6 +1,8 @@
 Revision history for hermes-claude-code-sessions
 
 {{$NEXT}}
+
+0.1.0     2026-12-25 22:46:30Z
   - Discover the Claude commands (claude, claude_with_*) and the project
     folders holding a CLAUDE.md on a machine, and find a project by name.
   - List the Claude Code sessions of a project entry, start one in the

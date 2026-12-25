@@ -133,7 +133,7 @@ Who decides what:
 
 ## Status
 
-Early: version 0.1.0, no release yet; the install command takes the current `main`.
+Early: 0.1.0 is the first release. The install command takes the current `main`, which can be ahead of it.
 
 - **Linux:** developed and tested here, against Hermes v1.0.7.
 - **Hermes Desktop on Windows:** the Sessions page has run on the maintainer's Hermes Desktop there, in an
